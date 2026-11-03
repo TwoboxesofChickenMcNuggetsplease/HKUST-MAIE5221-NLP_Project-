@@ -10,6 +10,7 @@ is still to be implemented.
 - [Implementation plan v1.1](docs/multi_agent_collaborative_platform_implementation_plan_v1.1.md)
 - [Team execution and acceptance cards](docs/team_execution_and_acceptance.md)
 - [Repository baseline and ownership](docs/repository_baseline.md)
+- [Starter review and plan alignment](docs/starter_plan_alignment.md)
 - [Upstream sources and attribution](docs/upstream_sources.md)
 - [Technical documentation](docs/index.md)
 - [Team contribution guide](CONTRIBUTING.md)
@@ -52,17 +53,57 @@ delegation, durable state, sandboxing, memory, and evaluation are future work.
 The shell does not read credentials or make model requests. The settings in
 [.env.example](.env.example) document the planned DeepSeek/HKGAI configuration.
 
+## Verify the starter
+
+For the offline checks, install only the build and test tools in the shell
+environment; this does not require the backend's optional integrations:
+
+```powershell
+.\.venv\Scripts\python.exe -m pip install 'setuptools>=64' wheel pytest pytest-asyncio ruff
+.\.venv\Scripts\python.exe -m pytest -q
+.\.venv\Scripts\python.exe scripts/check_project_artifacts.py
+.\.venv\Scripts\python.exe -m ruff check src/macp tests/macp scripts
+```
+
+The tests build a wheel and source archive offline, compare their backend source
+and runtime data with the checkout, and install the wheel without dependencies
+in an isolated environment. They check nested module discovery and CLI behavior
+outside the source tree, not just top-level imports. This does not validate
+Agent execution or its optional integrations. Default pytest discovery is limited
+to `tests/macp` and excludes `sandbox` and `live`; upstream tests remain available
+through explicit paths. Windows CI also exercises the PowerShell reference
+bootstrap with local test doubles, without downloading reference repositories.
+
+## Optional pinned references
+
+The M0 source-reading helper is available separately from runtime installation:
+
+```powershell
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\scripts\bootstrap_references.ps1 -VerifyOnly
+# Explicitly download missing reference clones when needed:
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\scripts\bootstrap_references.ps1
+```
+
+The first command fails read-only if a reference is missing or inconsistent.
+The second needs network access and creates full-history clones under the ignored
+`.local-upstreams/` directory. Existing clones must already have the pinned
+commit, official `upstream` remote, and clean state; they are never fetched,
+reset, or overwritten automatically. These clones are reading material, not
+extra orchestrators installed into the MACP environment.
+
 ## Repository layout
 
 | Path | Role |
 | --- | --- |
 | `src/macp/` | Project-owned package and CLI shell |
 | `evoagentx/` | Imported backend; preserve its namespace and provenance |
-| `tests/macp/` | Project-owned packaging tests |
+| `tests/macp/` | Offline packaging, source provenance, and starter safety tests |
 | Other `tests/` and `examples/` | Retained upstream tests, fixtures, and selected examples |
 | `docs/` | Project plan, baseline notes, and retained technical references |
 | `docs/upstream/baseline_manifest.json` | Source hashes, English adaptations, and intentional removals |
 | `scripts/check_upstream_baseline.py` | Verify the recorded baseline adaptations |
+| `scripts/check_project_artifacts.py` | Check provenance, English artifacts, and starter configuration |
+| `scripts/bootstrap_references.ps1` | Safely prepare or verify optional pinned reference clones |
 
 ## Development boundaries
 

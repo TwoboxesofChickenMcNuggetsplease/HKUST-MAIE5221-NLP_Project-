@@ -10,7 +10,10 @@ permissions:
 
 jobs:
   base:
-    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -23,12 +26,12 @@ jobs:
       - name: Verify retained upstream source
         run: python scripts/check_upstream_baseline.py
       - name: Verify English starter artifacts
-        run: python scripts/check_english.py
+        run: python scripts/check_project_artifacts.py
       - name: Verify imports and CLI
         run: |
           python -c "import macp, evoagentx"
           python -m macp --help
           macp --help
-          python -m pytest tests/macp/unit -q
+          python -m pytest -q
       - name: Lint project-owned Python
-        run: python -m ruff check src/macp tests/macp scripts/check_upstream_baseline.py scripts/check_english.py
+        run: python -m ruff check src/macp tests/macp scripts

@@ -60,8 +60,8 @@
       "original_sha256": "e02b0774ecd21817195471412f004604d1027fa8e5fb70feddd555e60be43797",
       "status": "replaced",
       "retained_path": ".gitignore",
-      "sha256": "ba9092821bcd15df7ec81db3cd191b14c5f4ded59a6132a31153647f8e79d410",
-      "reason": "Project-specific configuration/documentation or diagram removal; original available in verified private backup."
+      "sha256": "86731d304c97725f7b3418dd7673871bfc7b828d7596eea25b0138b190b0e195",
+      "reason": "Project runtime/credential exclusions, including the starter Ruff cache; original available in verified private backup."
     },
     {
       "original_path": "AGENTS.md",
@@ -87,8 +87,8 @@
       "original_sha256": "2b7439191ccde7ed270aef9b6b34e92de520ee6667d69c176afcf091df3fa56f",
       "status": "replaced",
       "retained_path": "CONTRIBUTING.md",
-      "sha256": "93f33ba76af6bc52521d970cd7ad299fed503752a2972539e729f948929fc7ef",
-      "reason": "Project-specific configuration/documentation or diagram removal; original available in verified private backup."
+      "sha256": "e548eff5e558fa6f4ef6289aee565a44e114401e2e51457a3ab3fa8a6d189d1d",
+      "reason": "MACP contribution workflow with offline distribution/artifact checks and live/sandbox opt-in; original available in verified private backup."
     },
     {
       "original_path": "docs/api/actions.md",
@@ -281,8 +281,8 @@
       "original_sha256": "57fcacff80b3dceffffa7da036fd34377ab0810a3ec4318456716f9cb211746e",
       "status": "replaced",
       "retained_path": "docs/index.md",
-      "sha256": "9d4a848460303fddc8bb9080a5ad37a53cd4a90404da12d8ef211b989fdba696",
-      "reason": "Project-specific configuration/documentation or diagram removal; original available in verified private backup."
+      "sha256": "74cd86c0ea9b30f44ed685aaa06e2c620aac5effc9077ad82345885ef0d247c9",
+      "reason": "MACP documentation entry point including the starter plan-alignment record; original available in verified private backup."
     },
     {
       "original_path": "docs/installation.md",
@@ -3175,24 +3175,24 @@
       "original_sha256": "b2442455c41c5e1a2b637d8e90ca30a172a387fab2b6a28ae304e8541c50c06d",
       "status": "replaced",
       "retained_path": "pyproject.toml",
-      "sha256": "2f2f98685c941ce6f19dbe316f062e1163bfe0a72cd6abf2957ab878056006c0",
-      "reason": "Project-specific configuration/documentation or diagram removal; original available in verified private backup."
+      "sha256": "f5560677f25e4e9235470e4322d5532883cb6a1998d085e8c12cc5d788f15cf4",
+      "reason": "MACP package/CLI metadata with implicit backend namespaces, explicit stock-symbol runtime data, bounded discovery, and Python 3.11 lint target; original available in verified private backup."
     },
     {
       "original_path": "pytest.ini",
       "original_sha256": "9696739d2d9a78032c5d5d8e9ff16747e06641ef5d3823a3fd57c1c4d1ad8bdb",
       "status": "replaced",
       "retained_path": "pytest.ini",
-      "sha256": "caebd57ea0da127b24be23b58803e71791376a77405dc071e1b1ef33ce65e458",
-      "reason": "Project-specific configuration/documentation or diagram removal; original available in verified private backup."
+      "sha256": "8753d897369bfe48ab205478114a9e4084e7a6b9324d64e070a0eea0302ec780",
+      "reason": "Default collection selects MACP tests and excludes live/sandbox unless explicitly requested; upstream tests remain available by path."
     },
     {
       "original_path": "README.md",
       "original_sha256": "f0830b0290bc06f17134375fa2ba76637774be5bd441406f74b3a98d08788851",
       "status": "replaced",
       "retained_path": "README.md",
-      "sha256": "e93d287ee386e8546484cd4ba73bde5b644b017badb66f6289006b43ac5ad608",
-      "reason": "Project-specific configuration/documentation or diagram removal; original available in verified private backup."
+      "sha256": "226fb6a08a310fefafa84b076bb91fd53c204b00bbc0a61eff825668bde5f69b",
+      "reason": "MACP starter setup, offline self-tests, optional pinned-reference helper, and honest plan/implementation boundaries; original available in verified private backup."
     },
     {
       "original_path": "requirements.txt",

@@ -54,8 +54,16 @@ Run the focused project checks from the checkout root:
 .\.venv\Scripts\python.exe -m macp --help
 .\.venv\Scripts\python.exe -m macp --version
 .\.venv\Scripts\python.exe -m pytest tests/macp/unit -q
-.\.venv\Scripts\python.exe scripts/check_upstream_baseline.py
+.\.venv\Scripts\python.exe scripts/check_project_artifacts.py
+.\.venv\Scripts\python.exe -m ruff check src/macp tests/macp scripts
 ```
+
+The default `python -m pytest` selects only project tests and excludes `sandbox`
+and `live`. Distribution tests build both archives offline and test the installed
+wheel outside the source checkout. Build/test tools must already be installed;
+the tests do not download runtime dependencies. The reference-bootstrap tests
+exercise missing, inconsistent, and clean clones with local test doubles, not
+live network clones.
 
 Run affected upstream tests separately when changing an adapter or imported
 module. Do not use `pytest tests/` as the default project gate: the retained

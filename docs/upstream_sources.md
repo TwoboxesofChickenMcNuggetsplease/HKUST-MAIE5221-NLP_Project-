@@ -111,3 +111,17 @@ copy is claimed by this cleanup.
 - Added local runtime, credential, and reference-clone exclusions. No source
   repository was fetched, no reference code was installed, and no remote write
   was performed for this cleanup.
+
+## Starter-review corrections (2026-11-03)
+
+- Corrected package discovery to include implicit EvoAgentX namespace packages
+  and explicitly package the retained stock-symbol runtime data. No upstream
+  Python module or license was rewritten for this packaging fix.
+- Added offline wheel/sdist completeness and isolated installed-wheel checks;
+  root imports alone cannot prove backend packaging completeness.
+- Added the M0 pinned-reference bootstrap with read-only verification, and local
+  test-double coverage of its safety contract. The helper is not run against
+  live upstreams as part of these offline checks.
+- Scoped default tests to MACP with live/sandbox opt-in, and added the documented
+  project-artifact check command. Original source hashes remain unchanged;
+  current metadata/document hashes and reasons are updated in the ledger.

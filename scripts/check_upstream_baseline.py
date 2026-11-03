@@ -5,8 +5,8 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+from collections.abc import Sequence
 from pathlib import Path, PurePosixPath
-from typing import Sequence
 
 
 def verify_baseline(root: Path, manifest_path: Path) -> tuple[int, list[str]]:

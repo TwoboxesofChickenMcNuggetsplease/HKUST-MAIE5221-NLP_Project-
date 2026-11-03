@@ -10,6 +10,7 @@ future work.
 - [Implementation plan v1.1](multi_agent_collaborative_platform_implementation_plan_v1.1.md)
 - [Team execution and acceptance cards](team_execution_and_acceptance.md)
 - [Repository baseline and ownership](repository_baseline.md)
+- [Starter review and plan alignment](starter_plan_alignment.md)
 - [Upstream sources and attribution](upstream_sources.md)
 
 The implementation plan specifies intended behavior and future acceptance gates.
