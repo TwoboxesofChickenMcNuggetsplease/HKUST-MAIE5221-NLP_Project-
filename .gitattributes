@@ -1,0 +1,28 @@
+# Keep the retained local-baseline hashes stable across Windows and Linux.
+/AGENTS.md -text
+/LICENSE -text
+/requirements.txt -text
+/evoagentx/** -text
+/examples/** -text
+/tests/** -text
+/assets/** -text
+/Wonderful_workflow_corpus/** -text
+/docs/** -text
+
+# Normalize newly authored project files without rewriting imported material.
+/src/macp/** text eol=lf
+/scripts/** text eol=lf
+/tests/macp/** text eol=lf
+/.github/** text eol=lf
+/.gitattributes text eol=lf
+/.gitignore text eol=lf
+/.env.example text eol=lf
+/README.md text eol=lf
+/CONTRIBUTING.md text eol=lf
+/pyproject.toml text eol=lf
+/pytest.ini text eol=lf
+/mkdocs.yml text eol=lf
+/docs/index.md text eol=lf
+/docs/repository_baseline.md text eol=lf
+/docs/upstream_sources.md text eol=lf
+/docs/upstream/baseline_manifest.json text eol=lf

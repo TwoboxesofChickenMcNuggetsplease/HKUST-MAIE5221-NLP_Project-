@@ -1,0 +1,93 @@
+# dev
+pytest
+pytest-cov
+pytest-mock
+pytest-asyncio
+pytest-subtests
+pytest-json-report
+ruff
+
+# core
+overdue
+tenacity
+networkx>=3.3
+numpy>=1.26.4
+pandas>=2.2.3
+pydantic>=2.9.0
+loguru>=0.7.3
+python-dotenv>=1.0.0
+requests>=2.28.0
+openai>=1.55.3
+litellm>=1.83.10
+dashscope>=1.23.4
+tree_sitter
+tree_sitter_python
+PyYAML>=6.0
+tqdm>=4.65.0
+regex
+jsonschema
+
+# rag
+llama-index
+llama-index-vector-stores-faiss
+llama-index-graph-stores-neo4j
+llama-index-embeddings-azure-openai
+faiss-cpu==1.8.0.post1
+sentence-transformers
+transformers>=4.41,<5
+cryptography<49
+neo4j
+ollama
+docx2txt
+python-pptx
+
+# tools
+docker>=6.1.2
+googlesearch-python>=1.2.0
+wikipedia>=1.4.0
+beautifulsoup4
+selenium>=4.0.0
+html2text>=2020.1.16
+fastmcp>=2.2.0,<3.0
+PyPDF2>=3.0.0
+Pillow
+exa-py>=2.0.0
+pymongo>=4.6.0
+psycopg2-binary>=2.9.0
+spacy
+selectolax
+feedparser
+telethon>=1.35.0
+ddgs
+reportlab>=3.6.0
+webdriver-manager>=3.8.0
+browser-use; python_version >= "3.11"
+browser-use-py310x; python_version < "3.11"
+google-api-python-client>=2.0.0
+google-auth-oauthlib>=1.0.0
+google-auth-httplib2>=0.1.0
+
+# multimodal
+# torch  # uncomment and pin as needed, e.g. for cu118: --extra-index-url https://download.pytorch.org/whl/cu118
+datasets>=3.4.0
+# Arrow 26 requires NumPy 2; faiss-cpu 1.8.0.post1 requires NumPy <2.
+pyarrow>=21,<26
+# Pulled in transitively by `datasets`. 0.70.18+ resource_tracker calls
+# RLock._recursion_count(), which is absent on some Python builds, raising a
+# harmless AttributeError at interpreter shutdown. Pin below it to avoid the noise.
+multiprocess<0.70.18
+voyageai
+
+# optimizers
+textgrad>=0.1.8
+dspy
+optuna
+cloudpickle
+ujson>=5.9.0
+
+# benchmarks
+sympy
+antlr4-python3-runtime==4.11
+
+# viz
+matplotlib>=3.10.0
