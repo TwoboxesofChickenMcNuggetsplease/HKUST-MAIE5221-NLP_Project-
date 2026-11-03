@@ -37,6 +37,11 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
+platform = [
+    "docker>=6.1.2",
+    "httpx>=0.27",
+    "beautifulsoup4>=4.12"
+]
 dev = [
     "pytest",
     "pytest-cov",
@@ -168,5 +173,10 @@ all = [
 [project.urls]
 Repository = "https://github.com/TwoboxesofChickenMcNuggetsplease/HKUST-MAIE5221-NLP_Project-"
 
+[project.scripts]
+macp = "macp.ui.cli:main"
+
 [tool.setuptools.packages.find]
-where = ["."]
+where = [".", "src"]
+include = ["evoagentx*", "macp*"]
+namespaces = false

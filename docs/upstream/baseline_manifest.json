@@ -1,0 +1,3713 @@
+{
+  "schema_version": 2,
+  "snapshot": "Local pre-cleanup project snapshot, 2026-11-03",
+  "recorded_evoagentx_commit": "e3df900662443e94dd92141be5633b040a69a70a",
+  "note": "Adapted English starter. Original 538-file snapshot and later duty plan are in a verified private backup, not unmodified Git history.",
+  "source_file_count": 538,
+  "files": [
+    {
+      "original_path": ".env.example",
+      "original_sha256": "ba1fb0f2034afc5c816d1a7d4d97d89cc1fe599315173ab17b27e86fd5610bd3",
+      "status": "replaced",
+      "retained_path": ".env.example",
+      "sha256": "3a21de7a1edbfcbb1c72302aee9811807cc3742035dc6cb126bc643392c2f920",
+      "reason": "Project-specific configuration/documentation or diagram removal; original available in verified private backup."
+    },
+    {
+      "original_path": ".github/ISSUE_TEMPLATE/bug_report.yml",
+      "original_sha256": "4f7ed2cc766d570d8a63fe44e69d7de941edba2a224064617ae21817b69295fe",
+      "status": "replaced",
+      "retained_path": ".github/ISSUE_TEMPLATE/bug_report.yml",
+      "sha256": "26af10ec24f370fc60e8516b685e03a679d6dd17c2054147e8eb4fbb7fbf4e45",
+      "reason": "Project-specific configuration/documentation or diagram removal; original available in verified private backup."
+    },
+    {
+      "original_path": ".github/ISSUE_TEMPLATE/feature_request.yml",
+      "original_sha256": "7c430ef95b302e123f83f227545b2493c015c2bf525154d520f38a5d994cea2e",
+      "status": "replaced",
+      "retained_path": ".github/ISSUE_TEMPLATE/feature_request.yml",
+      "sha256": "57f0ed0974d64c48d5e6f501ee5d4d2200f3c8a4050af34f9aedb8018111ec73",
+      "reason": "Project-specific configuration/documentation or diagram removal; original available in verified private backup."
+    },
+    {
+      "original_path": ".github/ISSUE_TEMPLATE/question.yml",
+      "original_sha256": "169a4bec3b0793a00cbf520332bf20ea9ecdce7b7e20c0358e0c2eb624381dbf",
+      "status": "replaced",
+      "retained_path": ".github/ISSUE_TEMPLATE/question.yml",
+      "sha256": "79d024fda9c69bfb5740c10d03de041eb3ac22f57da41a4605e80e7e6092ce69",
+      "reason": "Project-specific configuration/documentation or diagram removal; original available in verified private backup."
+    },
+    {
+      "original_path": ".github/workflows/docs.yaml",
+      "original_sha256": "454d79384b7568718a01292557f3f7b94ffb0526ba1ce3f83c0bbc99860387e8",
+      "status": "removed",
+      "reason": "Retired upstream-wide/deployment automation; focused starter CI replaces it."
+    },
+    {
+      "original_path": ".github/workflows/style.yaml",
+      "original_sha256": "9655b60c30111d6d1ad8bd7cd005cd652fcdc9740748b2554e3a2f04ef296702",
+      "status": "removed",
+      "reason": "Retired upstream-wide/deployment automation; focused starter CI replaces it."
+    },
+    {
+      "original_path": ".github/workflows/test.yaml",
+      "original_sha256": "132770f410e9dafe806638a3e6a1e69b26b0fd9662141d26891fb89e442d919d",
+      "status": "removed",
+      "reason": "Retired upstream-wide/deployment automation; focused starter CI replaces it."
+    },
+    {
+      "original_path": ".gitignore",
+      "original_sha256": "e02b0774ecd21817195471412f004604d1027fa8e5fb70feddd555e60be43797",
+      "status": "replaced",
+      "retained_path": ".gitignore",
+      "sha256": "ba9092821bcd15df7ec81db3cd191b14c5f4ded59a6132a31153647f8e79d410",
+      "reason": "Project-specific configuration/documentation or diagram removal; original available in verified private backup."
+    },
+    {
+      "original_path": "AGENTS.md",
+      "original_sha256": "f8b55a28885213abb0cde9816c23639cc558205f984b9a548ce2aa15db616ccd",
+      "status": "retained",
+      "retained_path": "AGENTS.md",
+      "sha256": "f8b55a28885213abb0cde9816c23639cc558205f984b9a548ce2aa15db616ccd"
+    },
+    {
+      "original_path": "assets/framework_en.jpg",
+      "original_sha256": "a69cc4b54226d6c57fec789370421cac44dbbebdc436ba05b219607e5958a284",
+      "status": "removed",
+      "reason": "Non-runtime promotional/diagram media; textual architecture remains."
+    },
+    {
+      "original_path": "assets/framework_zh.jpg",
+      "original_sha256": "e8bfdd191ba059913a0bad8091b46eeb71ae21ff6a611ecc92bfb0dc08e73fdd",
+      "status": "removed",
+      "reason": "Non-runtime promotional/diagram media; textual architecture remains."
+    },
+    {
+      "original_path": "CONTRIBUTING.md",
+      "original_sha256": "2b7439191ccde7ed270aef9b6b34e92de520ee6667d69c176afcf091df3fa56f",
+      "status": "replaced",
+      "retained_path": "CONTRIBUTING.md",
+      "sha256": "93f33ba76af6bc52521d970cd7ad299fed503752a2972539e729f948929fc7ef",
+      "reason": "Project-specific configuration/documentation or diagram removal; original available in verified private backup."
+    },
+    {
+      "original_path": "docs/api/actions.md",
+      "original_sha256": "955b572f9e04346dd7ac73f836249c4ec7514e14eb10ce558d75ad6e9c8c4d42",
+      "status": "retained",
+      "retained_path": "docs/api/actions.md",
+      "sha256": "955b572f9e04346dd7ac73f836249c4ec7514e14eb10ce558d75ad6e9c8c4d42"
+    },
+    {
+      "original_path": "docs/api/agents.md",
+      "original_sha256": "d338526b238d9e072cbb65eba738e049bcc9909579662f732a4f6998c59be3a4",
+      "status": "retained",
+      "retained_path": "docs/api/agents.md",
+      "sha256": "d338526b238d9e072cbb65eba738e049bcc9909579662f732a4f6998c59be3a4"
+    },
+    {
+      "original_path": "docs/api/benchmark.md",
+      "original_sha256": "82244a18606deca8aef986e691f3e925bcca062d6207d087f085257f0565b1bd",
+      "status": "retained",
+      "retained_path": "docs/api/benchmark.md",
+      "sha256": "82244a18606deca8aef986e691f3e925bcca062d6207d087f085257f0565b1bd"
+    },
+    {
+      "original_path": "docs/api/core.md",
+      "original_sha256": "fea2debf26bf6afd5936e3d4a657683a4186967a798e7c9b14142b5abe5e3715",
+      "status": "retained",
+      "retained_path": "docs/api/core.md",
+      "sha256": "fea2debf26bf6afd5936e3d4a657683a4186967a798e7c9b14142b5abe5e3715"
+    },
+    {
+      "original_path": "docs/api/evaluators.md",
+      "original_sha256": "854678b9d4102ed28c9cc363baa7c7061dac4b29362b7364808796d51d406105",
+      "status": "retained",
+      "retained_path": "docs/api/evaluators.md",
+      "sha256": "854678b9d4102ed28c9cc363baa7c7061dac4b29362b7364808796d51d406105"
+    },
+    {
+      "original_path": "docs/api/memory.md",
+      "original_sha256": "adeb38b2d79a95152893c276d363f71321a677dde64f50529a3f6e1cacaf4ac2",
+      "status": "retained",
+      "retained_path": "docs/api/memory.md",
+      "sha256": "adeb38b2d79a95152893c276d363f71321a677dde64f50529a3f6e1cacaf4ac2"
+    },
+    {
+      "original_path": "docs/api/models.md",
+      "original_sha256": "95365faf9861dfbd177d1c2b808fa115c6fb46673af1da0e079c99c1be1134d6",
+      "status": "retained",
+      "retained_path": "docs/api/models.md",
+      "sha256": "95365faf9861dfbd177d1c2b808fa115c6fb46673af1da0e079c99c1be1134d6"
+    },
+    {
+      "original_path": "docs/api/optimizers.md",
+      "original_sha256": "25518260f5c449dfa57512132d06d0f7515e93163d5b8c484270b2b5eb913f05",
+      "status": "retained",
+      "retained_path": "docs/api/optimizers.md",
+      "sha256": "25518260f5c449dfa57512132d06d0f7515e93163d5b8c484270b2b5eb913f05"
+    },
+    {
+      "original_path": "docs/api/storages.md",
+      "original_sha256": "82c8faedabf60a8c362520a3099692ac2c03532294c4fa9ed192edbb0cd32a9c",
+      "status": "retained",
+      "retained_path": "docs/api/storages.md",
+      "sha256": "82c8faedabf60a8c362520a3099692ac2c03532294c4fa9ed192edbb0cd32a9c"
+    },
+    {
+      "original_path": "docs/api/tools.md",
+      "original_sha256": "2d739dc3e944a6d9c69ff0194d236a0a06e7b66971b1c3a066d9357c54d11436",
+      "status": "retained",
+      "retained_path": "docs/api/tools.md",
+      "sha256": "2d739dc3e944a6d9c69ff0194d236a0a06e7b66971b1c3a066d9357c54d11436"
+    },
+    {
+      "original_path": "docs/api/workflow.md",
+      "original_sha256": "6bcfd24f1de069014e4b0b3feee51d73674f3bc55b9d462966e966e8b7abd94f",
+      "status": "retained",
+      "retained_path": "docs/api/workflow.md",
+      "sha256": "6bcfd24f1de069014e4b0b3feee51d73674f3bc55b9d462966e966e8b7abd94f"
+    },
+    {
+      "original_path": "docs/assets/framework_en.jpg",
+      "original_sha256": "a69cc4b54226d6c57fec789370421cac44dbbebdc436ba05b219607e5958a284",
+      "status": "removed",
+      "reason": "Non-runtime promotional/diagram media; textual architecture remains."
+    },
+    {
+      "original_path": "docs/assets/logo.svg",
+      "original_sha256": "2714e28a01a0c86326d543c9ff900751f854b19d325006499d7da7f795477592",
+      "status": "removed",
+      "reason": "Non-runtime promotional/diagram media; textual architecture remains."
+    },
+    {
+      "original_path": "docs/assets/rag_pipeline.png",
+      "original_sha256": "1145244790c926c0e99660d0d0a50c6d9f1f2a2952d7b3bce40d905feaf5469e",
+      "status": "removed",
+      "reason": "Non-runtime promotional/diagram media; textual architecture remains."
+    },
+    {
+      "original_path": "docs/attachment.html",
+      "original_sha256": "a6ee11f02c21f85c5569feaca0d89c351cfed5019275eeefcad1381c1c1a831e",
+      "status": "retained",
+      "retained_path": "docs/attachment.html",
+      "sha256": "a6ee11f02c21f85c5569feaca0d89c351cfed5019275eeefcad1381c1c1a831e"
+    },
+    {
+      "original_path": "docs/ColabNotebook/tutorial_notebooks_zh/aflow_optimizer.ipynb",
+      "original_sha256": "c9b05b78dd89d67b3282dba86f4e998b908815247d393d61af65b30891239bb8",
+      "status": "removed",
+      "reason": "Optional notebook copy; Markdown technical guides retained."
+    },
+    {
+      "original_path": "docs/ColabNotebook/tutorial_notebooks_zh/benchmark_and_evaluation.ipynb",
+      "original_sha256": "bc7a0890337b90f8e6edbf3cda6af6d993007dd96aea58beb7f7c4af76aed6c6",
+      "status": "removed",
+      "reason": "Optional notebook copy; Markdown technical guides retained."
+    },
+    {
+      "original_path": "docs/ColabNotebook/tutorial_notebooks_zh/first_agent.ipynb",
+      "original_sha256": "c3c49f1099fa7807aace5c3ea24bdf40d9772249cca88cd6e0a417c3ca21dbcb",
+      "status": "removed",
+      "reason": "Optional notebook copy; Markdown technical guides retained."
+    },
+    {
+      "original_path": "docs/ColabNotebook/tutorial_notebooks_zh/first_workflow.ipynb",
+      "original_sha256": "fc8f0eb5feee9c525e56646f948506d29be581f6620a3c391399024a58d20145",
+      "status": "removed",
+      "reason": "Optional notebook copy; Markdown technical guides retained."
+    },
+    {
+      "original_path": "docs/ColabNotebook/tutorial_notebooks_zh/quickstart.ipynb",
+      "original_sha256": "889927d9396c26399945163b0e54940e89d2efa9df3f33b477cc207103167e2f",
+      "status": "removed",
+      "reason": "Optional notebook copy; Markdown technical guides retained."
+    },
+    {
+      "original_path": "docs/ColabNotebook/tutorial_notebooks_zh/textgrad_optimizer.ipynb",
+      "original_sha256": "aecbcb8f3d3c0a7886b7a0c1f65c6afd25f39fa6ff6c7a77b0a2a0a826e77444",
+      "status": "removed",
+      "reason": "Optional notebook copy; Markdown technical guides retained."
+    },
+    {
+      "original_path": "docs/ColabNotebook/tutorial_notebooks_zh/tools.ipynb",
+      "original_sha256": "69857c7c1151d55cdf79fed8f8ce066d2aa194fdb3c6f3dbe50e70ce64de3503",
+      "status": "removed",
+      "reason": "Optional notebook copy; Markdown technical guides retained."
+    },
+    {
+      "original_path": "docs/ColabNotebook/tutorial_notebooks/aflow_optimizer.ipynb",
+      "original_sha256": "597f2d4958c1ee03616b462777a35140b4e5dc98073c41a48c5605a376988d04",
+      "status": "removed",
+      "reason": "Optional notebook copy; Markdown technical guides retained."
+    },
+    {
+      "original_path": "docs/ColabNotebook/tutorial_notebooks/benchmark_and_evaluation.ipynb",
+      "original_sha256": "d4f41497442cf78930e4c26b437ae8ed11e79d8a6ca1c0ab4c7f7f1aa5d0ad68",
+      "status": "removed",
+      "reason": "Optional notebook copy; Markdown technical guides retained."
+    },
+    {
+      "original_path": "docs/ColabNotebook/tutorial_notebooks/first_agent.ipynb",
+      "original_sha256": "7ff6ab7ea5776446e5304ae73136161874f33d3ec6ad07cc95399f7c57bf6cfc",
+      "status": "removed",
+      "reason": "Optional notebook copy; Markdown technical guides retained."
+    },
+    {
+      "original_path": "docs/ColabNotebook/tutorial_notebooks/first_workflow.ipynb",
+      "original_sha256": "ca2f703b575e832a17bdb416321d00fc31d662f46b12b2b2585529ffaa9285d3",
+      "status": "removed",
+      "reason": "Optional notebook copy; Markdown technical guides retained."
+    },
+    {
+      "original_path": "docs/ColabNotebook/tutorial_notebooks/quickstart.ipynb",
+      "original_sha256": "fa886aaf9db431c46e8777bf86a902fd195cfacf736a800e98ab43e5ebf50424",
+      "status": "removed",
+      "reason": "Optional notebook copy; Markdown technical guides retained."
+    },
+    {
+      "original_path": "docs/ColabNotebook/tutorial_notebooks/textgrad_optimizer.ipynb",
+      "original_sha256": "e05afa36f911b39d64c41440ec6d5b9c4aa4daf4ffbf036d8dd842ae5305c1e0",
+      "status": "removed",
+      "reason": "Optional notebook copy; Markdown technical guides retained."
+    },
+    {
+      "original_path": "docs/ColabNotebook/tutorial_notebooks/tools.ipynb",
+      "original_sha256": "8fdca109f1673623823e4ba17b1c43d7739e39a889e8fc516458699335d37115",
+      "status": "removed",
+      "reason": "Optional notebook copy; Markdown technical guides retained."
+    },
+    {
+      "original_path": "docs/index.md",
+      "original_sha256": "57fcacff80b3dceffffa7da036fd34377ab0810a3ec4318456716f9cb211746e",
+      "status": "replaced",
+      "retained_path": "docs/index.md",
+      "sha256": "9d4a848460303fddc8bb9080a5ad37a53cd4a90404da12d8ef211b989fdba696",
+      "reason": "Project-specific configuration/documentation or diagram removal; original available in verified private backup."
+    },
+    {
+      "original_path": "docs/installation.md",
+      "original_sha256": "f02e6b560f73846aa774a43a9257817fdd4921409a97e8a20741b3d270195585",
+      "status": "retained",
+      "retained_path": "docs/installation.md",
+      "sha256": "f02e6b560f73846aa774a43a9257817fdd4921409a97e8a20741b3d270195585"
+    },
+    {
+      "original_path": "docs/modules/action_graph.md",
+      "original_sha256": "c62fedff0b9b779bfaa2dd4eff0e88ec482be959f16cfae632823aa96e1d73b6",
+      "status": "retained",
+      "retained_path": "docs/modules/action_graph.md",
+      "sha256": "c62fedff0b9b779bfaa2dd4eff0e88ec482be959f16cfae632823aa96e1d73b6"
+    },
+    {
+      "original_path": "docs/modules/agent.md",
+      "original_sha256": "5ce74d8286a5e5425210c1eb1a95cfe8940ed2f5f0fd37452a6632e90c6d98d8",
+      "status": "retained",
+      "retained_path": "docs/modules/agent.md",
+      "sha256": "5ce74d8286a5e5425210c1eb1a95cfe8940ed2f5f0fd37452a6632e90c6d98d8"
+    },
+    {
+      "original_path": "docs/modules/benchmark.md",
+      "original_sha256": "2d94c9e18848cfa5ed4a83c5a55b94beb535c3222458a25f54326e88d0b7ae7d",
+      "status": "retained",
+      "retained_path": "docs/modules/benchmark.md",
+      "sha256": "2d94c9e18848cfa5ed4a83c5a55b94beb535c3222458a25f54326e88d0b7ae7d"
+    },
+    {
+      "original_path": "docs/modules/customize_agent.md",
+      "original_sha256": "a7c779adf07b686752f8b29e393cf8c40bd13345375b25d00784ed05392ef442",
+      "status": "retained",
+      "retained_path": "docs/modules/customize_agent.md",
+      "sha256": "a7c779adf07b686752f8b29e393cf8c40bd13345375b25d00784ed05392ef442"
+    },
+    {
+      "original_path": "docs/modules/evaluator.md",
+      "original_sha256": "f583f9f4fc065c92357a8de691a9b6b47f0a7aaa03bee98410d5e1cd59ee5f5c",
+      "status": "retained",
+      "retained_path": "docs/modules/evaluator.md",
+      "sha256": "f583f9f4fc065c92357a8de691a9b6b47f0a7aaa03bee98410d5e1cd59ee5f5c"
+    },
+    {
+      "original_path": "docs/modules/image_tools.md",
+      "original_sha256": "3478540acf2937284202d89e8dbf4850552d54254bc412c440b0560973a1e4f1",
+      "status": "retained",
+      "retained_path": "docs/modules/image_tools.md",
+      "sha256": "3478540acf2937284202d89e8dbf4850552d54254bc412c440b0560973a1e4f1"
+    },
+    {
+      "original_path": "docs/modules/llm.md",
+      "original_sha256": "f812901d1123e983c589b24a5897fc44390c05f6af0acee9046a58ebea56d2e7",
+      "status": "retained",
+      "retained_path": "docs/modules/llm.md",
+      "sha256": "f812901d1123e983c589b24a5897fc44390c05f6af0acee9046a58ebea56d2e7"
+    },
+    {
+      "original_path": "docs/modules/multi_agent_debate.md",
+      "original_sha256": "df1c685425b0aa2da19caac6ccbbb9863a549a8d8b123b369cfe206144711cbb",
+      "status": "translated",
+      "retained_path": "docs/modules/multi_agent_debate.md",
+      "sha256": "38704b5f0494c41241490a55ace8e80dcd1049bf5d0d8eca7ae28d297db9a1ee",
+      "reason": "Translate necessary comments, docstrings, descriptions, or display/error text into English; preserve executable structure and identifiers."
+    },
+    {
+      "original_path": "docs/modules/prompt_template.md",
+      "original_sha256": "119b4d591e3f86732126ac71e87d572ea7aa229bef666ca883147fd04e591179",
+      "status": "retained",
+      "retained_path": "docs/modules/prompt_template.md",
+      "sha256": "119b4d591e3f86732126ac71e87d572ea7aa229bef666ca883147fd04e591179"
+    },
+    {
+      "original_path": "docs/modules/rag.md",
+      "original_sha256": "e1825ec8df2da64f86c86dbb97479c585c12196631d6e1ef61fbe2fcdd16a3fb",
+      "status": "replaced",
+      "retained_path": "docs/modules/rag.md",
+      "sha256": "750563e43c5674143c53056b734745f9e3098632352c2bb493e2a800638153c3",
+      "reason": "Project-specific configuration/documentation or diagram removal; original available in verified private backup."
+    },
+    {
+      "original_path": "docs/modules/storages.md",
+      "original_sha256": "b438780a82ee31f078697a268c6e445639f4694275a1fea724bf0bddd9e6b9e7",
+      "status": "translated",
+      "retained_path": "docs/modules/storages.md",
+      "sha256": "a1c48ba4115c7cd1e3a69cf79be437e0b32147422872d5ad8659f0e50ba9c8bf",
+      "reason": "Translate necessary comments, docstrings, descriptions, or display/error text into English; preserve executable structure and identifiers."
+    },
+    {
+      "original_path": "docs/modules/workflow_graph.md",
+      "original_sha256": "56206016e135eb75d4497bfcd8c74b698e970d23a5ee3efb36fdc3334dbf574f",
+      "status": "retained",
+      "retained_path": "docs/modules/workflow_graph.md",
+      "sha256": "56206016e135eb75d4497bfcd8c74b698e970d23a5ee3efb36fdc3334dbf574f"
+    },
+    {
+      "original_path": "docs/multi_agent_collaborative_platform_implementation_plan_v1.1.md",
+      "original_sha256": "863e9e66ce66e035adbc5c6b2f3879bafd0e55978b4a0093fba1c252ed53191b",
+      "status": "retained",
+      "retained_path": "docs/multi_agent_collaborative_platform_implementation_plan_v1.1.md",
+      "sha256": "863e9e66ce66e035adbc5c6b2f3879bafd0e55978b4a0093fba1c252ed53191b"
+    },
+    {
+      "original_path": "docs/multi_agent_collaborative_platform_implementation_plan_zh-CN.md",
+      "original_sha256": "a17ad56dc487d4f155c129b6f2118b4a6cfc9084465ad318488078b9615d9515",
+      "status": "removed",
+      "reason": "Duplicate full translation; English v1.1 implementation plan retained."
+    },
+    {
+      "original_path": "docs/overrides/main.html",
+      "original_sha256": "cf4d0ac299d5ed58ca48987d898d7f241c85eb235defb41986d97caf5ac9aa6f",
+      "status": "removed",
+      "reason": "Unused upstream website overrides and promotional banner."
+    },
+    {
+      "original_path": "docs/overrides/partials/scripts.html",
+      "original_sha256": "6b962cf0ee40e0a598fb3e3a11bd69f3dfbc94850ddefde4b8cd1732edca0df1",
+      "status": "removed",
+      "reason": "Unused upstream website overrides and promotional banner."
+    },
+    {
+      "original_path": "docs/project-readme-before-evoagentx-import.md",
+      "original_sha256": "5b8cd2ff70270f29a64eaf9cf428a4e9c12aa63400228457ad8cf025ed2f6fb6",
+      "status": "retained",
+      "retained_path": "docs/project-readme-before-evoagentx-import.md",
+      "sha256": "5b8cd2ff70270f29a64eaf9cf428a4e9c12aa63400228457ad8cf025ed2f6fb6"
+    },
+    {
+      "original_path": "docs/Q&A--update at 2025-06-27.txt",
+      "original_sha256": "68e5058e6e3862552b1dc9a1780554b65c53936ecfae6874abfb0cb88fb9c6a4",
+      "status": "translated",
+      "retained_path": "docs/upstream_faq.md",
+      "sha256": "b109e4c255d4f9a918d3e0a9280d27ba62d4d58a7e280acadc1f428c9d709088",
+      "reason": "Translate necessary comments, docstrings, descriptions, or display/error text into English; preserve executable structure and identifiers."
+    },
+    {
+      "original_path": "docs/quickstart.md",
+      "original_sha256": "3451dd11e21e181e8b6668a9a2571a6918a41bed31837b40e601cc151f61cd8a",
+      "status": "retained",
+      "retained_path": "docs/quickstart.md",
+      "sha256": "3451dd11e21e181e8b6668a9a2571a6918a41bed31837b40e601cc151f61cd8a"
+    },
+    {
+      "original_path": "docs/stylesheets/extra.css",
+      "original_sha256": "da7de5c0e44b7eb116e51c94c85023f1a1198e64f3a96b013f84b4527fe531a9",
+      "status": "removed",
+      "reason": "Unused upstream documentation presentation configuration."
+    },
+    {
+      "original_path": "docs/tutorial/aflow_optimizer.md",
+      "original_sha256": "5198d30850cbcf4f72c961b0b15d84b40eaf937183602436e4cb111d863712ee",
+      "status": "retained",
+      "retained_path": "docs/tutorial/aflow_optimizer.md",
+      "sha256": "5198d30850cbcf4f72c961b0b15d84b40eaf937183602436e4cb111d863712ee"
+    },
+    {
+      "original_path": "docs/tutorial/alita_agent.md",
+      "original_sha256": "3d0120d417f59dceb09d74327c0d435b27a627381feaed38f718edc057cac194",
+      "status": "retained",
+      "retained_path": "docs/tutorial/alita_agent.md",
+      "sha256": "3d0120d417f59dceb09d74327c0d435b27a627381feaed38f718edc057cac194"
+    },
+    {
+      "original_path": "docs/tutorial/benchmark_and_evaluation.md",
+      "original_sha256": "dc47280c7bb4772a9233b244a618d9c85cdd1503f719be41bd51b2260e23f033",
+      "status": "retained",
+      "retained_path": "docs/tutorial/benchmark_and_evaluation.md",
+      "sha256": "dc47280c7bb4772a9233b244a618d9c85cdd1503f719be41bd51b2260e23f033"
+    },
+    {
+      "original_path": "docs/tutorial/colab_notebooks.md",
+      "original_sha256": "5620e02c73e08b7f9fc881decb4757d65119dc44f5c7ef9e477452b340213804",
+      "status": "retained",
+      "retained_path": "docs/tutorial/colab_notebooks.md",
+      "sha256": "5620e02c73e08b7f9fc881decb4757d65119dc44f5c7ef9e477452b340213804"
+    },
+    {
+      "original_path": "docs/tutorial/evoprompt_optimizer.md",
+      "original_sha256": "e977f98b39bbd0d61ef3f062b31364194094d25a7372a4071360e815806a5398",
+      "status": "retained",
+      "retained_path": "docs/tutorial/evoprompt_optimizer.md",
+      "sha256": "e977f98b39bbd0d61ef3f062b31364194094d25a7372a4071360e815806a5398"
+    },
+    {
+      "original_path": "docs/tutorial/first_agent.md",
+      "original_sha256": "dc2d51c36848f1cd0f180c15d37ea646225ef4105295ba941a7ab58ea3a76f41",
+      "status": "retained",
+      "retained_path": "docs/tutorial/first_agent.md",
+      "sha256": "dc2d51c36848f1cd0f180c15d37ea646225ef4105295ba941a7ab58ea3a76f41"
+    },
+    {
+      "original_path": "docs/tutorial/first_workflow.md",
+      "original_sha256": "05d92933d3b10fb35bafd37f2da5159ccd47d4630d2630fc0a80b6f1636aca6c",
+      "status": "retained",
+      "retained_path": "docs/tutorial/first_workflow.md",
+      "sha256": "05d92933d3b10fb35bafd37f2da5159ccd47d4630d2630fc0a80b6f1636aca6c"
+    },
+    {
+      "original_path": "docs/tutorial/hitl.md",
+      "original_sha256": "19f7a221f242e632000dce26580cfae7f4b5d79691fe63152ff3b17d2dabad66",
+      "status": "retained",
+      "retained_path": "docs/tutorial/hitl.md",
+      "sha256": "19f7a221f242e632000dce26580cfae7f4b5d79691fe63152ff3b17d2dabad66"
+    },
+    {
+      "original_path": "docs/tutorial/image_tools.md",
+      "original_sha256": "243b9edeb7d23bd20edbb338949a9fe7a1c533f9206ec03cbb35ed126fd92556",
+      "status": "retained",
+      "retained_path": "docs/tutorial/image_tools.md",
+      "sha256": "243b9edeb7d23bd20edbb338949a9fe7a1c533f9206ec03cbb35ed126fd92556"
+    },
+    {
+      "original_path": "docs/tutorial/mcp.md",
+      "original_sha256": "8c2e394b19e29815462828b82f419d677f4930b294cfd3b0c781f06e84861aec",
+      "status": "retained",
+      "retained_path": "docs/tutorial/mcp.md",
+      "sha256": "8c2e394b19e29815462828b82f419d677f4930b294cfd3b0c781f06e84861aec"
+    },
+    {
+      "original_path": "docs/tutorial/multi_agent_debate.md",
+      "original_sha256": "9168f74786c5c06460941a03036fcf37a6efcc6594e2673db85faf3f66df6b98",
+      "status": "retained",
+      "retained_path": "docs/tutorial/multi_agent_debate.md",
+      "sha256": "9168f74786c5c06460941a03036fcf37a6efcc6594e2673db85faf3f66df6b98"
+    },
+    {
+      "original_path": "docs/tutorial/rag.md",
+      "original_sha256": "a15cb70233bfea26cd6f3d34315202e2f66e10f229ea145b71dc8eb26c8f543b",
+      "status": "retained",
+      "retained_path": "docs/tutorial/rag.md",
+      "sha256": "a15cb70233bfea26cd6f3d34315202e2f66e10f229ea145b71dc8eb26c8f543b"
+    },
+    {
+      "original_path": "docs/tutorial/sew_optimizer.md",
+      "original_sha256": "03ef0d804df47900b7419755fe665f5a25632cd4b05e15a9d1931908d871f70a",
+      "status": "retained",
+      "retained_path": "docs/tutorial/sew_optimizer.md",
+      "sha256": "03ef0d804df47900b7419755fe665f5a25632cd4b05e15a9d1931908d871f70a"
+    },
+    {
+      "original_path": "docs/tutorial/textgrad_optimizer.md",
+      "original_sha256": "711f4db29b424db31115deb8ece3c08bfe28712363a7fbb1c3d3475d03dc3031",
+      "status": "retained",
+      "retained_path": "docs/tutorial/textgrad_optimizer.md",
+      "sha256": "711f4db29b424db31115deb8ece3c08bfe28712363a7fbb1c3d3475d03dc3031"
+    },
+    {
+      "original_path": "docs/tutorial/tools.md",
+      "original_sha256": "7ef82a21375ced52450664fa74897ca3fa0c4878dcb8fe6c1a616eede9ea65af",
+      "status": "retained",
+      "retained_path": "docs/tutorial/tools.md",
+      "sha256": "7ef82a21375ced52450664fa74897ca3fa0c4878dcb8fe6c1a616eede9ea65af"
+    },
+    {
+      "original_path": "docs/tutorial/tools/Gmail_api_setup.md",
+      "original_sha256": "c09ddf7e05917e97bfb0ed507c29ffc00a80a15dd2f71b1aa25babb88a65e11e",
+      "status": "retained",
+      "retained_path": "docs/tutorial/tools/Gmail_api_setup.md",
+      "sha256": "c09ddf7e05917e97bfb0ed507c29ffc00a80a15dd2f71b1aa25babb88a65e11e"
+    },
+    {
+      "original_path": "docs/zh/api/actions.md",
+      "original_sha256": "946635abb5e1d541c8b460aee4fce396318ca3fb1dbb2d6da6f047c4797c8cde",
+      "status": "removed",
+      "reason": "Duplicate language documentation; existing English technical counterpart retained."
+    },
+    {
+      "original_path": "docs/zh/api/agents.md",
+      "original_sha256": "054f8cfb26e3622aea5e1db084203546bc7bdc608cbc5077201c8e3d12f5f49d",
+      "status": "removed",
+      "reason": "Duplicate language documentation; existing English technical counterpart retained."
+    },
+    {
+      "original_path": "docs/zh/api/benchmark.md",
+      "original_sha256": "bfc62f149acdeb137a440ace87c2d13edbab8cb2ea584d7e6893c6b639594382",
+      "status": "removed",
+      "reason": "Duplicate language documentation; existing English technical counterpart retained."
+    },
+    {
+      "original_path": "docs/zh/api/core.md",
+      "original_sha256": "ed64eea79af474e2b8a03edf748699feabea3bd23e3787cc9837939fc1733099",
+      "status": "removed",
+      "reason": "Duplicate language documentation; existing English technical counterpart retained."
+    },
+    {
+      "original_path": "docs/zh/api/evaluators.md",
+      "original_sha256": "882d8eebe5555060166289ecc5751aaff1b8d3f54b710e7cece5ce724c2c6290",
+      "status": "removed",
+      "reason": "Duplicate language documentation; existing English technical counterpart retained."
+    },
+    {
+      "original_path": "docs/zh/api/memory.md",
+      "original_sha256": "2b5c41ac302c3e082734cfb0517e3f66a97d1122979f66eea8df04a6b3106c5e",
+      "status": "removed",
+      "reason": "Duplicate language documentation; existing English technical counterpart retained."
+    },
+    {
+      "original_path": "docs/zh/api/models.md",
+      "original_sha256": "467f9e23585dee4e5a1713949affd2e5cd997c287176f1ecd955986ef4c1b0f9",
+      "status": "removed",
+      "reason": "Duplicate language documentation; existing English technical counterpart retained."
+    },
+    {
+      "original_path": "docs/zh/api/optimizers.md",
+      "original_sha256": "576e21131461dfa4b383541f78521b3a7daec9424f570e88df040c42f2e06b25",
+      "status": "removed",
+      "reason": "Duplicate language documentation; existing English technical counterpart retained."
+    },
+    {
+      "original_path": "docs/zh/api/storages.md",
+      "original_sha256": "e589eafd2b9e047b478ae35d526dc7174a939469d8a6faf73535358a2118e478",
+      "status": "removed",
+      "reason": "Duplicate language documentation; existing English technical counterpart retained."
+    },
+    {
+      "original_path": "docs/zh/api/tools.md",
+      "original_sha256": "d2478b6cc594549b00a829313c61f76e37706468d8ce28966a192a3a79cf5a16",
+      "status": "removed",
+      "reason": "Duplicate language documentation; existing English technical counterpart retained."
+    },
+    {
+      "original_path": "docs/zh/api/workflow.md",
+      "original_sha256": "a739dc0273d6eed1c495a4e521b071245cd2b7274635d6b2865c8d7e9d6f0fef",
+      "status": "removed",
+      "reason": "Duplicate language documentation; existing English technical counterpart retained."
+    },
+    {
+      "original_path": "docs/zh/assets/framework_zh.jpg",
+      "original_sha256": "e8bfdd191ba059913a0bad8091b46eeb71ae21ff6a611ecc92bfb0dc08e73fdd",
+      "status": "removed",
+      "reason": "Duplicate language documentation; existing English technical counterpart retained."
+    },
+    {
+      "original_path": "docs/zh/assets/logo.svg",
+      "original_sha256": "2714e28a01a0c86326d543c9ff900751f854b19d325006499d7da7f795477592",
+      "status": "removed",
+      "reason": "Duplicate language documentation; existing English technical counterpart retained."
+    },
+    {
+      "original_path": "docs/zh/assets/rag_pipeline.png",
+      "original_sha256": "1145244790c926c0e99660d0d0a50c6d9f1f2a2952d7b3bce40d905feaf5469e",
+      "status": "removed",
+      "reason": "Duplicate language documentation; existing English technical counterpart retained."
+    },
+    {
+      "original_path": "docs/zh/index.md",
+      "original_sha256": "035c25c5e0fe278bca4f1ac96c988052313257012e9d8b95857bb64299489844",
+      "status": "removed",
+      "reason": "Duplicate language documentation; existing English technical counterpart retained."
+    },
+    {
+      "original_path": "docs/zh/installation.md",
+      "original_sha256": "7d3852bea7f8d7e754950128b72fae284eec4c44d6d6ff6319101456c43d7456",
+      "status": "removed",
+      "reason": "Duplicate language documentation; existing English technical counterpart retained."
+    },
+    {
+      "original_path": "docs/zh/modules/action_graph.md",
+      "original_sha256": "adec8309b35226c6471930331e483338c6334346a8a139398d8ad0f529e82b9d",
+      "status": "removed",
+      "reason": "Duplicate language documentation; existing English technical counterpart retained."
+    },
+    {
+      "original_path": "docs/zh/modules/agent.md",
+      "original_sha256": "924d42b8c7e3e17e920f5922bb4b11be5609a7c97ec5a1a4ab34e729f33b2fb5",
+      "status": "removed",
+      "reason": "Duplicate language documentation; existing English technical counterpart retained."
+    },
+    {
+      "original_path": "docs/zh/modules/benchmark.md",
+      "original_sha256": "d87399da25a6a397ecafbec8134a57fd780ff49523e54dfc647070914fc829b4",
+      "status": "removed",
+      "reason": "Duplicate language documentation; existing English technical counterpart retained."
+    },
+    {
+      "original_path": "docs/zh/modules/customize_agent.md",
+      "original_sha256": "e5a177554fbf00f57d64ad0d3966fbc8a551d60cbf815c22ffd699161c833069",
+      "status": "removed",
+      "reason": "Duplicate language documentation; existing English technical counterpart retained."
+    },
+    {
+      "original_path": "docs/zh/modules/evaluator.md",
+      "original_sha256": "2810a00694cbcfa13f86f3d94d7f82458c8603d14a21ea39f3eafaa284830fb7",
+      "status": "removed",
+      "reason": "Duplicate language documentation; existing English technical counterpart retained."
+    },
+    {
+      "original_path": "docs/zh/modules/llm.md",
+      "original_sha256": "ac8101e168fc41533d7f15eabc2087e2c3da5f289f46988ab81ed8164453975f",
+      "status": "removed",
+      "reason": "Duplicate language documentation; existing English technical counterpart retained."
+    },
+    {
+      "original_path": "docs/zh/modules/prompt_template.md",
+      "original_sha256": "2a01954d3c9940ead15dd0cce84df9595e1e0370808b31b3fb0d5e7f2769d78e",
+      "status": "removed",
+      "reason": "Duplicate language documentation; existing English technical counterpart retained."
+    },
+    {
+      "original_path": "docs/zh/modules/rag.md",
+      "original_sha256": "58566098a64690eaa3c0329724efef19a8e78026d6c7e3b47a5424f89e27908f",
+      "status": "removed",
+      "reason": "Duplicate language documentation; existing English technical counterpart retained."
+    },
+    {
+      "original_path": "docs/zh/modules/storages.md",
+      "original_sha256": "366f2a3346d9f1379216eac95fa3dc6acd8b7d846de5361deac370844ab77dc5",
+      "status": "removed",
+      "reason": "Duplicate language documentation; existing English technical counterpart retained."
+    },
+    {
+      "original_path": "docs/zh/modules/workflow_graph.md",
+      "original_sha256": "abc00d275a82923e5f004bed92b9ef2bedd0f645b96515c62098fd11a277ab10",
+      "status": "removed",
+      "reason": "Duplicate language documentation; existing English technical counterpart retained."
+    },
+    {
+      "original_path": "docs/zh/quickstart.md",
+      "original_sha256": "2d98f9a2cf54233bf49ad826bad7a0f169ed23e2f90e1fba3ad8336dd1a895ed",
+      "status": "removed",
+      "reason": "Duplicate language documentation; existing English technical counterpart retained."
+    },
+    {
+      "original_path": "docs/zh/tutorial/aflow_optimizer.md",
+      "original_sha256": "8a5b0eca80c827d5d149645e4b60509089335607da66252b0c128bc155c190e8",
+      "status": "removed",
+      "reason": "Duplicate language documentation; existing English technical counterpart retained."
+    },
+    {
+      "original_path": "docs/zh/tutorial/alita_agent.md",
+      "original_sha256": "6f2d59fed54c0330691c5271c52b89a44f31825288afa2f604f70fcc9e62b156",
+      "status": "removed",
+      "reason": "Duplicate language documentation; existing English technical counterpart retained."
+    },
+    {
+      "original_path": "docs/zh/tutorial/benchmark_and_evaluation.md",
+      "original_sha256": "9dbf3ca75f99c43740e51061cd7cb04c3a06433c5f9f58391f3a4bbe9a1b8a89",
+      "status": "removed",
+      "reason": "Duplicate language documentation; existing English technical counterpart retained."
+    },
+    {
+      "original_path": "docs/zh/tutorial/evoprompt_optimizer_zh.md",
+      "original_sha256": "44deee00798f91cb45927aa044d40f5784563deb6fd566606f4e5aa5be3a7001",
+      "status": "removed",
+      "reason": "Duplicate language documentation; existing English technical counterpart retained."
+    },
+    {
+      "original_path": "docs/zh/tutorial/first_agent.md",
+      "original_sha256": "d1243635b8553866c8a93f6938bae978833f9a714abdbefad324ce4d1fa18626",
+      "status": "removed",
+      "reason": "Duplicate language documentation; existing English technical counterpart retained."
+    },
+    {
+      "original_path": "docs/zh/tutorial/first_workflow.md",
+      "original_sha256": "660ff871572a625b9ac181a4174b980d9badbe9820c8ebdf64440ec546f0d106",
+      "status": "removed",
+      "reason": "Duplicate language documentation; existing English technical counterpart retained."
+    },
+    {
+      "original_path": "docs/zh/tutorial/rag.md",
+      "original_sha256": "7b5a1c93a36678c5b875f9853a020e6b0b398d8ac167ed4c753b5d9a87cf1b9a",
+      "status": "removed",
+      "reason": "Duplicate language documentation; existing English technical counterpart retained."
+    },
+    {
+      "original_path": "docs/zh/tutorial/sew_optimizer.md",
+      "original_sha256": "b1c482782fcbec157749f18e88c4eca30609f4385d49dceb765c9fd4ad905ffc",
+      "status": "removed",
+      "reason": "Duplicate language documentation; existing English technical counterpart retained."
+    },
+    {
+      "original_path": "docs/zh/tutorial/textgrad_optimizer.md",
+      "original_sha256": "7057afaf1c823368092b5518ae46a81d6483dd36232a747c2357566478bb84f8",
+      "status": "removed",
+      "reason": "Duplicate language documentation; existing English technical counterpart retained."
+    },
+    {
+      "original_path": "docs/zh/tutorial/tools.md",
+      "original_sha256": "c009cab72f6fa91d28aca56b6302b9f4f3d1994ea20d1f7dfbcc8b4b2c68139e",
+      "status": "removed",
+      "reason": "Duplicate language documentation; existing English technical counterpart retained."
+    },
+    {
+      "original_path": "evoagentx/__init__.py",
+      "original_sha256": "ce87fcc75e7b4f5f827361d1ae096e50e68469a31a4a5825649b6d781e04ad25",
+      "status": "retained",
+      "retained_path": "evoagentx/__init__.py",
+      "sha256": "ce87fcc75e7b4f5f827361d1ae096e50e68469a31a4a5825649b6d781e04ad25"
+    },
+    {
+      "original_path": "evoagentx/actions/__init__.py",
+      "original_sha256": "bc5fccbc4ea6136c106c3510fef1a7be80eec0a71941edbee5331770225f799a",
+      "status": "retained",
+      "retained_path": "evoagentx/actions/__init__.py",
+      "sha256": "bc5fccbc4ea6136c106c3510fef1a7be80eec0a71941edbee5331770225f799a"
+    },
+    {
+      "original_path": "evoagentx/actions/action.py",
+      "original_sha256": "28d27b978873be22cf2e5773c15eebb698e7ac54a7a040f390afb8615fb0be05",
+      "status": "retained",
+      "retained_path": "evoagentx/actions/action.py",
+      "sha256": "28d27b978873be22cf2e5773c15eebb698e7ac54a7a040f390afb8615fb0be05"
+    },
+    {
+      "original_path": "evoagentx/actions/agent_generation.py",
+      "original_sha256": "9edfd1c09e21c174c4273cc29d53962a2574af4ac0c3ed2e3e686e6308c46b45",
+      "status": "retained",
+      "retained_path": "evoagentx/actions/agent_generation.py",
+      "sha256": "9edfd1c09e21c174c4273cc29d53962a2574af4ac0c3ed2e3e686e6308c46b45"
+    },
+    {
+      "original_path": "evoagentx/actions/code_extraction.py",
+      "original_sha256": "77f6de9dca95227980a2e3a709e8a5499ef226f0f309b6f4a45aa1247ce4d010",
+      "status": "retained",
+      "retained_path": "evoagentx/actions/code_extraction.py",
+      "sha256": "77f6de9dca95227980a2e3a709e8a5499ef226f0f309b6f4a45aa1247ce4d010"
+    },
+    {
+      "original_path": "evoagentx/actions/code_verification.py",
+      "original_sha256": "7d4da02af7828ed9696575badac80d1f89fc2fb6aa215e1da15b7d90a1a05555",
+      "status": "retained",
+      "retained_path": "evoagentx/actions/code_verification.py",
+      "sha256": "7d4da02af7828ed9696575badac80d1f89fc2fb6aa215e1da15b7d90a1a05555"
+    },
+    {
+      "original_path": "evoagentx/actions/customize_action.py",
+      "original_sha256": "fc666cb5d54e064fb128af9591abe697b62473e54067b9f44690dda3b21c559c",
+      "status": "retained",
+      "retained_path": "evoagentx/actions/customize_action.py",
+      "sha256": "fc666cb5d54e064fb128af9591abe697b62473e54067b9f44690dda3b21c559c"
+    },
+    {
+      "original_path": "evoagentx/actions/task_planning.py",
+      "original_sha256": "9eb378176f7a31e984a3c4db6729c7957806bd7a598b2d96c4b254b5cc94ce10",
+      "status": "retained",
+      "retained_path": "evoagentx/actions/task_planning.py",
+      "sha256": "9eb378176f7a31e984a3c4db6729c7957806bd7a598b2d96c4b254b5cc94ce10"
+    },
+    {
+      "original_path": "evoagentx/agents/__init__.py",
+      "original_sha256": "7e95fd0309d5d8145afad6ab8e2d13e4dd600ab684440875071cdd7abf618369",
+      "status": "retained",
+      "retained_path": "evoagentx/agents/__init__.py",
+      "sha256": "7e95fd0309d5d8145afad6ab8e2d13e4dd600ab684440875071cdd7abf618369"
+    },
+    {
+      "original_path": "evoagentx/agents/action_agent.py",
+      "original_sha256": "27752ac3f10e050fcacd6b3fafb8f71974d61ce252d73e574ddec112aa99455c",
+      "status": "retained",
+      "retained_path": "evoagentx/agents/action_agent.py",
+      "sha256": "27752ac3f10e050fcacd6b3fafb8f71974d61ce252d73e574ddec112aa99455c"
+    },
+    {
+      "original_path": "evoagentx/agents/agent_generator.py",
+      "original_sha256": "6c3a6e2f0540d4b44a616ad9eb46005cbdb8cdc3cd1df3ad5869f68f5bcd35e8",
+      "status": "retained",
+      "retained_path": "evoagentx/agents/agent_generator.py",
+      "sha256": "6c3a6e2f0540d4b44a616ad9eb46005cbdb8cdc3cd1df3ad5869f68f5bcd35e8"
+    },
+    {
+      "original_path": "evoagentx/agents/agent_manager.py",
+      "original_sha256": "0192226081a3c6153935f754025a45d85bfb66058084d594f31d14928dfc912a",
+      "status": "retained",
+      "retained_path": "evoagentx/agents/agent_manager.py",
+      "sha256": "0192226081a3c6153935f754025a45d85bfb66058084d594f31d14928dfc912a"
+    },
+    {
+      "original_path": "evoagentx/agents/agent.py",
+      "original_sha256": "a1e43e7d6193b6b92b521cabdbcf88a825d1093a3d55b902c1c5d7b7661c05ca",
+      "status": "retained",
+      "retained_path": "evoagentx/agents/agent.py",
+      "sha256": "a1e43e7d6193b6b92b521cabdbcf88a825d1093a3d55b902c1c5d7b7661c05ca"
+    },
+    {
+      "original_path": "evoagentx/agents/customize_agent.py",
+      "original_sha256": "1f24472b15b3e2b3d46d494aa3db20ad8809a6b81da282a8910559f24d5c5c22",
+      "status": "retained",
+      "retained_path": "evoagentx/agents/customize_agent.py",
+      "sha256": "1f24472b15b3e2b3d46d494aa3db20ad8809a6b81da282a8910559f24d5c5c22"
+    },
+    {
+      "original_path": "evoagentx/agents/long_term_memory_agent.py",
+      "original_sha256": "d177dbcf0f20aeb928cf1c593702c8be17461feeee63497ea8643a671c3dd1f2",
+      "status": "retained",
+      "retained_path": "evoagentx/agents/long_term_memory_agent.py",
+      "sha256": "d177dbcf0f20aeb928cf1c593702c8be17461feeee63497ea8643a671c3dd1f2"
+    },
+    {
+      "original_path": "evoagentx/agents/task_planner.py",
+      "original_sha256": "34dc10fd0510de9a3a91a381955f1c5635fe2c7bed7312df479f8b88c73ee4d8",
+      "status": "retained",
+      "retained_path": "evoagentx/agents/task_planner.py",
+      "sha256": "34dc10fd0510de9a3a91a381955f1c5635fe2c7bed7312df479f8b88c73ee4d8"
+    },
+    {
+      "original_path": "evoagentx/agents/workflow_reviewer.py",
+      "original_sha256": "5a2aaa083bcb11e62713b789c103105122180b3f2f98201e18458481d962ec2a",
+      "status": "retained",
+      "retained_path": "evoagentx/agents/workflow_reviewer.py",
+      "sha256": "5a2aaa083bcb11e62713b789c103105122180b3f2f98201e18458481d962ec2a"
+    },
+    {
+      "original_path": "evoagentx/benchmark/__init__.py",
+      "original_sha256": "8d4dc27e196628b3e991691c63fdf288a4dc8c62ed97e4643b21ffd467cdb13a",
+      "status": "retained",
+      "retained_path": "evoagentx/benchmark/__init__.py",
+      "sha256": "8d4dc27e196628b3e991691c63fdf288a4dc8c62ed97e4643b21ffd467cdb13a"
+    },
+    {
+      "original_path": "evoagentx/benchmark/benchmark.py",
+      "original_sha256": "bd4ffe0e2a77707af3e83d6beb80091964405e1a28f75d0060bb4ac3ebace259",
+      "status": "translated",
+      "retained_path": "evoagentx/benchmark/benchmark.py",
+      "sha256": "ce3c8194db7e74d3f739d86d8e5634424337f62be82bbc2c6c1ddeed0955a4b0",
+      "reason": "Translate necessary comments, docstrings, descriptions, or display/error text into English; preserve executable structure and identifiers."
+    },
+    {
+      "original_path": "evoagentx/benchmark/bigbenchhard.py",
+      "original_sha256": "61d70b6042ca1fe866c771758b8222dc42b80c0fc5ac3dd7f738b3560efb0fcb",
+      "status": "retained",
+      "retained_path": "evoagentx/benchmark/bigbenchhard.py",
+      "sha256": "61d70b6042ca1fe866c771758b8222dc42b80c0fc5ac3dd7f738b3560efb0fcb"
+    },
+    {
+      "original_path": "evoagentx/benchmark/gsm8k.py",
+      "original_sha256": "abfca3320ab604ce320728276de79ac83bcebb9012255104e30916776780d6fb",
+      "status": "retained",
+      "retained_path": "evoagentx/benchmark/gsm8k.py",
+      "sha256": "abfca3320ab604ce320728276de79ac83bcebb9012255104e30916776780d6fb"
+    },
+    {
+      "original_path": "evoagentx/benchmark/hotpotqa.py",
+      "original_sha256": "f3adf5d6ae6df2053d5ede62cade508cb872575e32e1e5b8de837cce67acaab4",
+      "status": "retained",
+      "retained_path": "evoagentx/benchmark/hotpotqa.py",
+      "sha256": "f3adf5d6ae6df2053d5ede62cade508cb872575e32e1e5b8de837cce67acaab4"
+    },
+    {
+      "original_path": "evoagentx/benchmark/humaneval.py",
+      "original_sha256": "d291c7707102ffeaffbcfb41ec41321391abef8f1dbb9657468af38ff65833ce",
+      "status": "retained",
+      "retained_path": "evoagentx/benchmark/humaneval.py",
+      "sha256": "d291c7707102ffeaffbcfb41ec41321391abef8f1dbb9657468af38ff65833ce"
+    },
+    {
+      "original_path": "evoagentx/benchmark/lcb_utils/__init__.py",
+      "original_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "status": "retained",
+      "retained_path": "evoagentx/benchmark/lcb_utils/__init__.py",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "original_path": "evoagentx/benchmark/lcb_utils/code_execution.py",
+      "original_sha256": "5a5d0b81c87e8b184f737891b995a15166e6633d10c6ca5f51673afe41bd8cb1",
+      "status": "retained",
+      "retained_path": "evoagentx/benchmark/lcb_utils/code_execution.py",
+      "sha256": "5a5d0b81c87e8b184f737891b995a15166e6633d10c6ca5f51673afe41bd8cb1"
+    },
+    {
+      "original_path": "evoagentx/benchmark/lcb_utils/code_generation.py",
+      "original_sha256": "24458534f8873d0d55a96efcd0802a8ce89e05c9ab714d034619560ca7eaa60b",
+      "status": "retained",
+      "retained_path": "evoagentx/benchmark/lcb_utils/code_generation.py",
+      "sha256": "24458534f8873d0d55a96efcd0802a8ce89e05c9ab714d034619560ca7eaa60b"
+    },
+    {
+      "original_path": "evoagentx/benchmark/lcb_utils/evaluation.py",
+      "original_sha256": "48150c0fea751655455092cac1165cf1e96173013a69135fb2f23534712dad4b",
+      "status": "retained",
+      "retained_path": "evoagentx/benchmark/lcb_utils/evaluation.py",
+      "sha256": "48150c0fea751655455092cac1165cf1e96173013a69135fb2f23534712dad4b"
+    },
+    {
+      "original_path": "evoagentx/benchmark/lcb_utils/test_output_prediction.py",
+      "original_sha256": "b0e7c1357894be6a6c6593d2e3ca3f58ee781b57da806b9aae503a8df8228070",
+      "status": "retained",
+      "retained_path": "evoagentx/benchmark/lcb_utils/test_output_prediction.py",
+      "sha256": "b0e7c1357894be6a6c6593d2e3ca3f58ee781b57da806b9aae503a8df8228070"
+    },
+    {
+      "original_path": "evoagentx/benchmark/lcb_utils/utils.py",
+      "original_sha256": "6d741a428c3521726067d2901d1efd7d3513d9a820477689a95fb4f51659c6d0",
+      "status": "retained",
+      "retained_path": "evoagentx/benchmark/lcb_utils/utils.py",
+      "sha256": "6d741a428c3521726067d2901d1efd7d3513d9a820477689a95fb4f51659c6d0"
+    },
+    {
+      "original_path": "evoagentx/benchmark/livecodebench.py",
+      "original_sha256": "525ec2b91c42b2bcf09300189d200c9741724f171a4bd6c034d75aeff40a91b2",
+      "status": "retained",
+      "retained_path": "evoagentx/benchmark/livecodebench.py",
+      "sha256": "525ec2b91c42b2bcf09300189d200c9741724f171a4bd6c034d75aeff40a91b2"
+    },
+    {
+      "original_path": "evoagentx/benchmark/math_benchmark.py",
+      "original_sha256": "7776cddde0994a795210c58bbfd1e0e11531958609c510fd265f13c51e87918e",
+      "status": "retained",
+      "retained_path": "evoagentx/benchmark/math_benchmark.py",
+      "sha256": "7776cddde0994a795210c58bbfd1e0e11531958609c510fd265f13c51e87918e"
+    },
+    {
+      "original_path": "evoagentx/benchmark/mbpp.py",
+      "original_sha256": "dede9421f544b34b5955870af1464cc6679d4486ee24ddb2e1b7ae71a1d7ac9e",
+      "status": "retained",
+      "retained_path": "evoagentx/benchmark/mbpp.py",
+      "sha256": "dede9421f544b34b5955870af1464cc6679d4486ee24ddb2e1b7ae71a1d7ac9e"
+    },
+    {
+      "original_path": "evoagentx/benchmark/measures.py",
+      "original_sha256": "cc13d6052949791f0d7c64f2cedc1976fe3d966a459004664360f3fb4c3a6ef3",
+      "status": "retained",
+      "retained_path": "evoagentx/benchmark/measures.py",
+      "sha256": "cc13d6052949791f0d7c64f2cedc1976fe3d966a459004664360f3fb4c3a6ef3"
+    },
+    {
+      "original_path": "evoagentx/benchmark/nq.py",
+      "original_sha256": "0040d9937ab458a175448f47db6766f3adafdece56f097c3c29cfa2835d6cdec",
+      "status": "retained",
+      "retained_path": "evoagentx/benchmark/nq.py",
+      "sha256": "0040d9937ab458a175448f47db6766f3adafdece56f097c3c29cfa2835d6cdec"
+    },
+    {
+      "original_path": "evoagentx/benchmark/README.md",
+      "original_sha256": "d8c1c8bee7118fe6157ebc751661324be1ed75887305961e510060c46d5454df",
+      "status": "retained",
+      "retained_path": "evoagentx/benchmark/README.md",
+      "sha256": "d8c1c8bee7118fe6157ebc751661324be1ed75887305961e510060c46d5454df"
+    },
+    {
+      "original_path": "evoagentx/benchmark/real_mm_rag.py",
+      "original_sha256": "08be2d4d49031efc51f09612fe2f277dd72afd30aacabcf07185db05bcf5d03f",
+      "status": "retained",
+      "retained_path": "evoagentx/benchmark/real_mm_rag.py",
+      "sha256": "08be2d4d49031efc51f09612fe2f277dd72afd30aacabcf07185db05bcf5d03f"
+    },
+    {
+      "original_path": "evoagentx/benchmark/WorfBench.py",
+      "original_sha256": "4651e74bfb127ab79d3240e7ed344e09660aaab6b2b1f9b19cfced48af8f0c59",
+      "status": "retained",
+      "retained_path": "evoagentx/benchmark/WorfBench.py",
+      "sha256": "4651e74bfb127ab79d3240e7ed344e09660aaab6b2b1f9b19cfced48af8f0c59"
+    },
+    {
+      "original_path": "evoagentx/config.py",
+      "original_sha256": "9bd74ee766493757b8621f193f9aa778e8f4c59d04fa3abace6788b1e002ebf0",
+      "status": "retained",
+      "retained_path": "evoagentx/config.py",
+      "sha256": "9bd74ee766493757b8621f193f9aa778e8f4c59d04fa3abace6788b1e002ebf0"
+    },
+    {
+      "original_path": "evoagentx/core/__init__.py",
+      "original_sha256": "ebb4212b8e9346759fab7e76b494dbbcc34a46455890d8315a0fb381256c4703",
+      "status": "retained",
+      "retained_path": "evoagentx/core/__init__.py",
+      "sha256": "ebb4212b8e9346759fab7e76b494dbbcc34a46455890d8315a0fb381256c4703"
+    },
+    {
+      "original_path": "evoagentx/core/base_config.py",
+      "original_sha256": "be5d34108ba7a63d4751915529ad02ecf6f92d8c7b9b9a2a457671e9ee16a1a6",
+      "status": "retained",
+      "retained_path": "evoagentx/core/base_config.py",
+      "sha256": "be5d34108ba7a63d4751915529ad02ecf6f92d8c7b9b9a2a457671e9ee16a1a6"
+    },
+    {
+      "original_path": "evoagentx/core/callbacks.py",
+      "original_sha256": "4ef04fb2d80c937254364df934b5d94d7163c11bba31512a986224972c8e2a24",
+      "status": "retained",
+      "retained_path": "evoagentx/core/callbacks.py",
+      "sha256": "4ef04fb2d80c937254364df934b5d94d7163c11bba31512a986224972c8e2a24"
+    },
+    {
+      "original_path": "evoagentx/core/decorators.py",
+      "original_sha256": "5589edb4b84702fec076023c90f1469dd033fb8a74020d741ac1c083d12d2140",
+      "status": "retained",
+      "retained_path": "evoagentx/core/decorators.py",
+      "sha256": "5589edb4b84702fec076023c90f1469dd033fb8a74020d741ac1c083d12d2140"
+    },
+    {
+      "original_path": "evoagentx/core/exception.py",
+      "original_sha256": "156a0d0b8cc402d2a577d7d54fc54c0249354ce851b88030bf3c6a8b90175cbd",
+      "status": "retained",
+      "retained_path": "evoagentx/core/exception.py",
+      "sha256": "156a0d0b8cc402d2a577d7d54fc54c0249354ce851b88030bf3c6a8b90175cbd"
+    },
+    {
+      "original_path": "evoagentx/core/logging.py",
+      "original_sha256": "a9b74c990eb02391efa007f0e1558089bc684bdd2eab9dc195596e2e3a1a47a5",
+      "status": "translated",
+      "retained_path": "evoagentx/core/logging.py",
+      "sha256": "7ea8367bcbd3a734cfac926bc2c059616e0ce766dd31aa2254a059d3a1380c69",
+      "reason": "Translate necessary comments, docstrings, descriptions, or display/error text into English; preserve executable structure and identifiers."
+    },
+    {
+      "original_path": "evoagentx/core/message.py",
+      "original_sha256": "1bb1d6f803d3497ae638f1b4e672c111579b1c2ef285ec542c7ab20587254856",
+      "status": "retained",
+      "retained_path": "evoagentx/core/message.py",
+      "sha256": "1bb1d6f803d3497ae638f1b4e672c111579b1c2ef285ec542c7ab20587254856"
+    },
+    {
+      "original_path": "evoagentx/core/metadata.py",
+      "original_sha256": "b874b48ac36ed31d0be5adf38a52639ea0d6e88544140fb43966d5bc1c326462",
+      "status": "retained",
+      "retained_path": "evoagentx/core/metadata.py",
+      "sha256": "b874b48ac36ed31d0be5adf38a52639ea0d6e88544140fb43966d5bc1c326462"
+    },
+    {
+      "original_path": "evoagentx/core/module_utils.py",
+      "original_sha256": "64e75449ce0e2c9b3f17779853f4c997f1d18ab70abc6a90a55ccdc8249f1289",
+      "status": "translated",
+      "retained_path": "evoagentx/core/module_utils.py",
+      "sha256": "fe1d7967795977cd0aa69c601731e306266c4d2b403bcaca79ea01191225ce23",
+      "reason": "Translate necessary comments, docstrings, descriptions, or display/error text into English; preserve executable structure and identifiers."
+    },
+    {
+      "original_path": "evoagentx/core/module.py",
+      "original_sha256": "2a4ae3b5a393ccf08ebb3fa0d50718caea596b7b839bdf2d1e80e47154dc1597",
+      "status": "retained",
+      "retained_path": "evoagentx/core/module.py",
+      "sha256": "2a4ae3b5a393ccf08ebb3fa0d50718caea596b7b839bdf2d1e80e47154dc1597"
+    },
+    {
+      "original_path": "evoagentx/core/parser.py",
+      "original_sha256": "a4b5c2d31b6055e73120c717be3a387cdef6886e86d163202336ea0a8b4e7b4b",
+      "status": "retained",
+      "retained_path": "evoagentx/core/parser.py",
+      "sha256": "a4b5c2d31b6055e73120c717be3a387cdef6886e86d163202336ea0a8b4e7b4b"
+    },
+    {
+      "original_path": "evoagentx/core/registry.py",
+      "original_sha256": "0b8345824c7476db1157f43288eeab8e9e26207c25e0f21a470dc56e0be5551e",
+      "status": "retained",
+      "retained_path": "evoagentx/core/registry.py",
+      "sha256": "0b8345824c7476db1157f43288eeab8e9e26207c25e0f21a470dc56e0be5551e"
+    },
+    {
+      "original_path": "evoagentx/evaluators/__init__.py",
+      "original_sha256": "6d0b2e23ef248980eec0f438ef3a0f3cc748c0502eaf187ece4c2ca84d80b151",
+      "status": "retained",
+      "retained_path": "evoagentx/evaluators/__init__.py",
+      "sha256": "6d0b2e23ef248980eec0f438ef3a0f3cc748c0502eaf187ece4c2ca84d80b151"
+    },
+    {
+      "original_path": "evoagentx/evaluators/aflow_evaluator.py",
+      "original_sha256": "00b101aaee0b80d0d547ecd9fd0f297ab6756a415a01e3bbe6c0dfe99fb1e28b",
+      "status": "retained",
+      "retained_path": "evoagentx/evaluators/aflow_evaluator.py",
+      "sha256": "00b101aaee0b80d0d547ecd9fd0f297ab6756a415a01e3bbe6c0dfe99fb1e28b"
+    },
+    {
+      "original_path": "evoagentx/evaluators/evaluator.py",
+      "original_sha256": "6e45558e3c61f4782fa7f54b5475b15d150a6c7a991fc7b90a9edef5ec0d14ea",
+      "status": "retained",
+      "retained_path": "evoagentx/evaluators/evaluator.py",
+      "sha256": "6e45558e3c61f4782fa7f54b5475b15d150a6c7a991fc7b90a9edef5ec0d14ea"
+    },
+    {
+      "original_path": "evoagentx/frameworks/multi_agent_debate/debate.py",
+      "original_sha256": "65b1c7c70a035a397bf9529c81243eff116dd9eaddee91eadc9ea1659fba8f48",
+      "status": "translated",
+      "retained_path": "evoagentx/frameworks/multi_agent_debate/debate.py",
+      "sha256": "3f91e445282f7eb0fe381f858d96da8e5bc841207d1d7fc016235535aa8721d7",
+      "reason": "Translate necessary comments, docstrings, descriptions, or display/error text into English; preserve executable structure and identifiers."
+    },
+    {
+      "original_path": "evoagentx/frameworks/multi_agent_debate/pruning.py",
+      "original_sha256": "7f80a16a93898a0bffec19b7530fd2d6f4a4b451854a0b0a70d153c8b0fa6bd1",
+      "status": "translated",
+      "retained_path": "evoagentx/frameworks/multi_agent_debate/pruning.py",
+      "sha256": "50b77ca3fe5c5cb9eb86bbd3ded9419f7321bb8ba41201d37aac5f1d9d691349",
+      "reason": "Translate necessary comments, docstrings, descriptions, or display/error text into English; preserve executable structure and identifiers."
+    },
+    {
+      "original_path": "evoagentx/frameworks/multi_agent_debate/utils.py",
+      "original_sha256": "ac6d8c2298bffc2b91bf3e3c72605ecd022ae682c46477f46938c4d649cef3e8",
+      "status": "retained",
+      "retained_path": "evoagentx/frameworks/multi_agent_debate/utils.py",
+      "sha256": "ac6d8c2298bffc2b91bf3e3c72605ecd022ae682c46477f46938c4d649cef3e8"
+    },
+    {
+      "original_path": "evoagentx/hitl/__init__.py",
+      "original_sha256": "066d3ec0023ad025189f8551e99807ec5a4aee65a3557d2e3c5f10602165b39a",
+      "status": "retained",
+      "retained_path": "evoagentx/hitl/__init__.py",
+      "sha256": "066d3ec0023ad025189f8551e99807ec5a4aee65a3557d2e3c5f10602165b39a"
+    },
+    {
+      "original_path": "evoagentx/hitl/approval_manager.py",
+      "original_sha256": "72ebfa00b2fd09fab5f0d4f71b4a7c146956f2aafae2e9e666a7ee58e57ec242",
+      "status": "retained",
+      "retained_path": "evoagentx/hitl/approval_manager.py",
+      "sha256": "72ebfa00b2fd09fab5f0d4f71b4a7c146956f2aafae2e9e666a7ee58e57ec242"
+    },
+    {
+      "original_path": "evoagentx/hitl/hitl_gui.py",
+      "original_sha256": "27dd8b1e999fe69bccaeaab8a9c51a1de9c1c38572c1a902ed8f5b3d16b2a702",
+      "status": "retained",
+      "retained_path": "evoagentx/hitl/hitl_gui.py",
+      "sha256": "27dd8b1e999fe69bccaeaab8a9c51a1de9c1c38572c1a902ed8f5b3d16b2a702"
+    },
+    {
+      "original_path": "evoagentx/hitl/hitl.py",
+      "original_sha256": "7826746491a418c0ea0fa2a4c1e7674c1e4596fde4520351607bbb9b17bc36bf",
+      "status": "retained",
+      "retained_path": "evoagentx/hitl/hitl.py",
+      "sha256": "7826746491a418c0ea0fa2a4c1e7674c1e4596fde4520351607bbb9b17bc36bf"
+    },
+    {
+      "original_path": "evoagentx/hitl/interceptor_agent.py",
+      "original_sha256": "8f8161556d19b95457aed48370d87ac9858dfa7029371fa55158e15a386109a6",
+      "status": "retained",
+      "retained_path": "evoagentx/hitl/interceptor_agent.py",
+      "sha256": "8f8161556d19b95457aed48370d87ac9858dfa7029371fa55158e15a386109a6"
+    },
+    {
+      "original_path": "evoagentx/hitl/special_hitl_agent.py",
+      "original_sha256": "dff6f159242ff181cc9a16e3be2c7addf41c9a6be93db70d2da2a0b935072230",
+      "status": "retained",
+      "retained_path": "evoagentx/hitl/special_hitl_agent.py",
+      "sha256": "dff6f159242ff181cc9a16e3be2c7addf41c9a6be93db70d2da2a0b935072230"
+    },
+    {
+      "original_path": "evoagentx/hitl/workflow_editor.py",
+      "original_sha256": "ab19a071a822ed04aba5372c1976f96603ab196655385b12ed9a7d613341fe63",
+      "status": "retained",
+      "retained_path": "evoagentx/hitl/workflow_editor.py",
+      "sha256": "ab19a071a822ed04aba5372c1976f96603ab196655385b12ed9a7d613341fe63"
+    },
+    {
+      "original_path": "evoagentx/memory/__init__.py",
+      "original_sha256": "2a83d2717440ff0bbeebc0d5c07281699ca562ecb44513ad65bf9240c535d5dd",
+      "status": "retained",
+      "retained_path": "evoagentx/memory/__init__.py",
+      "sha256": "2a83d2717440ff0bbeebc0d5c07281699ca562ecb44513ad65bf9240c535d5dd"
+    },
+    {
+      "original_path": "evoagentx/memory/context_manager.py",
+      "original_sha256": "29cab2b102d2fc0d8a1f7feefbb220870e952f8ab0ee731b72423bd1e63af9ca",
+      "status": "retained",
+      "retained_path": "evoagentx/memory/context_manager.py",
+      "sha256": "29cab2b102d2fc0d8a1f7feefbb220870e952f8ab0ee731b72423bd1e63af9ca"
+    },
+    {
+      "original_path": "evoagentx/memory/long_term_memory.py",
+      "original_sha256": "14be2efc3d85bdc4ad2777c67c678d769d6b53123ef19a688459dea8e85db946",
+      "status": "retained",
+      "retained_path": "evoagentx/memory/long_term_memory.py",
+      "sha256": "14be2efc3d85bdc4ad2777c67c678d769d6b53123ef19a688459dea8e85db946"
+    },
+    {
+      "original_path": "evoagentx/memory/memory_manager.py",
+      "original_sha256": "da0c0f8a414768f3c4730496d9974d36262d861c771988bf642765f4bbee5d3b",
+      "status": "retained",
+      "retained_path": "evoagentx/memory/memory_manager.py",
+      "sha256": "da0c0f8a414768f3c4730496d9974d36262d861c771988bf642765f4bbee5d3b"
+    },
+    {
+      "original_path": "evoagentx/memory/memory.py",
+      "original_sha256": "dc39018a083cb9d8406826713e7eaff58a413f93c38be04d76e296e141bd8765",
+      "status": "retained",
+      "retained_path": "evoagentx/memory/memory.py",
+      "sha256": "dc39018a083cb9d8406826713e7eaff58a413f93c38be04d76e296e141bd8765"
+    },
+    {
+      "original_path": "evoagentx/models/__init__.py",
+      "original_sha256": "8719138dd6991d17637ae1e975c58edc07d9846d8930307e9d11a9765d1d9ac2",
+      "status": "retained",
+      "retained_path": "evoagentx/models/__init__.py",
+      "sha256": "8719138dd6991d17637ae1e975c58edc07d9846d8930307e9d11a9765d1d9ac2"
+    },
+    {
+      "original_path": "evoagentx/models/aliyun_model.py",
+      "original_sha256": "d283fd1ce63b1c60b0360c05c195291b5dabcd9becc6c7d6e89ae59eb9d55789",
+      "status": "retained",
+      "retained_path": "evoagentx/models/aliyun_model.py",
+      "sha256": "d283fd1ce63b1c60b0360c05c195291b5dabcd9becc6c7d6e89ae59eb9d55789"
+    },
+    {
+      "original_path": "evoagentx/models/base_model.py",
+      "original_sha256": "46fca4e73385245f0d5cd1151751821125229c52b1ba3cc79a37a3dbe0ec23fd",
+      "status": "retained",
+      "retained_path": "evoagentx/models/base_model.py",
+      "sha256": "46fca4e73385245f0d5cd1151751821125229c52b1ba3cc79a37a3dbe0ec23fd"
+    },
+    {
+      "original_path": "evoagentx/models/litellm_model.py",
+      "original_sha256": "fabecf0ef937321a14f0ba9961b76f26418449b04b54f4dc1f96019f2d6ed744",
+      "status": "retained",
+      "retained_path": "evoagentx/models/litellm_model.py",
+      "sha256": "fabecf0ef937321a14f0ba9961b76f26418449b04b54f4dc1f96019f2d6ed744"
+    },
+    {
+      "original_path": "evoagentx/models/model_configs.py",
+      "original_sha256": "02c2e7996e7adb4e66541db9caa1c49d5744c559f8ec10dfdd8447ab06007d9a",
+      "status": "retained",
+      "retained_path": "evoagentx/models/model_configs.py",
+      "sha256": "02c2e7996e7adb4e66541db9caa1c49d5744c559f8ec10dfdd8447ab06007d9a"
+    },
+    {
+      "original_path": "evoagentx/models/model_utils.py",
+      "original_sha256": "a9df630c7970d27460fc7460965050bb75699ae840d9702f7a207cb3cfaa7192",
+      "status": "retained",
+      "retained_path": "evoagentx/models/model_utils.py",
+      "sha256": "a9df630c7970d27460fc7460965050bb75699ae840d9702f7a207cb3cfaa7192"
+    },
+    {
+      "original_path": "evoagentx/models/novita_model.py",
+      "original_sha256": "5d6463ddbc59438361a139894b7a9632e112e2f85dfe244fb1bd414d2ccb74fd",
+      "status": "retained",
+      "retained_path": "evoagentx/models/novita_model.py",
+      "sha256": "5d6463ddbc59438361a139894b7a9632e112e2f85dfe244fb1bd414d2ccb74fd"
+    },
+    {
+      "original_path": "evoagentx/models/openai_model.py",
+      "original_sha256": "a65b29793857a777f01a61614a5039b6faabf7e74913a50a5775f45c432a25e7",
+      "status": "retained",
+      "retained_path": "evoagentx/models/openai_model.py",
+      "sha256": "a65b29793857a777f01a61614a5039b6faabf7e74913a50a5775f45c432a25e7"
+    },
+    {
+      "original_path": "evoagentx/models/openrouter_model.py",
+      "original_sha256": "823b3be229859dc3469b31ad4bcc7e02e6c90763ac0cf4659c5068837da065da",
+      "status": "retained",
+      "retained_path": "evoagentx/models/openrouter_model.py",
+      "sha256": "823b3be229859dc3469b31ad4bcc7e02e6c90763ac0cf4659c5068837da065da"
+    },
+    {
+      "original_path": "evoagentx/models/siliconflow_model.py",
+      "original_sha256": "cf96661b9098d6a7f87c324bf24ba0c639a12affc4e271f621c6997eced38f11",
+      "status": "retained",
+      "retained_path": "evoagentx/models/siliconflow_model.py",
+      "sha256": "cf96661b9098d6a7f87c324bf24ba0c639a12affc4e271f621c6997eced38f11"
+    },
+    {
+      "original_path": "evoagentx/optimizers/__init__.py",
+      "original_sha256": "a59c81810cecb19656a6feb0839178749cb66a356688bc325d834b7e714a584e",
+      "status": "retained",
+      "retained_path": "evoagentx/optimizers/__init__.py",
+      "sha256": "a59c81810cecb19656a6feb0839178749cb66a356688bc325d834b7e714a584e"
+    },
+    {
+      "original_path": "evoagentx/optimizers/aflow_optimizer.py",
+      "original_sha256": "2b5000ccd3804aa542aab1c698bf052f9a5a1e2513c39a9d6e4f1f154cac90ca",
+      "status": "retained",
+      "retained_path": "evoagentx/optimizers/aflow_optimizer.py",
+      "sha256": "2b5000ccd3804aa542aab1c698bf052f9a5a1e2513c39a9d6e4f1f154cac90ca"
+    },
+    {
+      "original_path": "evoagentx/optimizers/engine/__init__.py",
+      "original_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "status": "retained",
+      "retained_path": "evoagentx/optimizers/engine/__init__.py",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "original_path": "evoagentx/optimizers/engine/base.py",
+      "original_sha256": "83f95346a50d22635d2ba025681908095715693980ca848faa720280aa7d009d",
+      "status": "retained",
+      "retained_path": "evoagentx/optimizers/engine/base.py",
+      "sha256": "83f95346a50d22635d2ba025681908095715693980ca848faa720280aa7d009d"
+    },
+    {
+      "original_path": "evoagentx/optimizers/engine/decorators.py",
+      "original_sha256": "62ca3bd278c107b455755ffc3045c9e62cca55cf9637dd90056e87f54cbe3137",
+      "status": "translated",
+      "retained_path": "evoagentx/optimizers/engine/decorators.py",
+      "sha256": "ab209718adb0cf846b7962ef2b31d20d4dc22328a574a6ccbbc6049be22f89f9",
+      "reason": "Translate necessary comments, docstrings, descriptions, or display/error text into English; preserve executable structure and identifiers."
+    },
+    {
+      "original_path": "evoagentx/optimizers/engine/registry.py",
+      "original_sha256": "7f9c698896b983fd506eedba8679aa7291aa74a0b60c4fd7ca01c222e348b661",
+      "status": "retained",
+      "retained_path": "evoagentx/optimizers/engine/registry.py",
+      "sha256": "7f9c698896b983fd506eedba8679aa7291aa74a0b60c4fd7ca01c222e348b661"
+    },
+    {
+      "original_path": "evoagentx/optimizers/evoprompt_optimizer.py",
+      "original_sha256": "c8e70cc2ae0f268a556f60ee1853d5c283dd9a811c9f3f8d731f8cd7b60993e0",
+      "status": "retained",
+      "retained_path": "evoagentx/optimizers/evoprompt_optimizer.py",
+      "sha256": "c8e70cc2ae0f268a556f60ee1853d5c283dd9a811c9f3f8d731f8cd7b60993e0"
+    },
+    {
+      "original_path": "evoagentx/optimizers/example_optimizer.py",
+      "original_sha256": "05705b10b927f396a1c866100cb492d7593503433bcf22c1a5a35f9f33c0efbe",
+      "status": "retained",
+      "retained_path": "evoagentx/optimizers/example_optimizer.py",
+      "sha256": "05705b10b927f396a1c866100cb492d7593503433bcf22c1a5a35f9f33c0efbe"
+    },
+    {
+      "original_path": "evoagentx/optimizers/map_elites_optimizer.py",
+      "original_sha256": "fbe8206284fb96e2db549c948eecb73a114790683e66a53ff69698179bc3ae03",
+      "status": "retained",
+      "retained_path": "evoagentx/optimizers/map_elites_optimizer.py",
+      "sha256": "fbe8206284fb96e2db549c948eecb73a114790683e66a53ff69698179bc3ae03"
+    },
+    {
+      "original_path": "evoagentx/optimizers/mipro_optimizer.py",
+      "original_sha256": "938a368e54fa194804c8f8e067d6e3d8887a74abc416da26d87d510013b4894f",
+      "status": "retained",
+      "retained_path": "evoagentx/optimizers/mipro_optimizer.py",
+      "sha256": "938a368e54fa194804c8f8e067d6e3d8887a74abc416da26d87d510013b4894f"
+    },
+    {
+      "original_path": "evoagentx/optimizers/optimizer_core.py",
+      "original_sha256": "cd80f98947a65a3e74be7256bcafce1000f1a52b50b4bbf370f764f99cba8235",
+      "status": "translated",
+      "retained_path": "evoagentx/optimizers/optimizer_core.py",
+      "sha256": "f21035d275784e135b8af9c27a7561c284fc52ed11b277bbfd5ec67e344ce7d8",
+      "reason": "Translate necessary comments, docstrings, descriptions, or display/error text into English; preserve executable structure and identifiers."
+    },
+    {
+      "original_path": "evoagentx/optimizers/optimizer.py",
+      "original_sha256": "005758def46b4896121609c49c73de126648eefec911323578e5797c19198456",
+      "status": "retained",
+      "retained_path": "evoagentx/optimizers/optimizer.py",
+      "sha256": "005758def46b4896121609c49c73de126648eefec911323578e5797c19198456"
+    },
+    {
+      "original_path": "evoagentx/optimizers/sew_optimizer.py",
+      "original_sha256": "61a98ceef9b999a34cc059ad248db2a6e7e57fb0f79227d0eac290b4084130eb",
+      "status": "retained",
+      "retained_path": "evoagentx/optimizers/sew_optimizer.py",
+      "sha256": "61a98ceef9b999a34cc059ad248db2a6e7e57fb0f79227d0eac290b4084130eb"
+    },
+    {
+      "original_path": "evoagentx/optimizers/textgrad_optimizer.py",
+      "original_sha256": "2d2da5f30b24a1c98175edacf6b6ae814c9e8f0014dc3abc6072c6a28108d112",
+      "status": "retained",
+      "retained_path": "evoagentx/optimizers/textgrad_optimizer.py",
+      "sha256": "2d2da5f30b24a1c98175edacf6b6ae814c9e8f0014dc3abc6072c6a28108d112"
+    },
+    {
+      "original_path": "evoagentx/prompts/__init__.py",
+      "original_sha256": "5a56e27161494023e112e983c447ff4015590994c300e711d3e3f22dbc0fa589",
+      "status": "retained",
+      "retained_path": "evoagentx/prompts/__init__.py",
+      "sha256": "5a56e27161494023e112e983c447ff4015590994c300e711d3e3f22dbc0fa589"
+    },
+    {
+      "original_path": "evoagentx/prompts/agent_generator.py",
+      "original_sha256": "4274dddf797bd3e14c7cb832e95c325c4ce47dfe11bf1a75f440ad7bbfbb214c",
+      "status": "retained",
+      "retained_path": "evoagentx/prompts/agent_generator.py",
+      "sha256": "4274dddf797bd3e14c7cb832e95c325c4ce47dfe11bf1a75f440ad7bbfbb214c"
+    },
+    {
+      "original_path": "evoagentx/prompts/code_extraction.py",
+      "original_sha256": "99fde1699cd3e8625398a8767a374a1e578c0067d1fe01913a11c8351d4ea6fa",
+      "status": "retained",
+      "retained_path": "evoagentx/prompts/code_extraction.py",
+      "sha256": "99fde1699cd3e8625398a8767a374a1e578c0067d1fe01913a11c8351d4ea6fa"
+    },
+    {
+      "original_path": "evoagentx/prompts/code_verification.py",
+      "original_sha256": "95dadd820306c19fea4ffd0e15aaa990621e29c42a5f5d8bfb48a88210d0ce21",
+      "status": "retained",
+      "retained_path": "evoagentx/prompts/code_verification.py",
+      "sha256": "95dadd820306c19fea4ffd0e15aaa990621e29c42a5f5d8bfb48a88210d0ce21"
+    },
+    {
+      "original_path": "evoagentx/prompts/context_extraction.py",
+      "original_sha256": "78e0e2a0d437fb5cbc34cae804c67b17d3207ea8378ac34bae9bf0e1808a4653",
+      "status": "retained",
+      "retained_path": "evoagentx/prompts/context_extraction.py",
+      "sha256": "78e0e2a0d437fb5cbc34cae804c67b17d3207ea8378ac34bae9bf0e1808a4653"
+    },
+    {
+      "original_path": "evoagentx/prompts/customize_agent.py",
+      "original_sha256": "3c345b08acd0146cd37830393a0bc2e5d34a11a46026ccb2b6d7a3f14bfbd44e",
+      "status": "retained",
+      "retained_path": "evoagentx/prompts/customize_agent.py",
+      "sha256": "3c345b08acd0146cd37830393a0bc2e5d34a11a46026ccb2b6d7a3f14bfbd44e"
+    },
+    {
+      "original_path": "evoagentx/prompts/memory/manager.py",
+      "original_sha256": "c5bf9aa6d7a456c1122de9f53fc887985f9e0736a93a791c20554fd497e2bb0a",
+      "status": "retained",
+      "retained_path": "evoagentx/prompts/memory/manager.py",
+      "sha256": "c5bf9aa6d7a456c1122de9f53fc887985f9e0736a93a791c20554fd497e2bb0a"
+    },
+    {
+      "original_path": "evoagentx/prompts/operators.py",
+      "original_sha256": "c7243ed1f43c51f3d37edf0cb1f60da36e5dc473e3fc4555c95c7d13424262e9",
+      "status": "retained",
+      "retained_path": "evoagentx/prompts/operators.py",
+      "sha256": "c7243ed1f43c51f3d37edf0cb1f60da36e5dc473e3fc4555c95c7d13424262e9"
+    },
+    {
+      "original_path": "evoagentx/prompts/optimizers/aflow_optimizer.py",
+      "original_sha256": "0395639a71e5b8783ed9d97f3718d103adb90b3b3b7102b1ff6bb711f71d1a3f",
+      "status": "retained",
+      "retained_path": "evoagentx/prompts/optimizers/aflow_optimizer.py",
+      "sha256": "0395639a71e5b8783ed9d97f3718d103adb90b3b3b7102b1ff6bb711f71d1a3f"
+    },
+    {
+      "original_path": "evoagentx/prompts/optimizers/textgrad_optimizer.py",
+      "original_sha256": "608fa75f5de84f47fa8e92dd8e11dc1d40920b0bc9ad5e98541c9509491dbb47",
+      "status": "retained",
+      "retained_path": "evoagentx/prompts/optimizers/textgrad_optimizer.py",
+      "sha256": "608fa75f5de84f47fa8e92dd8e11dc1d40920b0bc9ad5e98541c9509491dbb47"
+    },
+    {
+      "original_path": "evoagentx/prompts/output_extraction.py",
+      "original_sha256": "24f0a527e3e6dd056493463ff6dd988c4cbc9f3a1308dfa9b9fc61b246eb49a2",
+      "status": "retained",
+      "retained_path": "evoagentx/prompts/output_extraction.py",
+      "sha256": "24f0a527e3e6dd056493463ff6dd988c4cbc9f3a1308dfa9b9fc61b246eb49a2"
+    },
+    {
+      "original_path": "evoagentx/prompts/output_format.py",
+      "original_sha256": "c1b14242f888170391a5e0f4f4ef6c749bd6bc4b5ef1a904567bacc38618e482",
+      "status": "retained",
+      "retained_path": "evoagentx/prompts/output_format.py",
+      "sha256": "c1b14242f888170391a5e0f4f4ef6c749bd6bc4b5ef1a904567bacc38618e482"
+    },
+    {
+      "original_path": "evoagentx/prompts/rag/graph_extract.py",
+      "original_sha256": "9cf644dbcf82452063e5fba3883fded1593f597469c7309ed807e3ed488ad87b",
+      "status": "retained",
+      "retained_path": "evoagentx/prompts/rag/graph_extract.py",
+      "sha256": "9cf644dbcf82452063e5fba3883fded1593f597469c7309ed807e3ed488ad87b"
+    },
+    {
+      "original_path": "evoagentx/prompts/rag/graph_synonym.py",
+      "original_sha256": "2bf3261e26f44084baea60ba56d6f52447a35f821037021780c46153bba55bfe",
+      "status": "retained",
+      "retained_path": "evoagentx/prompts/rag/graph_synonym.py",
+      "sha256": "2bf3261e26f44084baea60ba56d6f52447a35f821037021780c46153bba55bfe"
+    },
+    {
+      "original_path": "evoagentx/prompts/rag/hyde.py",
+      "original_sha256": "c653acf434234c947eeb4ae2030e29afac424aa40a379a744e315376be9ffdbd",
+      "status": "retained",
+      "retained_path": "evoagentx/prompts/rag/hyde.py",
+      "sha256": "c653acf434234c947eeb4ae2030e29afac424aa40a379a744e315376be9ffdbd"
+    },
+    {
+      "original_path": "evoagentx/prompts/task_planner.py",
+      "original_sha256": "0fa8b62ecfbf9efea544410646338946a30325663d4c639e2cf9c4faa9d8c5b5",
+      "status": "retained",
+      "retained_path": "evoagentx/prompts/task_planner.py",
+      "sha256": "0fa8b62ecfbf9efea544410646338946a30325663d4c639e2cf9c4faa9d8c5b5"
+    },
+    {
+      "original_path": "evoagentx/prompts/template.py",
+      "original_sha256": "d27a3c94b2e3b31a31f208d2a8b13538467c8fb275eac55ccfcc680885bff48a",
+      "status": "retained",
+      "retained_path": "evoagentx/prompts/template.py",
+      "sha256": "d27a3c94b2e3b31a31f208d2a8b13538467c8fb275eac55ccfcc680885bff48a"
+    },
+    {
+      "original_path": "evoagentx/prompts/tool_calling.py",
+      "original_sha256": "0ba3fe37dd4ecda4b7b02c53a3ece1e91c310ac1d6f5b59adf611a00fe17b65b",
+      "status": "retained",
+      "retained_path": "evoagentx/prompts/tool_calling.py",
+      "sha256": "0ba3fe37dd4ecda4b7b02c53a3ece1e91c310ac1d6f5b59adf611a00fe17b65b"
+    },
+    {
+      "original_path": "evoagentx/prompts/utils.py",
+      "original_sha256": "97a925f4b9c0890aab82d652700cb0782e521f5525c17de59d8106071ec10275",
+      "status": "retained",
+      "retained_path": "evoagentx/prompts/utils.py",
+      "sha256": "97a925f4b9c0890aab82d652700cb0782e521f5525c17de59d8106071ec10275"
+    },
+    {
+      "original_path": "evoagentx/prompts/workflow/multi_agent_debate.py",
+      "original_sha256": "7777dd1dd5e5506b37deea4d8f61a737898d949d0a24fe9628774d96acd1ae63",
+      "status": "retained",
+      "retained_path": "evoagentx/prompts/workflow/multi_agent_debate.py",
+      "sha256": "7777dd1dd5e5506b37deea4d8f61a737898d949d0a24fe9628774d96acd1ae63"
+    },
+    {
+      "original_path": "evoagentx/prompts/workflow/sew_optimizer.py",
+      "original_sha256": "d2a46e25ea381a95e47e18bee73b2847f3ac8aa806201782868eab01eb40d66a",
+      "status": "retained",
+      "retained_path": "evoagentx/prompts/workflow/sew_optimizer.py",
+      "sha256": "d2a46e25ea381a95e47e18bee73b2847f3ac8aa806201782868eab01eb40d66a"
+    },
+    {
+      "original_path": "evoagentx/prompts/workflow/sew_workflow.py",
+      "original_sha256": "dbe6b6fcd878af66fa6e0c5f18a8771223c4b509e59710c56da2801fb44f3e53",
+      "status": "retained",
+      "retained_path": "evoagentx/prompts/workflow/sew_workflow.py",
+      "sha256": "dbe6b6fcd878af66fa6e0c5f18a8771223c4b509e59710c56da2801fb44f3e53"
+    },
+    {
+      "original_path": "evoagentx/prompts/workflow/workflow_editor.py",
+      "original_sha256": "3fa0a84afccf8bd86441f3b970139d82d24ac382b59aab547541a5945cf920f4",
+      "status": "retained",
+      "retained_path": "evoagentx/prompts/workflow/workflow_editor.py",
+      "sha256": "3fa0a84afccf8bd86441f3b970139d82d24ac382b59aab547541a5945cf920f4"
+    },
+    {
+      "original_path": "evoagentx/prompts/workflow/workflow_manager.py",
+      "original_sha256": "8216d45df8dcf4a0ddfba399cf4059fa412ade08893610af4991bf7d94e028c5",
+      "status": "retained",
+      "retained_path": "evoagentx/prompts/workflow/workflow_manager.py",
+      "sha256": "8216d45df8dcf4a0ddfba399cf4059fa412ade08893610af4991bf7d94e028c5"
+    },
+    {
+      "original_path": "evoagentx/rag/__init__.py",
+      "original_sha256": "b91f37aa6214dbfa12a4557254f89cb661600fa642fe404e978f0ecd74c61340",
+      "status": "retained",
+      "retained_path": "evoagentx/rag/__init__.py",
+      "sha256": "b91f37aa6214dbfa12a4557254f89cb661600fa642fe404e978f0ecd74c61340"
+    },
+    {
+      "original_path": "evoagentx/rag/chunkers/__init__.py",
+      "original_sha256": "749e4b74b0e3c78596caf844d7ac1f19a33e402002d1a4aa1bd70f6e6b0ca012",
+      "status": "retained",
+      "retained_path": "evoagentx/rag/chunkers/__init__.py",
+      "sha256": "749e4b74b0e3c78596caf844d7ac1f19a33e402002d1a4aa1bd70f6e6b0ca012"
+    },
+    {
+      "original_path": "evoagentx/rag/chunkers/base.py",
+      "original_sha256": "7c41556ddb2b5de015cd49e552afc9fc3652643ef9a7d80b60ea76981affaf67",
+      "status": "retained",
+      "retained_path": "evoagentx/rag/chunkers/base.py",
+      "sha256": "7c41556ddb2b5de015cd49e552afc9fc3652643ef9a7d80b60ea76981affaf67"
+    },
+    {
+      "original_path": "evoagentx/rag/chunkers/hierachical_chunker.py",
+      "original_sha256": "31616ea07fe5252e646de3e912211d9ae1749490c16b2abe45b9bd9ad8c75df7",
+      "status": "retained",
+      "retained_path": "evoagentx/rag/chunkers/hierachical_chunker.py",
+      "sha256": "31616ea07fe5252e646de3e912211d9ae1749490c16b2abe45b9bd9ad8c75df7"
+    },
+    {
+      "original_path": "evoagentx/rag/chunkers/semantic_chunker.py",
+      "original_sha256": "7ff93695ed9bcbc62d2ad75fa731df896cf319d7593e4db32dca79b2df8de960",
+      "status": "retained",
+      "retained_path": "evoagentx/rag/chunkers/semantic_chunker.py",
+      "sha256": "7ff93695ed9bcbc62d2ad75fa731df896cf319d7593e4db32dca79b2df8de960"
+    },
+    {
+      "original_path": "evoagentx/rag/chunkers/simple_chunker.py",
+      "original_sha256": "8cd87369ceffd9bd2ac81abaaac879daf9cf2bae0ec22932761295b88d2f79ca",
+      "status": "retained",
+      "retained_path": "evoagentx/rag/chunkers/simple_chunker.py",
+      "sha256": "8cd87369ceffd9bd2ac81abaaac879daf9cf2bae0ec22932761295b88d2f79ca"
+    },
+    {
+      "original_path": "evoagentx/rag/embeddings/__init__.py",
+      "original_sha256": "925a7f9f3678fd6f9e5f78c03ea0002c9484ebeb93e4b437569006796f3a4011",
+      "status": "retained",
+      "retained_path": "evoagentx/rag/embeddings/__init__.py",
+      "sha256": "925a7f9f3678fd6f9e5f78c03ea0002c9484ebeb93e4b437569006796f3a4011"
+    },
+    {
+      "original_path": "evoagentx/rag/embeddings/azure_openai_embedding.py",
+      "original_sha256": "693cfe1d6256f9f254aa620db5130fde523c09cfb7d3a973febeee0611faed9a",
+      "status": "retained",
+      "retained_path": "evoagentx/rag/embeddings/azure_openai_embedding.py",
+      "sha256": "693cfe1d6256f9f254aa620db5130fde523c09cfb7d3a973febeee0611faed9a"
+    },
+    {
+      "original_path": "evoagentx/rag/embeddings/base.py",
+      "original_sha256": "6907955c1eb4f711e2cab2e092f7da5932f6ca9f9fb02ab6ed9331331d9fbcc6",
+      "status": "retained",
+      "retained_path": "evoagentx/rag/embeddings/base.py",
+      "sha256": "6907955c1eb4f711e2cab2e092f7da5932f6ca9f9fb02ab6ed9331331d9fbcc6"
+    },
+    {
+      "original_path": "evoagentx/rag/embeddings/huggingface_embedding.py",
+      "original_sha256": "b5bf3e29e334734315011c76922e5448dbb8e12adb6e6426756e06895bd775a1",
+      "status": "retained",
+      "retained_path": "evoagentx/rag/embeddings/huggingface_embedding.py",
+      "sha256": "b5bf3e29e334734315011c76922e5448dbb8e12adb6e6426756e06895bd775a1"
+    },
+    {
+      "original_path": "evoagentx/rag/embeddings/ollama_embedding.py",
+      "original_sha256": "f9ac2e219b43218aa5ad093bb4b5663115dd15170fb0db234a79f6adf598c679",
+      "status": "retained",
+      "retained_path": "evoagentx/rag/embeddings/ollama_embedding.py",
+      "sha256": "f9ac2e219b43218aa5ad093bb4b5663115dd15170fb0db234a79f6adf598c679"
+    },
+    {
+      "original_path": "evoagentx/rag/embeddings/openai_embedding.py",
+      "original_sha256": "b201bb9593f79c8a78e2643ca7a06ac2b6f80723141da03163b532c9c65c5263",
+      "status": "retained",
+      "retained_path": "evoagentx/rag/embeddings/openai_embedding.py",
+      "sha256": "b201bb9593f79c8a78e2643ca7a06ac2b6f80723141da03163b532c9c65c5263"
+    },
+    {
+      "original_path": "evoagentx/rag/embeddings/voyage.py",
+      "original_sha256": "dd113dbde736fd99fcf8b5e3f1deca9b83de839153f4daf529a4a9ffc6b6dd56",
+      "status": "retained",
+      "retained_path": "evoagentx/rag/embeddings/voyage.py",
+      "sha256": "dd113dbde736fd99fcf8b5e3f1deca9b83de839153f4daf529a4a9ffc6b6dd56"
+    },
+    {
+      "original_path": "evoagentx/rag/indexings/__init__.py",
+      "original_sha256": "4b7ccd3c5257cdac23e961bdeac92438533d79dbf09922520672300448ea3aa4",
+      "status": "retained",
+      "retained_path": "evoagentx/rag/indexings/__init__.py",
+      "sha256": "4b7ccd3c5257cdac23e961bdeac92438533d79dbf09922520672300448ea3aa4"
+    },
+    {
+      "original_path": "evoagentx/rag/indexings/base.py",
+      "original_sha256": "e79a009c96401231838ea4e94806b0d418b9d00c88c29c914517651cb093e8a5",
+      "status": "retained",
+      "retained_path": "evoagentx/rag/indexings/base.py",
+      "sha256": "e79a009c96401231838ea4e94806b0d418b9d00c88c29c914517651cb093e8a5"
+    },
+    {
+      "original_path": "evoagentx/rag/indexings/graph_index.py",
+      "original_sha256": "87a524c7231a667ec08e7675d2f341006548186badb7674d2065b4097ed0fb51",
+      "status": "retained",
+      "retained_path": "evoagentx/rag/indexings/graph_index.py",
+      "sha256": "87a524c7231a667ec08e7675d2f341006548186badb7674d2065b4097ed0fb51"
+    },
+    {
+      "original_path": "evoagentx/rag/indexings/summary_index.py",
+      "original_sha256": "26993834483975a2bb6390b32676b2f119d0bc5d308e1f8f1af401a86ff28e9d",
+      "status": "retained",
+      "retained_path": "evoagentx/rag/indexings/summary_index.py",
+      "sha256": "26993834483975a2bb6390b32676b2f119d0bc5d308e1f8f1af401a86ff28e9d"
+    },
+    {
+      "original_path": "evoagentx/rag/indexings/tree_index.py",
+      "original_sha256": "a3c1a6b7ab40ad3b69c4038ccd8bf904c4cd1c21bde07f18d4c2cbf93796640e",
+      "status": "retained",
+      "retained_path": "evoagentx/rag/indexings/tree_index.py",
+      "sha256": "a3c1a6b7ab40ad3b69c4038ccd8bf904c4cd1c21bde07f18d4c2cbf93796640e"
+    },
+    {
+      "original_path": "evoagentx/rag/indexings/vector_index.py",
+      "original_sha256": "23c7d72a3c0733d09ee787ae404fb023fccafc6d4bb44ede02413f908b7e8729",
+      "status": "retained",
+      "retained_path": "evoagentx/rag/indexings/vector_index.py",
+      "sha256": "23c7d72a3c0733d09ee787ae404fb023fccafc6d4bb44ede02413f908b7e8729"
+    },
+    {
+      "original_path": "evoagentx/rag/postprocessors/__init__.py",
+      "original_sha256": "57d11d9e6c63ee7ff72eaa943d3ad69023377ded6b9a7033b608991bb9d60f80",
+      "status": "retained",
+      "retained_path": "evoagentx/rag/postprocessors/__init__.py",
+      "sha256": "57d11d9e6c63ee7ff72eaa943d3ad69023377ded6b9a7033b608991bb9d60f80"
+    },
+    {
+      "original_path": "evoagentx/rag/postprocessors/base.py",
+      "original_sha256": "2ea3de2c5e1adf22c9e6e50b4b37f9048f2bb86a5beed19d96523ad28685006f",
+      "status": "retained",
+      "retained_path": "evoagentx/rag/postprocessors/base.py",
+      "sha256": "2ea3de2c5e1adf22c9e6e50b4b37f9048f2bb86a5beed19d96523ad28685006f"
+    },
+    {
+      "original_path": "evoagentx/rag/postprocessors/simple_reranker.py",
+      "original_sha256": "0bc24b4a798a359ab2e0520e60c6450d01d1bd0a53b6318dfeca6f4345a3a6d2",
+      "status": "retained",
+      "retained_path": "evoagentx/rag/postprocessors/simple_reranker.py",
+      "sha256": "0bc24b4a798a359ab2e0520e60c6450d01d1bd0a53b6318dfeca6f4345a3a6d2"
+    },
+    {
+      "original_path": "evoagentx/rag/rag_config.py",
+      "original_sha256": "c50087988f258a6fbe76c494bfb7bcc7f88c1bb2d0807f9104440a45e448fa8a",
+      "status": "retained",
+      "retained_path": "evoagentx/rag/rag_config.py",
+      "sha256": "c50087988f258a6fbe76c494bfb7bcc7f88c1bb2d0807f9104440a45e448fa8a"
+    },
+    {
+      "original_path": "evoagentx/rag/rag.py",
+      "original_sha256": "c6bd970ddcb691c99b42580d96524465cd69d778d44da746194fddc7d64f789c",
+      "status": "retained",
+      "retained_path": "evoagentx/rag/rag.py",
+      "sha256": "c6bd970ddcb691c99b42580d96524465cd69d778d44da746194fddc7d64f789c"
+    },
+    {
+      "original_path": "evoagentx/rag/readers/__init__.py",
+      "original_sha256": "ed8a36ee920d477ef6ff18fe91f99598f3f1f0f68eb164e762b7fbd92e046e12",
+      "status": "retained",
+      "retained_path": "evoagentx/rag/readers/__init__.py",
+      "sha256": "ed8a36ee920d477ef6ff18fe91f99598f3f1f0f68eb164e762b7fbd92e046e12"
+    },
+    {
+      "original_path": "evoagentx/rag/readers/base.py",
+      "original_sha256": "7d7ecca88a88727c2e50b7fad4127d1c064cfe852aa46fafcef40a8d938e04e4",
+      "status": "retained",
+      "retained_path": "evoagentx/rag/readers/base.py",
+      "sha256": "7d7ecca88a88727c2e50b7fad4127d1c064cfe852aa46fafcef40a8d938e04e4"
+    },
+    {
+      "original_path": "evoagentx/rag/readers/multimodal_reader.py",
+      "original_sha256": "d26f33bc036b6738de3b3ad0a8982e2c15ac8f725c898a72aa36acfa4cfda693",
+      "status": "retained",
+      "retained_path": "evoagentx/rag/readers/multimodal_reader.py",
+      "sha256": "d26f33bc036b6738de3b3ad0a8982e2c15ac8f725c898a72aa36acfa4cfda693"
+    },
+    {
+      "original_path": "evoagentx/rag/retrievers/__init__.py",
+      "original_sha256": "f55cc60772547690438318799fc5ff3d2920910e1667e83829150d8fff10a48f",
+      "status": "retained",
+      "retained_path": "evoagentx/rag/retrievers/__init__.py",
+      "sha256": "f55cc60772547690438318799fc5ff3d2920910e1667e83829150d8fff10a48f"
+    },
+    {
+      "original_path": "evoagentx/rag/retrievers/base.py",
+      "original_sha256": "531421c269598c78926981f12c23724e5ce774e3a2e718700e7501ea9fbda98d",
+      "status": "retained",
+      "retained_path": "evoagentx/rag/retrievers/base.py",
+      "sha256": "531421c269598c78926981f12c23724e5ce774e3a2e718700e7501ea9fbda98d"
+    },
+    {
+      "original_path": "evoagentx/rag/retrievers/graph_retriever.py",
+      "original_sha256": "d7a501d32abb55bf21e7bd460660104b2a66a33defb58e5b9bd2ebda8c340700",
+      "status": "retained",
+      "retained_path": "evoagentx/rag/retrievers/graph_retriever.py",
+      "sha256": "d7a501d32abb55bf21e7bd460660104b2a66a33defb58e5b9bd2ebda8c340700"
+    },
+    {
+      "original_path": "evoagentx/rag/retrievers/vector_retriever.py",
+      "original_sha256": "1422bde0a479c6ac51426e7e4243608ae1e25eb5ee26ea6926a0044da1b71864",
+      "status": "retained",
+      "retained_path": "evoagentx/rag/retrievers/vector_retriever.py",
+      "sha256": "1422bde0a479c6ac51426e7e4243608ae1e25eb5ee26ea6926a0044da1b71864"
+    },
+    {
+      "original_path": "evoagentx/rag/schema.py",
+      "original_sha256": "8e2161448451b504169cebffc425e1bfa290b4780364461cf60c1e2177cfbd4b",
+      "status": "retained",
+      "retained_path": "evoagentx/rag/schema.py",
+      "sha256": "8e2161448451b504169cebffc425e1bfa290b4780364461cf60c1e2177cfbd4b"
+    },
+    {
+      "original_path": "evoagentx/rag/transforms/graph_extract.py",
+      "original_sha256": "b46c7f4d12bfdce2e1520992098f8aac5db693190b609300f1bb895365fac5d1",
+      "status": "retained",
+      "retained_path": "evoagentx/rag/transforms/graph_extract.py",
+      "sha256": "b46c7f4d12bfdce2e1520992098f8aac5db693190b609300f1bb895365fac5d1"
+    },
+    {
+      "original_path": "evoagentx/rag/transforms/query/base.py",
+      "original_sha256": "d082d958e68e63fc6511b319c2653d82b72caefc67b0d4864c99d5a89b0afd03",
+      "status": "retained",
+      "retained_path": "evoagentx/rag/transforms/query/base.py",
+      "sha256": "d082d958e68e63fc6511b319c2653d82b72caefc67b0d4864c99d5a89b0afd03"
+    },
+    {
+      "original_path": "evoagentx/rag/transforms/query/HyDE.py",
+      "original_sha256": "185814d4314316930ab9df7a86a013f0491b41dc6b1f3233031c2548f8990eff",
+      "status": "retained",
+      "retained_path": "evoagentx/rag/transforms/query/HyDE.py",
+      "sha256": "185814d4314316930ab9df7a86a013f0491b41dc6b1f3233031c2548f8990eff"
+    },
+    {
+      "original_path": "evoagentx/storages/__init__.py",
+      "original_sha256": "e021df78d3cadb0a4a327ccc1830eeeedd488e55748c7b0300c77e91e5736708",
+      "status": "retained",
+      "retained_path": "evoagentx/storages/__init__.py",
+      "sha256": "e021df78d3cadb0a4a327ccc1830eeeedd488e55748c7b0300c77e91e5736708"
+    },
+    {
+      "original_path": "evoagentx/storages/base.py",
+      "original_sha256": "a37ec126bdc4fb7e5cc67f55d6dbe217d0e4f58c754f9162d58a4d04cac3f943",
+      "status": "retained",
+      "retained_path": "evoagentx/storages/base.py",
+      "sha256": "a37ec126bdc4fb7e5cc67f55d6dbe217d0e4f58c754f9162d58a4d04cac3f943"
+    },
+    {
+      "original_path": "evoagentx/storages/db_stores/__init__.py",
+      "original_sha256": "a1b74feaeb82a066814bbc9d40a98095c1d02a91df2e2cd137197a435d11383b",
+      "status": "retained",
+      "retained_path": "evoagentx/storages/db_stores/__init__.py",
+      "sha256": "a1b74feaeb82a066814bbc9d40a98095c1d02a91df2e2cd137197a435d11383b"
+    },
+    {
+      "original_path": "evoagentx/storages/db_stores/base.py",
+      "original_sha256": "ec82ce73757c5208dce4b5947f678e41e6fe8e023a0bc4c408d71e07fb01cbdf",
+      "status": "retained",
+      "retained_path": "evoagentx/storages/db_stores/base.py",
+      "sha256": "ec82ce73757c5208dce4b5947f678e41e6fe8e023a0bc4c408d71e07fb01cbdf"
+    },
+    {
+      "original_path": "evoagentx/storages/db_stores/posgre_sql.py",
+      "original_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "status": "retained",
+      "retained_path": "evoagentx/storages/db_stores/posgre_sql.py",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "original_path": "evoagentx/storages/db_stores/sqlite.py",
+      "original_sha256": "74eb97f44afebf4843588e2f5d3454de31f6e802bd54bbdd42ade5190f318674",
+      "status": "retained",
+      "retained_path": "evoagentx/storages/db_stores/sqlite.py",
+      "sha256": "74eb97f44afebf4843588e2f5d3454de31f6e802bd54bbdd42ade5190f318674"
+    },
+    {
+      "original_path": "evoagentx/storages/graph_stores/__init__.py",
+      "original_sha256": "2e2a6f713957c5ba3524315afee9d1366e8dc38c78d96c0220977eb3f58b2c2d",
+      "status": "retained",
+      "retained_path": "evoagentx/storages/graph_stores/__init__.py",
+      "sha256": "2e2a6f713957c5ba3524315afee9d1366e8dc38c78d96c0220977eb3f58b2c2d"
+    },
+    {
+      "original_path": "evoagentx/storages/graph_stores/base.py",
+      "original_sha256": "b26c5813d7f1b63b09d895da59344d2d577185a3dd69a974ad23fbfa6309aa6d",
+      "status": "retained",
+      "retained_path": "evoagentx/storages/graph_stores/base.py",
+      "sha256": "b26c5813d7f1b63b09d895da59344d2d577185a3dd69a974ad23fbfa6309aa6d"
+    },
+    {
+      "original_path": "evoagentx/storages/graph_stores/neo4j.py",
+      "original_sha256": "c40220ebedd59798a86ad955d1d972f49d2c12abc14b2990ae00e97dd0cedb85",
+      "status": "retained",
+      "retained_path": "evoagentx/storages/graph_stores/neo4j.py",
+      "sha256": "c40220ebedd59798a86ad955d1d972f49d2c12abc14b2990ae00e97dd0cedb85"
+    },
+    {
+      "original_path": "evoagentx/storages/schema.py",
+      "original_sha256": "6797dff6758f2d144fd0e069b8622cdd11923888b60c14a24668febb87cb0174",
+      "status": "retained",
+      "retained_path": "evoagentx/storages/schema.py",
+      "sha256": "6797dff6758f2d144fd0e069b8622cdd11923888b60c14a24668febb87cb0174"
+    },
+    {
+      "original_path": "evoagentx/storages/storages_config.py",
+      "original_sha256": "9e086cf2d9cecb7adafbb38c74e34f8d1c8e270f24298f7a6dc6ad2007747fd0",
+      "status": "retained",
+      "retained_path": "evoagentx/storages/storages_config.py",
+      "sha256": "9e086cf2d9cecb7adafbb38c74e34f8d1c8e270f24298f7a6dc6ad2007747fd0"
+    },
+    {
+      "original_path": "evoagentx/storages/vectore_stores/__init__.py",
+      "original_sha256": "34d378c7ec4c01d55a16ee465ac40a047d594337ba3fce44374cb01bc641e1e9",
+      "status": "retained",
+      "retained_path": "evoagentx/storages/vectore_stores/__init__.py",
+      "sha256": "34d378c7ec4c01d55a16ee465ac40a047d594337ba3fce44374cb01bc641e1e9"
+    },
+    {
+      "original_path": "evoagentx/storages/vectore_stores/base.py",
+      "original_sha256": "37504fefa64ec86c112638964a0233cbdf7eff7e9ea38d22cc5798aac3782a16",
+      "status": "retained",
+      "retained_path": "evoagentx/storages/vectore_stores/base.py",
+      "sha256": "37504fefa64ec86c112638964a0233cbdf7eff7e9ea38d22cc5798aac3782a16"
+    },
+    {
+      "original_path": "evoagentx/storages/vectore_stores/chroma.py",
+      "original_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "status": "retained",
+      "retained_path": "evoagentx/storages/vectore_stores/chroma.py",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "original_path": "evoagentx/storages/vectore_stores/faiss.py",
+      "original_sha256": "9f33c387c82933f3e34fea9741f75ffd5d55572812e214bad39fbd8edfb46d3e",
+      "status": "retained",
+      "retained_path": "evoagentx/storages/vectore_stores/faiss.py",
+      "sha256": "9f33c387c82933f3e34fea9741f75ffd5d55572812e214bad39fbd8edfb46d3e"
+    },
+    {
+      "original_path": "evoagentx/storages/vectore_stores/qdrant.py",
+      "original_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "status": "retained",
+      "retained_path": "evoagentx/storages/vectore_stores/qdrant.py",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "original_path": "evoagentx/tools/__init__.py",
+      "original_sha256": "5f85be9ab8cd2dfcf09f38685e23dc9ae962fd04c831e4aeba0fc9b4fd287c6e",
+      "status": "retained",
+      "retained_path": "evoagentx/tools/__init__.py",
+      "sha256": "5f85be9ab8cd2dfcf09f38685e23dc9ae962fd04c831e4aeba0fc9b4fd287c6e"
+    },
+    {
+      "original_path": "evoagentx/tools/alita_agent.py",
+      "original_sha256": "f90184e97b96754a1662c5d8bc1b82bfebffb2c539be76a40af0b178d6935de8",
+      "status": "retained",
+      "retained_path": "evoagentx/tools/alita_agent.py",
+      "sha256": "f90184e97b96754a1662c5d8bc1b82bfebffb2c539be76a40af0b178d6935de8"
+    },
+    {
+      "original_path": "evoagentx/tools/api_converter.py",
+      "original_sha256": "8eff5ac12889ab226edb0ad94f107b76bf8d0324194f289d6eb8c7eeaa115aed",
+      "status": "retained",
+      "retained_path": "evoagentx/tools/api_converter.py",
+      "sha256": "8eff5ac12889ab226edb0ad94f107b76bf8d0324194f289d6eb8c7eeaa115aed"
+    },
+    {
+      "original_path": "evoagentx/tools/api_pipeline.py",
+      "original_sha256": "fb5e28ac80c0113e1ba7527527a1c9c39a9143a42fdcdcdb565cdbdb1a83d1b7",
+      "status": "translated",
+      "retained_path": "evoagentx/tools/api_pipeline.py",
+      "sha256": "af3543ebcf0a05724c00ba931d6945925a70b9c8542e1a4161916de1661d4ed0",
+      "reason": "Translate necessary comments, docstrings, descriptions, or display/error text into English; preserve executable structure and identifiers."
+    },
+    {
+      "original_path": "evoagentx/tools/basic_information_tool.py",
+      "original_sha256": "ab9e0e381ee81971134ec4c0555c51930903b4bba5034b64b0fe23172af69096",
+      "status": "retained",
+      "retained_path": "evoagentx/tools/basic_information_tool.py",
+      "sha256": "ab9e0e381ee81971134ec4c0555c51930903b4bba5034b64b0fe23172af69096"
+    },
+    {
+      "original_path": "evoagentx/tools/browser_tool.py",
+      "original_sha256": "a3576d7f0651b623be0c2fa02576b54d917187c0ca33a222ee2148188cc37dbd",
+      "status": "retained",
+      "retained_path": "evoagentx/tools/browser_tool.py",
+      "sha256": "a3576d7f0651b623be0c2fa02576b54d917187c0ca33a222ee2148188cc37dbd"
+    },
+    {
+      "original_path": "evoagentx/tools/browser_use.py",
+      "original_sha256": "d8451512eb963a681301e18095f6808d8b97dda72d0356f960f5ef3bb9ace753",
+      "status": "retained",
+      "retained_path": "evoagentx/tools/browser_use.py",
+      "sha256": "d8451512eb963a681301e18095f6808d8b97dda72d0356f960f5ef3bb9ace753"
+    },
+    {
+      "original_path": "evoagentx/tools/cmd_toolkit.py",
+      "original_sha256": "de17991d1da06a51903136507102aa740d80105dd2032594812f0ef99f560bfd",
+      "status": "retained",
+      "retained_path": "evoagentx/tools/cmd_toolkit.py",
+      "sha256": "de17991d1da06a51903136507102aa740d80105dd2032594812f0ef99f560bfd"
+    },
+    {
+      "original_path": "evoagentx/tools/crawler_base.py",
+      "original_sha256": "545399bec4a6f64818d6815af1fe09852b8a9f0612d7715c0e76251ca8aa5810",
+      "status": "retained",
+      "retained_path": "evoagentx/tools/crawler_base.py",
+      "sha256": "545399bec4a6f64818d6815af1fe09852b8a9f0612d7715c0e76251ca8aa5810"
+    },
+    {
+      "original_path": "evoagentx/tools/crawler_crawl4ai.py",
+      "original_sha256": "6a5af43a0302ddf2dbbdd112c0832d3edd30a19b0048d5fe9f5a0dca96f1ad4c",
+      "status": "retained",
+      "retained_path": "evoagentx/tools/crawler_crawl4ai.py",
+      "sha256": "6a5af43a0302ddf2dbbdd112c0832d3edd30a19b0048d5fe9f5a0dca96f1ad4c"
+    },
+    {
+      "original_path": "evoagentx/tools/crypto_currencies_tool.py",
+      "original_sha256": "e335538cc2bfe0b6763fe68b8898c0373ee09f476dca2d862a8eac064a1a1893",
+      "status": "retained",
+      "retained_path": "evoagentx/tools/crypto_currencies_tool.py",
+      "sha256": "e335538cc2bfe0b6763fe68b8898c0373ee09f476dca2d862a8eac064a1a1893"
+    },
+    {
+      "original_path": "evoagentx/tools/database_base.py",
+      "original_sha256": "b986564519834b1d013d3c07c9e5f6ab6a5a0d6ad1f3f2426c60e4d8aef16edf",
+      "status": "retained",
+      "retained_path": "evoagentx/tools/database_base.py",
+      "sha256": "b986564519834b1d013d3c07c9e5f6ab6a5a0d6ad1f3f2426c60e4d8aef16edf"
+    },
+    {
+      "original_path": "evoagentx/tools/database_faiss.py",
+      "original_sha256": "caa5b6f17a27755a41d0986ab8b1cf31e15f8a9b2191908b0f8ef2820e0be8bd",
+      "status": "retained",
+      "retained_path": "evoagentx/tools/database_faiss.py",
+      "sha256": "caa5b6f17a27755a41d0986ab8b1cf31e15f8a9b2191908b0f8ef2820e0be8bd"
+    },
+    {
+      "original_path": "evoagentx/tools/database_mongodb.py",
+      "original_sha256": "2f1b02567fa389fc0b98ddddd1c6a5c114793b13f4020fbf2b4e7e81fe00890a",
+      "status": "retained",
+      "retained_path": "evoagentx/tools/database_mongodb.py",
+      "sha256": "2f1b02567fa389fc0b98ddddd1c6a5c114793b13f4020fbf2b4e7e81fe00890a"
+    },
+    {
+      "original_path": "evoagentx/tools/database_postgresql.py",
+      "original_sha256": "5b5a0f751c76520d315c5146f43dfba5b0f44efd8a75de30f0f34c7af9c00d3f",
+      "status": "retained",
+      "retained_path": "evoagentx/tools/database_postgresql.py",
+      "sha256": "5b5a0f751c76520d315c5146f43dfba5b0f44efd8a75de30f0f34c7af9c00d3f"
+    },
+    {
+      "original_path": "evoagentx/tools/file_tool.py",
+      "original_sha256": "b288b766113238022fa2b665696fe3c901f6cd3f203f93afdaf97378b612bae4",
+      "status": "retained",
+      "retained_path": "evoagentx/tools/file_tool.py",
+      "sha256": "b288b766113238022fa2b665696fe3c901f6cd3f203f93afdaf97378b612bae4"
+    },
+    {
+      "original_path": "evoagentx/tools/finance_tool.py",
+      "original_sha256": "311f9a3a8712f61efdcb5854f3016864d622439a6eee26c06878a160b7bf5d26",
+      "status": "translated",
+      "retained_path": "evoagentx/tools/finance_tool.py",
+      "sha256": "481f36e6991a5a90ee21c7b453512a4ce2ea491a90b6b956895847ff673ea8d7",
+      "reason": "Translate necessary comments, docstrings, descriptions, or display/error text into English; preserve executable structure and identifiers."
+    },
+    {
+      "original_path": "evoagentx/tools/financial_materials/stock_symbols.json",
+      "original_sha256": "5504937dee6a3dd25173397327655ec85c16a3b6672ff37647ba94885e42ae0e",
+      "status": "retained",
+      "retained_path": "evoagentx/tools/financial_materials/stock_symbols.json",
+      "sha256": "5504937dee6a3dd25173397327655ec85c16a3b6672ff37647ba94885e42ae0e"
+    },
+    {
+      "original_path": "evoagentx/tools/gmail_tools.py",
+      "original_sha256": "06d2baa33dbf39119648270d3e9eb2f4b7442f4c816f8c00163d4fe20c60a559",
+      "status": "retained",
+      "retained_path": "evoagentx/tools/gmail_tools.py",
+      "sha256": "06d2baa33dbf39119648270d3e9eb2f4b7442f4c816f8c00163d4fe20c60a559"
+    },
+    {
+      "original_path": "evoagentx/tools/google_maps_tool.py",
+      "original_sha256": "901f0febe9e252de25e7a66442b945b5cdc442cb1bb2218f0159e25ca6177e1f",
+      "status": "retained",
+      "retained_path": "evoagentx/tools/google_maps_tool.py",
+      "sha256": "901f0febe9e252de25e7a66442b945b5cdc442cb1bb2218f0159e25ca6177e1f"
+    },
+    {
+      "original_path": "evoagentx/tools/image_tools/flux_image_tools/image_generation_edit.py",
+      "original_sha256": "5c9d2f575280fb80336d2c99b7e31b9db8a36f8ef46f55c078be80ec980d7b96",
+      "status": "retained",
+      "retained_path": "evoagentx/tools/image_tools/flux_image_tools/image_generation_edit.py",
+      "sha256": "5c9d2f575280fb80336d2c99b7e31b9db8a36f8ef46f55c078be80ec980d7b96"
+    },
+    {
+      "original_path": "evoagentx/tools/image_tools/flux_image_tools/toolkit.py",
+      "original_sha256": "58c10471afb674df9745fa300a58d9a9259e0f1f032e67dffa47121c3a55cbf0",
+      "status": "retained",
+      "retained_path": "evoagentx/tools/image_tools/flux_image_tools/toolkit.py",
+      "sha256": "58c10471afb674df9745fa300a58d9a9259e0f1f032e67dffa47121c3a55cbf0"
+    },
+    {
+      "original_path": "evoagentx/tools/image_tools/flux_image_tools/utils.py",
+      "original_sha256": "3e81c5b2f0407de3c388b40eeb163c384529e0b2d64affb5edd8e970eaba9fb8",
+      "status": "retained",
+      "retained_path": "evoagentx/tools/image_tools/flux_image_tools/utils.py",
+      "sha256": "3e81c5b2f0407de3c388b40eeb163c384529e0b2d64affb5edd8e970eaba9fb8"
+    },
+    {
+      "original_path": "evoagentx/tools/image_tools/openai_image_tools/image_analysis_openai.py",
+      "original_sha256": "840ad3adfd7dc1cfce31e3d0ffc675b75575ee79b891da8d8c16ab57be46e7da",
+      "status": "retained",
+      "retained_path": "evoagentx/tools/image_tools/openai_image_tools/image_analysis_openai.py",
+      "sha256": "840ad3adfd7dc1cfce31e3d0ffc675b75575ee79b891da8d8c16ab57be46e7da"
+    },
+    {
+      "original_path": "evoagentx/tools/image_tools/openai_image_tools/image_edit.py",
+      "original_sha256": "6b903f1f0187352dd01db8ca94f33263224d20d783f37ed746532181e9c4fb41",
+      "status": "retained",
+      "retained_path": "evoagentx/tools/image_tools/openai_image_tools/image_edit.py",
+      "sha256": "6b903f1f0187352dd01db8ca94f33263224d20d783f37ed746532181e9c4fb41"
+    },
+    {
+      "original_path": "evoagentx/tools/image_tools/openai_image_tools/image_generation.py",
+      "original_sha256": "ad177911dd23d383ae6063bc3ec4999ccdb9210c8169449b2eb3c1821604a824",
+      "status": "retained",
+      "retained_path": "evoagentx/tools/image_tools/openai_image_tools/image_generation.py",
+      "sha256": "ad177911dd23d383ae6063bc3ec4999ccdb9210c8169449b2eb3c1821604a824"
+    },
+    {
+      "original_path": "evoagentx/tools/image_tools/openai_image_tools/openai_utils.py",
+      "original_sha256": "8d5e17454b7a2fc6f5f5069eac5b8beea43453af3794a9cb6000b9a8a450cd3d",
+      "status": "retained",
+      "retained_path": "evoagentx/tools/image_tools/openai_image_tools/openai_utils.py",
+      "sha256": "8d5e17454b7a2fc6f5f5069eac5b8beea43453af3794a9cb6000b9a8a450cd3d"
+    },
+    {
+      "original_path": "evoagentx/tools/image_tools/openai_image_tools/toolkit.py",
+      "original_sha256": "8ebca6c54bed53be4e575e4068d9816352419648e325d279ec9dfc48f808466a",
+      "status": "retained",
+      "retained_path": "evoagentx/tools/image_tools/openai_image_tools/toolkit.py",
+      "sha256": "8ebca6c54bed53be4e575e4068d9816352419648e325d279ec9dfc48f808466a"
+    },
+    {
+      "original_path": "evoagentx/tools/image_tools/openrouter_image_tools/image_analysis.py",
+      "original_sha256": "46be5bc861dfd332878e0becdf5e69b783796f5f1787c46635ecff49fdf41997",
+      "status": "retained",
+      "retained_path": "evoagentx/tools/image_tools/openrouter_image_tools/image_analysis.py",
+      "sha256": "46be5bc861dfd332878e0becdf5e69b783796f5f1787c46635ecff49fdf41997"
+    },
+    {
+      "original_path": "evoagentx/tools/image_tools/openrouter_image_tools/image_generation.py",
+      "original_sha256": "aa192595f8c4a8353e1e0158dc781c5ddb3d888e5d49056821c1a503267ca82d",
+      "status": "retained",
+      "retained_path": "evoagentx/tools/image_tools/openrouter_image_tools/image_generation.py",
+      "sha256": "aa192595f8c4a8353e1e0158dc781c5ddb3d888e5d49056821c1a503267ca82d"
+    },
+    {
+      "original_path": "evoagentx/tools/image_tools/openrouter_image_tools/toolkit.py",
+      "original_sha256": "0f28ffa160decab37a1fffddb340f72cd0985d973aef48236f1f29e0cad8e194",
+      "status": "retained",
+      "retained_path": "evoagentx/tools/image_tools/openrouter_image_tools/toolkit.py",
+      "sha256": "0f28ffa160decab37a1fffddb340f72cd0985d973aef48236f1f29e0cad8e194"
+    },
+    {
+      "original_path": "evoagentx/tools/image_tools/utils.py",
+      "original_sha256": "d735e4cd9800f1ccde4723aa2cd2f531624076915c09c5bdb8e4c9ddde3e8488",
+      "status": "retained",
+      "retained_path": "evoagentx/tools/image_tools/utils.py",
+      "sha256": "d735e4cd9800f1ccde4723aa2cd2f531624076915c09c5bdb8e4c9ddde3e8488"
+    },
+    {
+      "original_path": "evoagentx/tools/interpreter_base.py",
+      "original_sha256": "1b19b8a7b01e82ca128253a657a1ae3546f700844598416571c4a1898a6c917d",
+      "status": "retained",
+      "retained_path": "evoagentx/tools/interpreter_base.py",
+      "sha256": "1b19b8a7b01e82ca128253a657a1ae3546f700844598416571c4a1898a6c917d"
+    },
+    {
+      "original_path": "evoagentx/tools/interpreter_docker.py",
+      "original_sha256": "d7d34d751bf8e610fb975b0659b6fe4c5f894d5ee4d1f67baa14945c108e8b32",
+      "status": "retained",
+      "retained_path": "evoagentx/tools/interpreter_docker.py",
+      "sha256": "d7d34d751bf8e610fb975b0659b6fe4c5f894d5ee4d1f67baa14945c108e8b32"
+    },
+    {
+      "original_path": "evoagentx/tools/interpreter_python.py",
+      "original_sha256": "0ce138476e22101d53e6cbde24db7a13e241eed8d42ec3958794df9aa150e5a5",
+      "status": "retained",
+      "retained_path": "evoagentx/tools/interpreter_python.py",
+      "sha256": "0ce138476e22101d53e6cbde24db7a13e241eed8d42ec3958794df9aa150e5a5"
+    },
+    {
+      "original_path": "evoagentx/tools/mcp.py",
+      "original_sha256": "7a539c5cd3590db3776311cd05d156dd47f806e24258d9ca59e070f571a0687d",
+      "status": "retained",
+      "retained_path": "evoagentx/tools/mcp.py",
+      "sha256": "7a539c5cd3590db3776311cd05d156dd47f806e24258d9ca59e070f571a0687d"
+    },
+    {
+      "original_path": "evoagentx/tools/request_arxiv.py",
+      "original_sha256": "3daed7d6a20436c19747ac27b00f26d43d16d63ac6d6b77de032aba1846fffc9",
+      "status": "retained",
+      "retained_path": "evoagentx/tools/request_arxiv.py",
+      "sha256": "3daed7d6a20436c19747ac27b00f26d43d16d63ac6d6b77de032aba1846fffc9"
+    },
+    {
+      "original_path": "evoagentx/tools/request_base.py",
+      "original_sha256": "e300c4ba4afa3fe2e65fa297cf23bf2a9acc996fee14ea856b0f6943228e19c4",
+      "status": "retained",
+      "retained_path": "evoagentx/tools/request_base.py",
+      "sha256": "e300c4ba4afa3fe2e65fa297cf23bf2a9acc996fee14ea856b0f6943228e19c4"
+    },
+    {
+      "original_path": "evoagentx/tools/request.py",
+      "original_sha256": "97463585a53359fed39179e3e310bea329875f95803e1e27501dc061409566f6",
+      "status": "retained",
+      "retained_path": "evoagentx/tools/request.py",
+      "sha256": "97463585a53359fed39179e3e310bea329875f95803e1e27501dc061409566f6"
+    },
+    {
+      "original_path": "evoagentx/tools/research_tools/__init__.py",
+      "original_sha256": "cb6a17fb71352cb6c93b8ab0c7d2e3e478f5f7878f007643181537d98a461957",
+      "status": "retained",
+      "retained_path": "evoagentx/tools/research_tools/__init__.py",
+      "sha256": "cb6a17fb71352cb6c93b8ab0c7d2e3e478f5f7878f007643181537d98a461957"
+    },
+    {
+      "original_path": "evoagentx/tools/research_tools/_compat.py",
+      "original_sha256": "7f0a9675073698ee816e30551d9bab063f1efebb325c7aaf04c9ba05c63a1d15",
+      "status": "retained",
+      "retained_path": "evoagentx/tools/research_tools/_compat.py",
+      "sha256": "7f0a9675073698ee816e30551d9bab063f1efebb325c7aaf04c9ba05c63a1d15"
+    },
+    {
+      "original_path": "evoagentx/tools/research_tools/bib_reference.py",
+      "original_sha256": "65e6d829f96634796749aaa69f59b47666fe70ea8e263f4b832c80675f6192aa",
+      "status": "retained",
+      "retained_path": "evoagentx/tools/research_tools/bib_reference.py",
+      "sha256": "65e6d829f96634796749aaa69f59b47666fe70ea8e263f4b832c80675f6192aa"
+    },
+    {
+      "original_path": "evoagentx/tools/research_tools/cache.py",
+      "original_sha256": "1f014505d75ea4ef88712fc1dcf7609cf59ef536b5d531809cb04c9500703dfc",
+      "status": "retained",
+      "retained_path": "evoagentx/tools/research_tools/cache.py",
+      "sha256": "1f014505d75ea4ef88712fc1dcf7609cf59ef536b5d531809cb04c9500703dfc"
+    },
+    {
+      "original_path": "evoagentx/tools/research_tools/fetch_paper.py",
+      "original_sha256": "5f2e04b6b5f99e39652df9b2b05ba0c2754addecbea26fea5ff546c7e66d9085",
+      "status": "retained",
+      "retained_path": "evoagentx/tools/research_tools/fetch_paper.py",
+      "sha256": "5f2e04b6b5f99e39652df9b2b05ba0c2754addecbea26fea5ff546c7e66d9085"
+    },
+    {
+      "original_path": "evoagentx/tools/research_tools/google_scholar.py",
+      "original_sha256": "1ffba1838bdd2d5fe5562f6c76179d4c6cd0c8aa010b0c775b344e0d82cbd514",
+      "status": "retained",
+      "retained_path": "evoagentx/tools/research_tools/google_scholar.py",
+      "sha256": "1ffba1838bdd2d5fe5562f6c76179d4c6cd0c8aa010b0c775b344e0d82cbd514"
+    },
+    {
+      "original_path": "evoagentx/tools/research_tools/metadata.py",
+      "original_sha256": "ee0819970cc673190f63086e0442600ea2a06a57b804235875acfbeba5d6f815",
+      "status": "retained",
+      "retained_path": "evoagentx/tools/research_tools/metadata.py",
+      "sha256": "ee0819970cc673190f63086e0442600ea2a06a57b804235875acfbeba5d6f815"
+    },
+    {
+      "original_path": "evoagentx/tools/research_tools/paper_search.py",
+      "original_sha256": "beec879c782d5658eb2b07fc209a31dda1bb69d272892a4b79ccc0f85894b425",
+      "status": "retained",
+      "retained_path": "evoagentx/tools/research_tools/paper_search.py",
+      "sha256": "beec879c782d5658eb2b07fc209a31dda1bb69d272892a4b79ccc0f85894b425"
+    },
+    {
+      "original_path": "evoagentx/tools/research_tools/prompts.py",
+      "original_sha256": "347435876944a5a2460671547df30509a8048d43760ae4aeb8b1e2aeb30e0962",
+      "status": "retained",
+      "retained_path": "evoagentx/tools/research_tools/prompts.py",
+      "sha256": "347435876944a5a2460671547df30509a8048d43760ae4aeb8b1e2aeb30e0962"
+    },
+    {
+      "original_path": "evoagentx/tools/research_tools/serp_utils.py",
+      "original_sha256": "63a7f3495c115785a14124b6cc93f747fe92a550eac3e061db6b34737d510f4a",
+      "status": "retained",
+      "retained_path": "evoagentx/tools/research_tools/serp_utils.py",
+      "sha256": "63a7f3495c115785a14124b6cc93f747fe92a550eac3e061db6b34737d510f4a"
+    },
+    {
+      "original_path": "evoagentx/tools/research_tools/sources.py",
+      "original_sha256": "e2242b9c72047ca493b609c19ea2214dc34498f0f60d8bdc1ea8d36108716f7a",
+      "status": "retained",
+      "retained_path": "evoagentx/tools/research_tools/sources.py",
+      "sha256": "e2242b9c72047ca493b609c19ea2214dc34498f0f60d8bdc1ea8d36108716f7a"
+    },
+    {
+      "original_path": "evoagentx/tools/research_tools/text_match.py",
+      "original_sha256": "189d63ff0277776f7ed4fb8827911ec8fd3ded7e05eddf5bec9724afada44056",
+      "status": "retained",
+      "retained_path": "evoagentx/tools/research_tools/text_match.py",
+      "sha256": "189d63ff0277776f7ed4fb8827911ec8fd3ded7e05eddf5bec9724afada44056"
+    },
+    {
+      "original_path": "evoagentx/tools/research_tools/toolkit.py",
+      "original_sha256": "6940c160f4058d99f79bf7ce76516c5c5d8aa18ecea3fecc8b024b485d267a76",
+      "status": "retained",
+      "retained_path": "evoagentx/tools/research_tools/toolkit.py",
+      "sha256": "6940c160f4058d99f79bf7ce76516c5c5d8aa18ecea3fecc8b024b485d267a76"
+    },
+    {
+      "original_path": "evoagentx/tools/research_tools/utils.py",
+      "original_sha256": "96a5d591ea324a4dfac79c49e457e989f93252327bcd6afeba819134249f1a90",
+      "status": "translated",
+      "retained_path": "evoagentx/tools/research_tools/utils.py",
+      "sha256": "d3e98a95882c4e458ec7bb8283c8f6c2b22c389335abddb933166e219c9e84db",
+      "reason": "Translate necessary comments, docstrings, descriptions, or display/error text into English; preserve executable structure and identifiers."
+    },
+    {
+      "original_path": "evoagentx/tools/rss_feed.py",
+      "original_sha256": "4bfb5bde5ab9e032208a6d8edd0325db15de9e438fccae55d41a3155a3b4d33a",
+      "status": "retained",
+      "retained_path": "evoagentx/tools/rss_feed.py",
+      "sha256": "4bfb5bde5ab9e032208a6d8edd0325db15de9e438fccae55d41a3155a3b4d33a"
+    },
+    {
+      "original_path": "evoagentx/tools/search_base.py",
+      "original_sha256": "800fa71d978ef73b8c2bedcd60d677dc8b2f5205011de1b05144c4910d15729a",
+      "status": "retained",
+      "retained_path": "evoagentx/tools/search_base.py",
+      "sha256": "800fa71d978ef73b8c2bedcd60d677dc8b2f5205011de1b05144c4910d15729a"
+    },
+    {
+      "original_path": "evoagentx/tools/search_ddgs.py",
+      "original_sha256": "57e5b5e8ab731a4aeb05ddbc0e56abe1c4462a9669d15a92c00a5c30672ba177",
+      "status": "retained",
+      "retained_path": "evoagentx/tools/search_ddgs.py",
+      "sha256": "57e5b5e8ab731a4aeb05ddbc0e56abe1c4462a9669d15a92c00a5c30672ba177"
+    },
+    {
+      "original_path": "evoagentx/tools/search_exa.py",
+      "original_sha256": "752c53592d0350cde1ba325b55bf23664e87b1ef3cb8bf60759727a7609bea95",
+      "status": "retained",
+      "retained_path": "evoagentx/tools/search_exa.py",
+      "sha256": "752c53592d0350cde1ba325b55bf23664e87b1ef3cb8bf60759727a7609bea95"
+    },
+    {
+      "original_path": "evoagentx/tools/search_google_f.py",
+      "original_sha256": "4a3f24a455ed9cc5b5240a827e0af9a5fbd708aba17eedd177e6a089168f018a",
+      "status": "retained",
+      "retained_path": "evoagentx/tools/search_google_f.py",
+      "sha256": "4a3f24a455ed9cc5b5240a827e0af9a5fbd708aba17eedd177e6a089168f018a"
+    },
+    {
+      "original_path": "evoagentx/tools/search_google.py",
+      "original_sha256": "e10a9c0da9a7a036b4717704f6b2525a1ebd5e3aed32111486d735e90102ae9b",
+      "status": "retained",
+      "retained_path": "evoagentx/tools/search_google.py",
+      "sha256": "e10a9c0da9a7a036b4717704f6b2525a1ebd5e3aed32111486d735e90102ae9b"
+    },
+    {
+      "original_path": "evoagentx/tools/search_serpapi.py",
+      "original_sha256": "a950d68bba1212a6bc4aa4d54000c0cdcc4a6f9d3b08439ff8119e5650eee3e1",
+      "status": "retained",
+      "retained_path": "evoagentx/tools/search_serpapi.py",
+      "sha256": "a950d68bba1212a6bc4aa4d54000c0cdcc4a6f9d3b08439ff8119e5650eee3e1"
+    },
+    {
+      "original_path": "evoagentx/tools/search_serperapi.py",
+      "original_sha256": "39f418b2d2cf30d59aac33e8dbca195c74aee4eefb594645b5a67fe0b2efe0f3",
+      "status": "retained",
+      "retained_path": "evoagentx/tools/search_serperapi.py",
+      "sha256": "39f418b2d2cf30d59aac33e8dbca195c74aee4eefb594645b5a67fe0b2efe0f3"
+    },
+    {
+      "original_path": "evoagentx/tools/search_wiki.py",
+      "original_sha256": "90500e0bac3b0ff2a84bc6a30ca9fc2508511738dc090cd67d2bb25fd4f32de3",
+      "status": "retained",
+      "retained_path": "evoagentx/tools/search_wiki.py",
+      "sha256": "90500e0bac3b0ff2a84bc6a30ca9fc2508511738dc090cd67d2bb25fd4f32de3"
+    },
+    {
+      "original_path": "evoagentx/tools/stock_tool.py",
+      "original_sha256": "9ed2ff98f832e546fef0c5882197f79f20dc471dd336b16b39de2985f711b386",
+      "status": "retained",
+      "retained_path": "evoagentx/tools/stock_tool.py",
+      "sha256": "9ed2ff98f832e546fef0c5882197f79f20dc471dd336b16b39de2985f711b386"
+    },
+    {
+      "original_path": "evoagentx/tools/storage_base.py",
+      "original_sha256": "8c1decbea45e2e80f445019a7907886ad6f0612521637fccd7660d8119de63b1",
+      "status": "retained",
+      "retained_path": "evoagentx/tools/storage_base.py",
+      "sha256": "8c1decbea45e2e80f445019a7907886ad6f0612521637fccd7660d8119de63b1"
+    },
+    {
+      "original_path": "evoagentx/tools/storage_file.py",
+      "original_sha256": "a6e2f89a19466994911a4a681fe1d0d56bdbb6e2f3689d70b097d0d62c3cc36c",
+      "status": "retained",
+      "retained_path": "evoagentx/tools/storage_file.py",
+      "sha256": "a6e2f89a19466994911a4a681fe1d0d56bdbb6e2f3689d70b097d0d62c3cc36c"
+    },
+    {
+      "original_path": "evoagentx/tools/storage_handler.py",
+      "original_sha256": "b0f80f1c0e874e9de6d09470463860c8a3219d32fe08e11735fbe5fc1641c130",
+      "status": "retained",
+      "retained_path": "evoagentx/tools/storage_handler.py",
+      "sha256": "b0f80f1c0e874e9de6d09470463860c8a3219d32fe08e11735fbe5fc1641c130"
+    },
+    {
+      "original_path": "evoagentx/tools/telegram_tools.py",
+      "original_sha256": "c541fac88d77976357f18379f9d79e50b1a2b4168e8ac2d4ec6bcc847e154730",
+      "status": "retained",
+      "retained_path": "evoagentx/tools/telegram_tools.py",
+      "sha256": "c541fac88d77976357f18379f9d79e50b1a2b4168e8ac2d4ec6bcc847e154730"
+    },
+    {
+      "original_path": "evoagentx/tools/tool.py",
+      "original_sha256": "b8994be797b4ddd956f392cd061511eb70b2a38613389827c38f43379c64171d",
+      "status": "retained",
+      "retained_path": "evoagentx/tools/tool.py",
+      "sha256": "b8994be797b4ddd956f392cd061511eb70b2a38613389827c38f43379c64171d"
+    },
+    {
+      "original_path": "evoagentx/utils/__init__.py",
+      "original_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "status": "retained",
+      "retained_path": "evoagentx/utils/__init__.py",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "original_path": "evoagentx/utils/aflow_utils/convergence_utils.py",
+      "original_sha256": "6feb7bfb181487ff292162370d543f098edab1f76a56b7f54b1c06615874840a",
+      "status": "retained",
+      "retained_path": "evoagentx/utils/aflow_utils/convergence_utils.py",
+      "sha256": "6feb7bfb181487ff292162370d543f098edab1f76a56b7f54b1c06615874840a"
+    },
+    {
+      "original_path": "evoagentx/utils/aflow_utils/data_utils.py",
+      "original_sha256": "d10c033002ea405b4f2d50b2079bd3a68be144ffe7169d1cc626b095c8f2c2d8",
+      "status": "retained",
+      "retained_path": "evoagentx/utils/aflow_utils/data_utils.py",
+      "sha256": "d10c033002ea405b4f2d50b2079bd3a68be144ffe7169d1cc626b095c8f2c2d8"
+    },
+    {
+      "original_path": "evoagentx/utils/aflow_utils/evaluation_utils.py",
+      "original_sha256": "2711782c4a4fcdddb1c4a8036d2b3cbe7c54a49b872ad9db16f6dcb413fda66a",
+      "status": "retained",
+      "retained_path": "evoagentx/utils/aflow_utils/evaluation_utils.py",
+      "sha256": "2711782c4a4fcdddb1c4a8036d2b3cbe7c54a49b872ad9db16f6dcb413fda66a"
+    },
+    {
+      "original_path": "evoagentx/utils/aflow_utils/experience_utils.py",
+      "original_sha256": "f8e582c8913b9e2017d453cd6654228583b9b81790f72c2c6789303a6db3a96a",
+      "status": "translated",
+      "retained_path": "evoagentx/utils/aflow_utils/experience_utils.py",
+      "sha256": "01d968541fb86f7270233fb0c067166fc03febf2280587cc384980e7c9a70fda",
+      "reason": "Translate necessary comments, docstrings, descriptions, or display/error text into English; preserve executable structure and identifiers."
+    },
+    {
+      "original_path": "evoagentx/utils/aflow_utils/graph_utils.py",
+      "original_sha256": "f2d00fd4329fa51ffa48c62abf8c2b04f80e7a63f0b7030a85b0a7b2d06bbda9",
+      "status": "translated",
+      "retained_path": "evoagentx/utils/aflow_utils/graph_utils.py",
+      "sha256": "57e9b6dec188906b5d0fcd6af28e9e597f4f40c8678cbe9421ee077d4ae90d5a",
+      "reason": "Translate necessary comments, docstrings, descriptions, or display/error text into English; preserve executable structure and identifiers."
+    },
+    {
+      "original_path": "evoagentx/utils/async_utils.py",
+      "original_sha256": "701e13145d447812511123d50bcc0d74d02babcab6bf5645473c02f8bd286529",
+      "status": "retained",
+      "retained_path": "evoagentx/utils/async_utils.py",
+      "sha256": "701e13145d447812511123d50bcc0d74d02babcab6bf5645473c02f8bd286529"
+    },
+    {
+      "original_path": "evoagentx/utils/image_tools_utils/__init__.py",
+      "original_sha256": "20989030564bafef2479feb7a81f7bf93c3546424f3ed42e1b80faee15a89fa7",
+      "status": "translated",
+      "retained_path": "evoagentx/utils/image_tools_utils/__init__.py",
+      "sha256": "8ed854e6af7d63ba9b6c5b5040ab3b3bc5f501bd479c676a22457a862525f598",
+      "reason": "Translate necessary comments, docstrings, descriptions, or display/error text into English; preserve executable structure and identifiers."
+    },
+    {
+      "original_path": "evoagentx/utils/mipro_utils/module_utils.py",
+      "original_sha256": "22269fb6e6ac8e1ebae01b90a06851d05ca6a3a15398c7a567ffc3833f970814",
+      "status": "retained",
+      "retained_path": "evoagentx/utils/mipro_utils/module_utils.py",
+      "sha256": "22269fb6e6ac8e1ebae01b90a06851d05ca6a3a15398c7a567ffc3833f970814"
+    },
+    {
+      "original_path": "evoagentx/utils/mipro_utils/register_utils.py",
+      "original_sha256": "00366cb0ff57ba7052585c62c8d92dcd2f497f835f875f072ddceec09c2847e0",
+      "status": "retained",
+      "retained_path": "evoagentx/utils/mipro_utils/register_utils.py",
+      "sha256": "00366cb0ff57ba7052585c62c8d92dcd2f497f835f875f072ddceec09c2847e0"
+    },
+    {
+      "original_path": "evoagentx/utils/mipro_utils/signature_utils.py",
+      "original_sha256": "284f0fe3af03882de7bec636013d2a1f790c59411f06877e9f2eab563709c557",
+      "status": "translated",
+      "retained_path": "evoagentx/utils/mipro_utils/signature_utils.py",
+      "sha256": "d743c158ebbeeceaf0cf4bfab40c39cc289e34549f96e057f7d91b7c5fbcfd40",
+      "reason": "Translate necessary comments, docstrings, descriptions, or display/error text into English; preserve executable structure and identifiers."
+    },
+    {
+      "original_path": "evoagentx/utils/sanitize.py",
+      "original_sha256": "881f8bdb9118f098360e55b17cfbc083af4ef7fb603c3318d20ae5071e427ac9",
+      "status": "retained",
+      "retained_path": "evoagentx/utils/sanitize.py",
+      "sha256": "881f8bdb9118f098360e55b17cfbc083af4ef7fb603c3318d20ae5071e427ac9"
+    },
+    {
+      "original_path": "evoagentx/utils/utils.py",
+      "original_sha256": "c1e5b4b454f3f5e41cb48be5600d7a1781d6e82cad16310d08785373ad1ba944",
+      "status": "retained",
+      "retained_path": "evoagentx/utils/utils.py",
+      "sha256": "c1e5b4b454f3f5e41cb48be5600d7a1781d6e82cad16310d08785373ad1ba944"
+    },
+    {
+      "original_path": "evoagentx/workflow/__init__.py",
+      "original_sha256": "6f90a8384fc1ea7e2db331e7e2dd6fc75eb9e163c21094f664d29b3e97274b23",
+      "status": "retained",
+      "retained_path": "evoagentx/workflow/__init__.py",
+      "sha256": "6f90a8384fc1ea7e2db331e7e2dd6fc75eb9e163c21094f664d29b3e97274b23"
+    },
+    {
+      "original_path": "evoagentx/workflow/action_graph.py",
+      "original_sha256": "8dba29b63dd99f1d9aaaadae3b244d59b58a30c8429bded8a7543a5fc17daa61",
+      "status": "retained",
+      "retained_path": "evoagentx/workflow/action_graph.py",
+      "sha256": "8dba29b63dd99f1d9aaaadae3b244d59b58a30c8429bded8a7543a5fc17daa61"
+    },
+    {
+      "original_path": "evoagentx/workflow/controller.py",
+      "original_sha256": "206303af32f3564d24d351d074382dd0cfdeec752099218835d8fd2cbcfb9172",
+      "status": "retained",
+      "retained_path": "evoagentx/workflow/controller.py",
+      "sha256": "206303af32f3564d24d351d074382dd0cfdeec752099218835d8fd2cbcfb9172"
+    },
+    {
+      "original_path": "evoagentx/workflow/environment.py",
+      "original_sha256": "d330a1afb190de3ac92b6ffc44f35628954619db02ec79c51095cf1b68a11b2f",
+      "status": "retained",
+      "retained_path": "evoagentx/workflow/environment.py",
+      "sha256": "d330a1afb190de3ac92b6ffc44f35628954619db02ec79c51095cf1b68a11b2f"
+    },
+    {
+      "original_path": "evoagentx/workflow/model_selector.py",
+      "original_sha256": "8bcee964035eb42f84fe553ede736e9bdf81a4c5d7649814e5553c690072db5d",
+      "status": "retained",
+      "retained_path": "evoagentx/workflow/model_selector.py",
+      "sha256": "8bcee964035eb42f84fe553ede736e9bdf81a4c5d7649814e5553c690072db5d"
+    },
+    {
+      "original_path": "evoagentx/workflow/operators.py",
+      "original_sha256": "da2203743f453d2911c0f8f8d06ee6dcab229a334e87ce782658c934962178c4",
+      "status": "retained",
+      "retained_path": "evoagentx/workflow/operators.py",
+      "sha256": "da2203743f453d2911c0f8f8d06ee6dcab229a334e87ce782658c934962178c4"
+    },
+    {
+      "original_path": "evoagentx/workflow/workflow_generator.py",
+      "original_sha256": "c8d25551e4a62f23f19d136ab5146ff656c35ea311d5e01383241a4993b020c6",
+      "status": "retained",
+      "retained_path": "evoagentx/workflow/workflow_generator.py",
+      "sha256": "c8d25551e4a62f23f19d136ab5146ff656c35ea311d5e01383241a4993b020c6"
+    },
+    {
+      "original_path": "evoagentx/workflow/workflow_graph.py",
+      "original_sha256": "8f3b24d16d788ec7fdd2812ae8ffcfaf605d12b8c2725b1bc6967d5e78b85ecf",
+      "status": "translated",
+      "retained_path": "evoagentx/workflow/workflow_graph.py",
+      "sha256": "438aa1ba7c3870d2bf1254436d5d0e849dbc49b1cdd4e4051fad1d1bd3a5c134",
+      "reason": "Translate necessary comments, docstrings, descriptions, or display/error text into English; preserve executable structure and identifiers."
+    },
+    {
+      "original_path": "evoagentx/workflow/workflow_manager.py",
+      "original_sha256": "52aa8508550a5546c502c48d1fbe4591d1bc0c8481b2fc870bae248a39ddd576",
+      "status": "retained",
+      "retained_path": "evoagentx/workflow/workflow_manager.py",
+      "sha256": "52aa8508550a5546c502c48d1fbe4591d1bc0c8481b2fc870bae248a39ddd576"
+    },
+    {
+      "original_path": "evoagentx/workflow/workflow.py",
+      "original_sha256": "feebd9396de11412c669aaf98764ce6ebffb286bf8b206977d7c48e972c3e96d",
+      "status": "retained",
+      "retained_path": "evoagentx/workflow/workflow.py",
+      "sha256": "feebd9396de11412c669aaf98764ce6ebffb286bf8b206977d7c48e972c3e96d"
+    },
+    {
+      "original_path": "examples/action_agent.py",
+      "original_sha256": "4a9cdd84d73680a025e8f1bab431679f6a6b591deef6ba2c31dbdd0a90a6e097",
+      "status": "retained",
+      "retained_path": "examples/action_agent.py",
+      "sha256": "4a9cdd84d73680a025e8f1bab431679f6a6b591deef6ba2c31dbdd0a90a6e097"
+    },
+    {
+      "original_path": "examples/aflow/code_generation/graph.py",
+      "original_sha256": "4017c6a40baa5e09a4f9c12e653ad8fbd8d999474039ae51d57e0d6b2ee6b8f8",
+      "status": "retained",
+      "retained_path": "examples/aflow/code_generation/graph.py",
+      "sha256": "4017c6a40baa5e09a4f9c12e653ad8fbd8d999474039ae51d57e0d6b2ee6b8f8"
+    },
+    {
+      "original_path": "examples/aflow/code_generation/prompt.py",
+      "original_sha256": "7fb6bda9de7e27a339d84858eb23a053c4a439a50313dd64218521f66bc34fc5",
+      "status": "retained",
+      "retained_path": "examples/aflow/code_generation/prompt.py",
+      "sha256": "7fb6bda9de7e27a339d84858eb23a053c4a439a50313dd64218521f66bc34fc5"
+    },
+    {
+      "original_path": "examples/aflow/hotpotqa/graph.py",
+      "original_sha256": "bba309f4d2ce2abc72c25069e985ac97abbe34b2b2bbc19b61fb73c671a4b4c2",
+      "status": "retained",
+      "retained_path": "examples/aflow/hotpotqa/graph.py",
+      "sha256": "bba309f4d2ce2abc72c25069e985ac97abbe34b2b2bbc19b61fb73c671a4b4c2"
+    },
+    {
+      "original_path": "examples/aflow/hotpotqa/prompt.py",
+      "original_sha256": "34b149ab37e571def0875faeac171867c3a2bb9fff03db4bc0ccca034e48e979",
+      "status": "retained",
+      "retained_path": "examples/aflow/hotpotqa/prompt.py",
+      "sha256": "34b149ab37e571def0875faeac171867c3a2bb9fff03db4bc0ccca034e48e979"
+    },
+    {
+      "original_path": "examples/aflow/math/graph.py",
+      "original_sha256": "1678f50e5721fbe0d75f70d5db956dd53ce3a826bbebd14184a166e98f366ec8",
+      "status": "retained",
+      "retained_path": "examples/aflow/math/graph.py",
+      "sha256": "1678f50e5721fbe0d75f70d5db956dd53ce3a826bbebd14184a166e98f366ec8"
+    },
+    {
+      "original_path": "examples/aflow/math/prompt.py",
+      "original_sha256": "22f42f4fca97a6cf3ccfc5e204eb741402cffb0c34f7b58b4a73b82bb1c46182",
+      "status": "retained",
+      "retained_path": "examples/aflow/math/prompt.py",
+      "sha256": "22f42f4fca97a6cf3ccfc5e204eb741402cffb0c34f7b58b4a73b82bb1c46182"
+    },
+    {
+      "original_path": "examples/agent_with_memory_action.py",
+      "original_sha256": "9978c8756993cce8b61d167b660dde2073e58b1c92c89670c1e5658e0210fb12",
+      "status": "retained",
+      "retained_path": "examples/agent_with_memory_action.py",
+      "sha256": "9978c8756993cce8b61d167b660dde2073e58b1c92c89670c1e5658e0210fb12"
+    },
+    {
+      "original_path": "examples/agent_with_multiple_actions.py",
+      "original_sha256": "7478135ce0c1f38f9616b4754a50b0dfd0b0b12d76734efa5b02b31ebd765e66",
+      "status": "retained",
+      "retained_path": "examples/agent_with_multiple_actions.py",
+      "sha256": "7478135ce0c1f38f9616b4754a50b0dfd0b0b12d76734efa5b02b31ebd765e66"
+    },
+    {
+      "original_path": "examples/alita_agent_example.py",
+      "original_sha256": "d31509ff6e53a7ce36ea24d71f941fa0c0e9feb1a7d0961499a857822aa73a88",
+      "status": "retained",
+      "retained_path": "examples/alita_agent_example.py",
+      "sha256": "d31509ff6e53a7ce36ea24d71f941fa0c0e9feb1a7d0961499a857822aa73a88"
+    },
+    {
+      "original_path": "examples/benchmark_and_evaluation.py",
+      "original_sha256": "2519c9e9ecc8a4057ed46bbc70425c732373e53f9e419df8220d1b151f7278f2",
+      "status": "retained",
+      "retained_path": "examples/benchmark_and_evaluation.py",
+      "sha256": "2519c9e9ecc8a4057ed46bbc70425c732373e53f9e419df8220d1b151f7278f2"
+    },
+    {
+      "original_path": "examples/customize_agent.py",
+      "original_sha256": "c693b58900dd42ac17a2a71b7f6a22e7ac22c23e255f447d6bcc4e7948878618",
+      "status": "retained",
+      "retained_path": "examples/customize_agent.py",
+      "sha256": "c693b58900dd42ac17a2a71b7f6a22e7ac22c23e255f447d6bcc4e7948878618"
+    },
+    {
+      "original_path": "examples/hitl/hitl_example.py",
+      "original_sha256": "7b0ea1410b8a2b363e31387799d9494d35242cae4f78e97d39b2b1845da59a53",
+      "status": "retained",
+      "retained_path": "examples/hitl/hitl_example.py",
+      "sha256": "7b0ea1410b8a2b363e31387799d9494d35242cae4f78e97d39b2b1845da59a53"
+    },
+    {
+      "original_path": "examples/hitl/hitl_example2.py",
+      "original_sha256": "2cc32fdad606fb2c2d8c4a377de22e360acca404599052eff6f369f194d25e5f",
+      "status": "retained",
+      "retained_path": "examples/hitl/hitl_example2.py",
+      "sha256": "2cc32fdad606fb2c2d8c4a377de22e360acca404599052eff6f369f194d25e5f"
+    },
+    {
+      "original_path": "examples/hitl/hitl_multi_conversation_example.py",
+      "original_sha256": "f1f72467a0835afef14ae2a5a34d15625873a34fe398fd969d18fa70522f924a",
+      "status": "retained",
+      "retained_path": "examples/hitl/hitl_multi_conversation_example.py",
+      "sha256": "f1f72467a0835afef14ae2a5a34d15625873a34fe398fd969d18fa70522f924a"
+    },
+    {
+      "original_path": "examples/mcp_agent.py",
+      "original_sha256": "56ff890db2436dff3c917a4e01c2b1c1f77942484571c328f6f4ac993c416e8f",
+      "status": "retained",
+      "retained_path": "examples/mcp_agent.py",
+      "sha256": "56ff890db2436dff3c917a4e01c2b1c1f77942484571c328f6f4ac993c416e8f"
+    },
+    {
+      "original_path": "examples/memory/example_interactive_chat.py",
+      "original_sha256": "a10afc8510bdce76ccff8bb21eb0e5b42a357894f335b20a7b79ff7b3db10198",
+      "status": "retained",
+      "retained_path": "examples/memory/example_interactive_chat.py",
+      "sha256": "a10afc8510bdce76ccff8bb21eb0e5b42a357894f335b20a7b79ff7b3db10198"
+    },
+    {
+      "original_path": "examples/memory/example_short_term_memory.py",
+      "original_sha256": "efaac2879cd109bb7938c938cd438e8c0d9488164564341fa728a4b9d02551fa",
+      "status": "retained",
+      "retained_path": "examples/memory/example_short_term_memory.py",
+      "sha256": "efaac2879cd109bb7938c938cd438e8c0d9488164564341fa728a4b9d02551fa"
+    },
+    {
+      "original_path": "examples/models/lite_azure_model_test.py",
+      "original_sha256": "57521ebbeda2813e6c869b4a1ef281c06049cf72c0b7c73bd75c06ce3804f7e0",
+      "status": "retained",
+      "retained_path": "examples/models/lite_azure_model_test.py",
+      "sha256": "57521ebbeda2813e6c869b4a1ef281c06049cf72c0b7c73bd75c06ce3804f7e0"
+    },
+    {
+      "original_path": "examples/models/openrouter_example.py",
+      "original_sha256": "c9e0e667415b8a6916f46cf2f4dae352ece6b5c54c9ff7577461ac749c0d163b",
+      "status": "retained",
+      "retained_path": "examples/models/openrouter_example.py",
+      "sha256": "c9e0e667415b8a6916f46cf2f4dae352ece6b5c54c9ff7577461ac749c0d163b"
+    },
+    {
+      "original_path": "examples/models/workflow_demo_lite_azure.py",
+      "original_sha256": "2d0b606bf6bddcdd0956073044893a8ccb20a2f565aab30ed78cb5c55c6711c6",
+      "status": "retained",
+      "retained_path": "examples/models/workflow_demo_lite_azure.py",
+      "sha256": "2d0b606bf6bddcdd0956073044893a8ccb20a2f565aab30ed78cb5c55c6711c6"
+    },
+    {
+      "original_path": "examples/multi_agent_debate/config_methods_example.py",
+      "original_sha256": "3a27d8879dd11bf354b15104d85fd433503d660e57d0b7b62f2030b3cb5edeab",
+      "status": "retained",
+      "retained_path": "examples/multi_agent_debate/config_methods_example.py",
+      "sha256": "3a27d8879dd11bf354b15104d85fd433503d660e57d0b7b62f2030b3cb5edeab"
+    },
+    {
+      "original_path": "examples/multi_agent_debate/multi_agent_debate_advanced.py",
+      "original_sha256": "6cc4c339db935eb6dae6ac3bc160804aad1604a79a587b8a7edd46bf70b3e2ac",
+      "status": "retained",
+      "retained_path": "examples/multi_agent_debate/multi_agent_debate_advanced.py",
+      "sha256": "6cc4c339db935eb6dae6ac3bc160804aad1604a79a587b8a7edd46bf70b3e2ac"
+    },
+    {
+      "original_path": "examples/multi_agent_debate/multi_agent_debate_group.py",
+      "original_sha256": "557b17149781e1467fa79ff5f012e826b5228156836e5f8d3acb0c6c816866cb",
+      "status": "retained",
+      "retained_path": "examples/multi_agent_debate/multi_agent_debate_group.py",
+      "sha256": "557b17149781e1467fa79ff5f012e826b5228156836e5f8d3acb0c6c816866cb"
+    },
+    {
+      "original_path": "examples/multi_agent_debate/multi_agent_debate.py",
+      "original_sha256": "7572879a93f85cc0a748c318c1d5a2c6ef0b9c94a96fbae45f9d26e53019fc52",
+      "status": "retained",
+      "retained_path": "examples/multi_agent_debate/multi_agent_debate.py",
+      "sha256": "7572879a93f85cc0a748c318c1d5a2c6ef0b9c94a96fbae45f9d26e53019fc52"
+    },
+    {
+      "original_path": "examples/optimization/aflow/aflow_hotpotqa.py",
+      "original_sha256": "151f126800d663690a052a9cbd011984971ee4bf489116e7dfc7fe125d7c3c1c",
+      "status": "retained",
+      "retained_path": "examples/optimization/aflow/aflow_hotpotqa.py",
+      "sha256": "151f126800d663690a052a9cbd011984971ee4bf489116e7dfc7fe125d7c3c1c"
+    },
+    {
+      "original_path": "examples/optimization/aflow/aflow_humaneval.py",
+      "original_sha256": "40b53fa0ddfab4d67b5d7fc4a71808000b804fa951b75573600b2dcd942038b8",
+      "status": "retained",
+      "retained_path": "examples/optimization/aflow/aflow_humaneval.py",
+      "sha256": "40b53fa0ddfab4d67b5d7fc4a71808000b804fa951b75573600b2dcd942038b8"
+    },
+    {
+      "original_path": "examples/optimization/aflow/aflow_math.py",
+      "original_sha256": "6bfe339bd0feecca6d553cadf51210deed103cec6530deb6243bc6301597c31e",
+      "status": "retained",
+      "retained_path": "examples/optimization/aflow/aflow_math.py",
+      "sha256": "6bfe339bd0feecca6d553cadf51210deed103cec6530deb6243bc6301597c31e"
+    },
+    {
+      "original_path": "examples/optimization/aflow/aflow_mbpp.py",
+      "original_sha256": "2ee9ac950478581b9e7c97d9413a7cc88819ded8754d326a7d8cd2b7db287356",
+      "status": "retained",
+      "retained_path": "examples/optimization/aflow/aflow_mbpp.py",
+      "sha256": "2ee9ac950478581b9e7c97d9413a7cc88819ded8754d326a7d8cd2b7db287356"
+    },
+    {
+      "original_path": "examples/optimization/evoprompt/bestprompt_eval.py",
+      "original_sha256": "f3976ea6efda8682d647709a9ba848c5ec792963039fcb36eff194dff6620b76",
+      "status": "removed",
+      "reason": "Standalone optional demo or generated example output; no required backend/test caller."
+    },
+    {
+      "original_path": "examples/optimization/evoprompt/evoprompt_bestconfig_json.py",
+      "original_sha256": "9c76d60a7acb78e3d6a3c88d13d5ae3828be3538fa06778de39794bb39924eb9",
+      "status": "retained",
+      "retained_path": "examples/optimization/evoprompt/evoprompt_bestconfig_json.py",
+      "sha256": "9c76d60a7acb78e3d6a3c88d13d5ae3828be3538fa06778de39794bb39924eb9"
+    },
+    {
+      "original_path": "examples/optimization/evoprompt/evoprompt_save_load_json_min.py",
+      "original_sha256": "5dd7784f60f75755205a56a9146b9b1e99a255764a0de8e56605445692ca102b",
+      "status": "retained",
+      "retained_path": "examples/optimization/evoprompt/evoprompt_save_load_json_min.py",
+      "sha256": "5dd7784f60f75755205a56a9146b9b1e99a255764a0de8e56605445692ca102b"
+    },
+    {
+      "original_path": "examples/optimization/evoprompt/evoprompt_singleagent.py",
+      "original_sha256": "5564bf42f475a642fb5c82d0d0ea5d9e3ad4d6a079e1a3cd92cdb0db5687f658",
+      "status": "retained",
+      "retained_path": "examples/optimization/evoprompt/evoprompt_singleagent.py",
+      "sha256": "5564bf42f475a642fb5c82d0d0ea5d9e3ad4d6a079e1a3cd92cdb0db5687f658"
+    },
+    {
+      "original_path": "examples/optimization/evoprompt/evoprompt_workflow.py",
+      "original_sha256": "4f43f5db1c0b985285214763f073699fbbc0368a82f197ee7cf5ce57c870e0da",
+      "status": "retained",
+      "retained_path": "examples/optimization/evoprompt/evoprompt_workflow.py",
+      "sha256": "4f43f5db1c0b985285214763f073699fbbc0368a82f197ee7cf5ce57c870e0da"
+    },
+    {
+      "original_path": "examples/optimization/evoprompt/README.md",
+      "original_sha256": "ef9027fd45e20c4c333eb476da152edabb7fb566d4fe1f1d976abe250e45c94b",
+      "status": "retained",
+      "retained_path": "examples/optimization/evoprompt/README.md",
+      "sha256": "ef9027fd45e20c4c333eb476da152edabb7fb566d4fe1f1d976abe250e45c94b"
+    },
+    {
+      "original_path": "examples/optimization/map_elites_demo.py",
+      "original_sha256": "42470eed7bd165bd800622842b79cdbc2bff5a4869de4be868b2b9f247e30001",
+      "status": "retained",
+      "retained_path": "examples/optimization/map_elites_demo.py",
+      "sha256": "42470eed7bd165bd800622842b79cdbc2bff5a4869de4be868b2b9f247e30001"
+    },
+    {
+      "original_path": "examples/optimization/mipro/math_mipro.py",
+      "original_sha256": "8b5696b14e0c4704489ad74ac4ed9e9688841877b0b80c6a70a5bfb084da6bc5",
+      "status": "retained",
+      "retained_path": "examples/optimization/mipro/math_mipro.py",
+      "sha256": "8b5696b14e0c4704489ad74ac4ed9e9688841877b0b80c6a70a5bfb084da6bc5"
+    },
+    {
+      "original_path": "examples/optimization/mipro/math_plug_and_play.py",
+      "original_sha256": "6ca7d9e4c9003d29941bf51a3aa639aa27f63ec148428571eb7b23eba202caf3",
+      "status": "retained",
+      "retained_path": "examples/optimization/mipro/math_plug_and_play.py",
+      "sha256": "6ca7d9e4c9003d29941bf51a3aa639aa27f63ec148428571eb7b23eba202caf3"
+    },
+    {
+      "original_path": "examples/optimization/textgrad/hotpotqa_textgrad.py",
+      "original_sha256": "6d674e3b4980179eb204bce545a45b1e32d919c2c1d8bbdaba16d66a0b144e42",
+      "status": "retained",
+      "retained_path": "examples/optimization/textgrad/hotpotqa_textgrad.py",
+      "sha256": "6d674e3b4980179eb204bce545a45b1e32d919c2c1d8bbdaba16d66a0b144e42"
+    },
+    {
+      "original_path": "examples/optimization/textgrad/math_textgrad.py",
+      "original_sha256": "702189ce4f5c4f7b09daaac910cfb4b313ba582ba50a13e2d20c3fc0c153f93a",
+      "status": "retained",
+      "retained_path": "examples/optimization/textgrad/math_textgrad.py",
+      "sha256": "702189ce4f5c4f7b09daaac910cfb4b313ba582ba50a13e2d20c3fc0c153f93a"
+    },
+    {
+      "original_path": "examples/optimization/textgrad/mbpp_textgrad.py",
+      "original_sha256": "304ae2f7d1c53421a56321fb10daaeb6f5cb69fa995b609a1009c7eb807f8298",
+      "status": "retained",
+      "retained_path": "examples/optimization/textgrad/mbpp_textgrad.py",
+      "sha256": "304ae2f7d1c53421a56321fb10daaeb6f5cb69fa995b609a1009c7eb807f8298"
+    },
+    {
+      "original_path": "examples/output/a_shares/mcp_shares.config",
+      "original_sha256": "1ec4c9d07adde3daa76927f2d4d8cfcb385d910039266c6b607dbef2df4b7040",
+      "status": "retained",
+      "retained_path": "examples/output/a_shares/mcp_shares.config",
+      "sha256": "1ec4c9d07adde3daa76927f2d4d8cfcb385d910039266c6b607dbef2df4b7040"
+    },
+    {
+      "original_path": "examples/output/direction/direction_demo_4o_mini.json",
+      "original_sha256": "1bb200b526dee2120cd9cb08f9b8c7102f9b8164fb737d1c649311b4f3ad971f",
+      "status": "removed",
+      "reason": "Standalone optional demo or generated example output; no required backend/test caller."
+    },
+    {
+      "original_path": "examples/output/direction/mcp_direction.config",
+      "original_sha256": "f4056d970a423a474b6994ea1c2092d377c61c23521d0f3f807d2425ec62f5e4",
+      "status": "removed",
+      "reason": "Standalone optional demo or generated example output; no required backend/test caller."
+    },
+    {
+      "original_path": "examples/output/direction/test_pdf.pdf",
+      "original_sha256": "0b193292abb07f56ecdddbab5110567b0203f03776eb8def4585b25a5ba2ba2c",
+      "status": "removed",
+      "reason": "Standalone optional demo or generated example output; no required backend/test caller."
+    },
+    {
+      "original_path": "examples/output/invest/invest_demo_4o_mini.json",
+      "original_sha256": "e6b966f860a827f07f6bd1f9e0dde5f00524cb97ab4c694ac42884662d102c76",
+      "status": "removed",
+      "reason": "Standalone optional demo or generated example output; no required backend/test caller."
+    },
+    {
+      "original_path": "examples/output/jobs/jobs_demo_4o_mini.json",
+      "original_sha256": "e2a792313b21b22937ace1f483f973591a987587ec894826f50b4058da651855",
+      "status": "removed",
+      "reason": "Standalone optional demo or generated example output; no required backend/test caller."
+    },
+    {
+      "original_path": "examples/output/jobs/mcp_jobs.config",
+      "original_sha256": "292d69597e3e1227c7f8ab3626ae6c8ea059f5f4aba2d5687da4c4c29ca197c5",
+      "status": "removed",
+      "reason": "Standalone optional demo or generated example output; no required backend/test caller."
+    },
+    {
+      "original_path": "examples/output/jobs/test_pdf.pdf",
+      "original_sha256": "0b193292abb07f56ecdddbab5110567b0203f03776eb8def4585b25a5ba2ba2c",
+      "status": "removed",
+      "reason": "Standalone optional demo or generated example output; no required backend/test caller."
+    },
+    {
+      "original_path": "examples/output/mcp_agent/mcp.config",
+      "original_sha256": "292d69597e3e1227c7f8ab3626ae6c8ea059f5f4aba2d5687da4c4c29ca197c5",
+      "status": "retained",
+      "retained_path": "examples/output/mcp_agent/mcp.config",
+      "sha256": "292d69597e3e1227c7f8ab3626ae6c8ea059f5f4aba2d5687da4c4c29ca197c5"
+    },
+    {
+      "original_path": "examples/output/tetris_game/workflow_demo_4o_mini.json",
+      "original_sha256": "7b2c82ee26c8a373b9cf1e608f9f56bde2141f2657250bf5b961eadc5a60e3cb",
+      "status": "retained",
+      "retained_path": "examples/output/tetris_game/workflow_demo_4o_mini.json",
+      "sha256": "7b2c82ee26c8a373b9cf1e608f9f56bde2141f2657250bf5b961eadc5a60e3cb"
+    },
+    {
+      "original_path": "examples/rag/multimodal_rag.py",
+      "original_sha256": "1ca93cce40476b129571cefc8e00879b8359fadb00ff4fa43cbe8d824db4df93",
+      "status": "retained",
+      "retained_path": "examples/rag/multimodal_rag.py",
+      "sha256": "1ca93cce40476b129571cefc8e00879b8359fadb00ff4fa43cbe8d824db4df93"
+    },
+    {
+      "original_path": "examples/rag/rag.py",
+      "original_sha256": "1a482b106c4c847a7d23db3d12c463612fb096e629af65b4327fc9d177849e13",
+      "status": "retained",
+      "retained_path": "examples/rag/rag.py",
+      "sha256": "1a482b106c4c847a7d23db3d12c463612fb096e629af65b4327fc9d177849e13"
+    },
+    {
+      "original_path": "examples/run_evolution/rule_evolution.py",
+      "original_sha256": "381c191f466e14087040ab87238e00150689c03269a4b11ff2fde0e06d2be2de",
+      "status": "removed",
+      "reason": "Standalone optional demo or generated example output; no required backend/test caller."
+    },
+    {
+      "original_path": "examples/run_evolution/teaching.html",
+      "original_sha256": "24ca762b80c07256e360b1157dff6ac81caeb883f5adc894499c563bc7a91bea",
+      "status": "removed",
+      "reason": "Standalone optional demo or generated example output; no required backend/test caller."
+    },
+    {
+      "original_path": "examples/sequential_workflow.py",
+      "original_sha256": "9bfd212e9c0584cf443760183533ff8b887294d16915a1efa9aec963a31251fe",
+      "status": "retained",
+      "retained_path": "examples/sequential_workflow.py",
+      "sha256": "9bfd212e9c0584cf443760183533ff8b887294d16915a1efa9aec963a31251fe"
+    },
+    {
+      "original_path": "examples/sew_optimizer.py",
+      "original_sha256": "34b6676e12493749669ffdcbb930e7f85accae7699c8746641967fa2e036a8eb",
+      "status": "retained",
+      "retained_path": "examples/sew_optimizer.py",
+      "sha256": "34b6676e12493749669ffdcbb930e7f85accae7699c8746641967fa2e036a8eb"
+    },
+    {
+      "original_path": "examples/tools/arxiv_mcp.config",
+      "original_sha256": "5e562d7d4d0416b8d0d8b80b59748762ae2ff77a58c7b3d187eb0e738482fa56",
+      "status": "retained",
+      "retained_path": "examples/tools/arxiv_mcp.config",
+      "sha256": "5e562d7d4d0416b8d0d8b80b59748762ae2ff77a58c7b3d187eb0e738482fa56"
+    },
+    {
+      "original_path": "examples/tools/browser_test_page.html",
+      "original_sha256": "9afc1f40a465701c4a372af5ec8562aac0e50bfcad3afe1a4226ed6c769aab7d",
+      "status": "retained",
+      "retained_path": "examples/tools/browser_test_page.html",
+      "sha256": "9afc1f40a465701c4a372af5ec8562aac0e50bfcad3afe1a4226ed6c769aab7d"
+    },
+    {
+      "original_path": "examples/tools/gmail_example.py",
+      "original_sha256": "f1cd595d87588bc4fc95e97e790e0fa910bdacb5850b21b242936b4ad4a944ff",
+      "status": "retained",
+      "retained_path": "examples/tools/gmail_example.py",
+      "sha256": "f1cd595d87588bc4fc95e97e790e0fa910bdacb5850b21b242936b4ad4a944ff"
+    },
+    {
+      "original_path": "examples/tools/google_maps_example.py",
+      "original_sha256": "c7395397c1e2b180f0713172840ebb43cd7e02083e4c39062cc9b54debf3fdba",
+      "status": "retained",
+      "retained_path": "examples/tools/google_maps_example.py",
+      "sha256": "c7395397c1e2b180f0713172840ebb43cd7e02083e4c39062cc9b54debf3fdba"
+    },
+    {
+      "original_path": "examples/tools/hello_world.py",
+      "original_sha256": "104655bc0b16f863fed57af89363602c05d2c9dfc937353671e0269ff61b32ce",
+      "status": "retained",
+      "retained_path": "examples/tools/hello_world.py",
+      "sha256": "104655bc0b16f863fed57af89363602c05d2c9dfc937353671e0269ff61b32ce"
+    },
+    {
+      "original_path": "examples/tools/sample_mcp.config",
+      "original_sha256": "5e562d7d4d0416b8d0d8b80b59748762ae2ff77a58c7b3d187eb0e738482fa56",
+      "status": "retained",
+      "retained_path": "examples/tools/sample_mcp.config",
+      "sha256": "5e562d7d4d0416b8d0d8b80b59748762ae2ff77a58c7b3d187eb0e738482fa56"
+    },
+    {
+      "original_path": "examples/tools/telegram_example.py",
+      "original_sha256": "088395214b31764083ce684b17d0109f2499b156ba18b3d98cf45bd5f6df3186",
+      "status": "retained",
+      "retained_path": "examples/tools/telegram_example.py",
+      "sha256": "088395214b31764083ce684b17d0109f2499b156ba18b3d98cf45bd5f6df3186"
+    },
+    {
+      "original_path": "examples/tools/tools_browser.py",
+      "original_sha256": "f8ffdfe9a281245f65d6bc13f80e849c79d5d2fcaad6a767f59b2f08fc2ed952",
+      "status": "retained",
+      "retained_path": "examples/tools/tools_browser.py",
+      "sha256": "f8ffdfe9a281245f65d6bc13f80e849c79d5d2fcaad6a767f59b2f08fc2ed952"
+    },
+    {
+      "original_path": "examples/tools/tools_converters.py",
+      "original_sha256": "98eb1ecfc41873e456118528e873a503e453b812f45ccb399d8a99a9d5b03fc4",
+      "status": "retained",
+      "retained_path": "examples/tools/tools_converters.py",
+      "sha256": "98eb1ecfc41873e456118528e873a503e453b812f45ccb399d8a99a9d5b03fc4"
+    },
+    {
+      "original_path": "examples/tools/tools_database.py",
+      "original_sha256": "2ea3058b11db5dec92219b1b7324d7df5fb9b61172a3eca53555d932a9cd2cf3",
+      "status": "retained",
+      "retained_path": "examples/tools/tools_database.py",
+      "sha256": "2ea3058b11db5dec92219b1b7324d7df5fb9b61172a3eca53555d932a9cd2cf3"
+    },
+    {
+      "original_path": "examples/tools/tools_files.py",
+      "original_sha256": "2c4d05cbed3bb7bb41b27f7c75b12bf36e5de0b48e20d023f91608db0ad2f21b",
+      "status": "retained",
+      "retained_path": "examples/tools/tools_files.py",
+      "sha256": "2c4d05cbed3bb7bb41b27f7c75b12bf36e5de0b48e20d023f91608db0ad2f21b"
+    },
+    {
+      "original_path": "examples/tools/tools_images.py",
+      "original_sha256": "6506b18bb3c1dd992de2941f31939e78085a828360c925f42b49f0438cf1e21f",
+      "status": "retained",
+      "retained_path": "examples/tools/tools_images.py",
+      "sha256": "6506b18bb3c1dd992de2941f31939e78085a828360c925f42b49f0438cf1e21f"
+    },
+    {
+      "original_path": "examples/tools/tools_integration.py",
+      "original_sha256": "3fee5ec2b31485cb189668f5580a8f65cfdcb3bba236433da988e0bca4ae5863",
+      "status": "retained",
+      "retained_path": "examples/tools/tools_integration.py",
+      "sha256": "3fee5ec2b31485cb189668f5580a8f65cfdcb3bba236433da988e0bca4ae5863"
+    },
+    {
+      "original_path": "examples/tools/tools_interpreter.py",
+      "original_sha256": "fcf488c66264dfa0586a989e65df82ac782f0dd583e6e2ed0eb071041edbed7e",
+      "status": "retained",
+      "retained_path": "examples/tools/tools_interpreter.py",
+      "sha256": "fcf488c66264dfa0586a989e65df82ac782f0dd583e6e2ed0eb071041edbed7e"
+    },
+    {
+      "original_path": "examples/tools/tools_search.py",
+      "original_sha256": "f5f18c130dacd94fec61fa4ae9382cc1e7617110c77e2879d5c812cf10861f64",
+      "status": "retained",
+      "retained_path": "examples/tools/tools_search.py",
+      "sha256": "f5f18c130dacd94fec61fa4ae9382cc1e7617110c77e2879d5c812cf10861f64"
+    },
+    {
+      "original_path": "examples/workflow_demo_with_tools.py",
+      "original_sha256": "32e5631df4135dbad52436be3b4888159d2d739ccfb08235bbb43e765bf71a73",
+      "status": "retained",
+      "retained_path": "examples/workflow_demo_with_tools.py",
+      "sha256": "32e5631df4135dbad52436be3b4888159d2d739ccfb08235bbb43e765bf71a73"
+    },
+    {
+      "original_path": "examples/workflow/arxiv_workflow.py",
+      "original_sha256": "362a3864c9ec4fa459a234c9ea75c0da07a3ec0b231cb8bc799cf66489055e61",
+      "status": "retained",
+      "retained_path": "examples/workflow/arxiv_workflow.py",
+      "sha256": "362a3864c9ec4fa459a234c9ea75c0da07a3ec0b231cb8bc799cf66489055e61"
+    },
+    {
+      "original_path": "examples/workflow/invest/catl_data_functions.py",
+      "original_sha256": "494d978eac59708f1b847ebf3d679e49a20ab9101554882982dfdde68b99941c",
+      "status": "removed",
+      "reason": "Standalone optional demo or generated example output; no required backend/test caller."
+    },
+    {
+      "original_path": "examples/workflow/invest/csv_to_llm_converter.py",
+      "original_sha256": "831fc0323f2b2fc3f0168ae13853fe9890d44505ea89701bf8409d960b511328",
+      "status": "removed",
+      "reason": "Standalone optional demo or generated example output; no required backend/test caller."
+    },
+    {
+      "original_path": "examples/workflow/invest/generate_report.py",
+      "original_sha256": "af0a7c1cf6be4924308e0854d6b253e3d3399a7f31e65fad99498711ac95000c",
+      "status": "removed",
+      "reason": "Standalone optional demo or generated example output; no required backend/test caller."
+    },
+    {
+      "original_path": "examples/workflow/invest/html_report_generator.py",
+      "original_sha256": "04edfc726d5c3190ed178e7afb83324f719caa13e626559f92ca1ef9de058ee3",
+      "status": "removed",
+      "reason": "Standalone optional demo or generated example output; no required backend/test caller."
+    },
+    {
+      "original_path": "examples/workflow/invest/invest_demo_4o_mini_v1.json",
+      "original_sha256": "e6b966f860a827f07f6bd1f9e0dde5f00524cb97ab4c694ac42884662d102c76",
+      "status": "removed",
+      "reason": "Standalone optional demo or generated example output; no required backend/test caller."
+    },
+    {
+      "original_path": "examples/workflow/invest/invest_demo_4o_mini.json",
+      "original_sha256": "c65446d25d0b848be50af3431b558c30da95e5c7bfa388d41edf873614a4f238",
+      "status": "removed",
+      "reason": "Standalone optional demo or generated example output; no required backend/test caller."
+    },
+    {
+      "original_path": "examples/workflow/invest/stock_analysis.py",
+      "original_sha256": "193c4dac4183c20d6c980856f926b89aafe7bfda5fe7a1defcd1e434d2f0737f",
+      "status": "removed",
+      "reason": "Standalone optional demo or generated example output; no required backend/test caller."
+    },
+    {
+      "original_path": "examples/workflow/invest/stock_chart_tools.py",
+      "original_sha256": "e2e3711ab5443cd7a3b7695f145ecc6fd3dac50a8a57a4aa4ec18843b6c4583b",
+      "status": "removed",
+      "reason": "Standalone optional demo or generated example output; no required backend/test caller."
+    },
+    {
+      "original_path": "examples/workflow/workflow_demo.py",
+      "original_sha256": "ceb3fe9867cb2896a06d2d188066e6b62289130bea6409ef407c581ecac23e9f",
+      "status": "retained",
+      "retained_path": "examples/workflow/workflow_demo.py",
+      "sha256": "ceb3fe9867cb2896a06d2d188066e6b62289130bea6409ef407c581ecac23e9f"
+    },
+    {
+      "original_path": "examples/workflow/workflow_direction.py",
+      "original_sha256": "bf1470c9ac9468b980087a3c064deb59c415876f0e2fb691c916b9ee36f92227",
+      "status": "removed",
+      "reason": "Standalone optional demo or generated example output; no required backend/test caller."
+    },
+    {
+      "original_path": "LICENSE",
+      "original_sha256": "76d86cfdc8861e4ffcd48bc7dbf6f438b42c35bf580804d7900195dbb22b07b1",
+      "status": "retained",
+      "retained_path": "LICENSE",
+      "sha256": "76d86cfdc8861e4ffcd48bc7dbf6f438b42c35bf580804d7900195dbb22b07b1"
+    },
+    {
+      "original_path": "mkdocs.yml",
+      "original_sha256": "7f00d821386309e9012735409d50dd44f193a7d50f8a4739f6f03a95a4d0db11",
+      "status": "replaced",
+      "retained_path": "mkdocs.yml",
+      "sha256": "e15cf93a406990ca91ebdd71dcf12c337018d04c087db4d1508fbc4874cb3ceb",
+      "reason": "Project-specific configuration/documentation or diagram removal; original available in verified private backup."
+    },
+    {
+      "original_path": "pyproject.toml",
+      "original_sha256": "b2442455c41c5e1a2b637d8e90ca30a172a387fab2b6a28ae304e8541c50c06d",
+      "status": "replaced",
+      "retained_path": "pyproject.toml",
+      "sha256": "2f2f98685c941ce6f19dbe316f062e1163bfe0a72cd6abf2957ab878056006c0",
+      "reason": "Project-specific configuration/documentation or diagram removal; original available in verified private backup."
+    },
+    {
+      "original_path": "pytest.ini",
+      "original_sha256": "9696739d2d9a78032c5d5d8e9ff16747e06641ef5d3823a3fd57c1c4d1ad8bdb",
+      "status": "replaced",
+      "retained_path": "pytest.ini",
+      "sha256": "caebd57ea0da127b24be23b58803e71791376a77405dc071e1b1ef33ce65e458",
+      "reason": "Project-specific configuration/documentation or diagram removal; original available in verified private backup."
+    },
+    {
+      "original_path": "README.md",
+      "original_sha256": "f0830b0290bc06f17134375fa2ba76637774be5bd441406f74b3a98d08788851",
+      "status": "replaced",
+      "retained_path": "README.md",
+      "sha256": "e93d287ee386e8546484cd4ba73bde5b644b017badb66f6289006b43ac5ad608",
+      "reason": "Project-specific configuration/documentation or diagram removal; original available in verified private backup."
+    },
+    {
+      "original_path": "requirements.txt",
+      "original_sha256": "949e097becafddd7ae5bcd5a3d19457786e420424db291f2d91a49c3e8d56ef1",
+      "status": "retained",
+      "retained_path": "requirements.txt",
+      "sha256": "949e097becafddd7ae5bcd5a3d19457786e420424db291f2d91a49c3e8d56ef1"
+    },
+    {
+      "original_path": "tests/__init__.py",
+      "original_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "status": "retained",
+      "retained_path": "tests/__init__.py",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "original_path": "tests/data/benchmark/benchmark_ex_02.py",
+      "original_sha256": "8201db476ef733a3f4319e6461c9dd07f8612f93819e9306be240be39e9d62fc",
+      "status": "retained",
+      "retained_path": "tests/data/benchmark/benchmark_ex_02.py",
+      "sha256": "8201db476ef733a3f4319e6461c9dd07f8612f93819e9306be240be39e9d62fc"
+    },
+    {
+      "original_path": "tests/data/benchmark/humaneval_samples.jsonl",
+      "original_sha256": "b5cba27715152f16348c6124539a288552d21596b8d573374fc8b41837f366aa",
+      "status": "retained",
+      "retained_path": "tests/data/benchmark/humaneval_samples.jsonl",
+      "sha256": "b5cba27715152f16348c6124539a288552d21596b8d573374fc8b41837f366aa"
+    },
+    {
+      "original_path": "tests/data/benchmark/lcb_codeexecution_samples/data-00000-of-00001.arrow",
+      "original_sha256": "6c83016b51ac71d5b6cf83430e795022503cb93f651b31c27516059a8d63cb66",
+      "status": "retained",
+      "retained_path": "tests/data/benchmark/lcb_codeexecution_samples/data-00000-of-00001.arrow",
+      "sha256": "6c83016b51ac71d5b6cf83430e795022503cb93f651b31c27516059a8d63cb66"
+    },
+    {
+      "original_path": "tests/data/benchmark/lcb_codeexecution_samples/dataset_info.json",
+      "original_sha256": "cca1bf32b1b8690744173f406a1aea1a2b64be75e2db5023e69c628dd816b49d",
+      "status": "retained",
+      "retained_path": "tests/data/benchmark/lcb_codeexecution_samples/dataset_info.json",
+      "sha256": "cca1bf32b1b8690744173f406a1aea1a2b64be75e2db5023e69c628dd816b49d"
+    },
+    {
+      "original_path": "tests/data/benchmark/lcb_codeexecution_samples/state.json",
+      "original_sha256": "378b1f17282af361f345bde2be2180b20bbe48da8e5a4270f36bcaa4b5e92746",
+      "status": "retained",
+      "retained_path": "tests/data/benchmark/lcb_codeexecution_samples/state.json",
+      "sha256": "378b1f17282af361f345bde2be2180b20bbe48da8e5a4270f36bcaa4b5e92746"
+    },
+    {
+      "original_path": "tests/data/benchmark/lcb_codegen_samples/data-00000-of-00001.arrow",
+      "original_sha256": "f71805dfa2b54fc9b401efe9731f9f2f6dad2532ba4a5bd3f3b15ac50b662c32",
+      "status": "retained",
+      "retained_path": "tests/data/benchmark/lcb_codegen_samples/data-00000-of-00001.arrow",
+      "sha256": "f71805dfa2b54fc9b401efe9731f9f2f6dad2532ba4a5bd3f3b15ac50b662c32"
+    },
+    {
+      "original_path": "tests/data/benchmark/lcb_codegen_samples/dataset_info.json",
+      "original_sha256": "7518c8b9d9c3c1f12f4a874bf01a3dce48991bacabc33fcc23a04a2dcec044fc",
+      "status": "retained",
+      "retained_path": "tests/data/benchmark/lcb_codegen_samples/dataset_info.json",
+      "sha256": "7518c8b9d9c3c1f12f4a874bf01a3dce48991bacabc33fcc23a04a2dcec044fc"
+    },
+    {
+      "original_path": "tests/data/benchmark/lcb_codegen_samples/state.json",
+      "original_sha256": "7f320592966350a5de3fc245b9b1cca35a2694fce33185e11e5348c6d629dc01",
+      "status": "retained",
+      "retained_path": "tests/data/benchmark/lcb_codegen_samples/state.json",
+      "sha256": "7f320592966350a5de3fc245b9b1cca35a2694fce33185e11e5348c6d629dc01"
+    },
+    {
+      "original_path": "tests/data/benchmark/lcb_outputprediction_samples/data-00000-of-00001.arrow",
+      "original_sha256": "fa5e51c912d1c6c756d36caa4731535e86bb662affeb94beafc5c7d84b36814d",
+      "status": "retained",
+      "retained_path": "tests/data/benchmark/lcb_outputprediction_samples/data-00000-of-00001.arrow",
+      "sha256": "fa5e51c912d1c6c756d36caa4731535e86bb662affeb94beafc5c7d84b36814d"
+    },
+    {
+      "original_path": "tests/data/benchmark/lcb_outputprediction_samples/dataset_info.json",
+      "original_sha256": "db7738b486941bc96a2d84b8d266d81efb41f2268e8d5fa08222c57413d846cb",
+      "status": "retained",
+      "retained_path": "tests/data/benchmark/lcb_outputprediction_samples/dataset_info.json",
+      "sha256": "db7738b486941bc96a2d84b8d266d81efb41f2268e8d5fa08222c57413d846cb"
+    },
+    {
+      "original_path": "tests/data/benchmark/lcb_outputprediction_samples/state.json",
+      "original_sha256": "736ccc892064d5b3079f2cc6e707733498f0e22ebbae0c1d24dc9e93935d585a",
+      "status": "retained",
+      "retained_path": "tests/data/benchmark/lcb_outputprediction_samples/state.json",
+      "sha256": "736ccc892064d5b3079f2cc6e707733498f0e22ebbae0c1d24dc9e93935d585a"
+    },
+    {
+      "original_path": "tests/data/benchmark/mbpp_samples.json",
+      "original_sha256": "6f8885fd9e632f23c5c31e49af14615093f9f48b3b9713fc3678b7e30b1d308f",
+      "status": "retained",
+      "retained_path": "tests/data/benchmark/mbpp_samples.json",
+      "sha256": "6f8885fd9e632f23c5c31e49af14615093f9f48b3b9713fc3678b7e30b1d308f"
+    },
+    {
+      "original_path": "tests/src/agents/test_agent_manager.py",
+      "original_sha256": "c9b2c87a810358ef6e4c4584db7b79cc448c25a4f98098e7a14f490e1ef529fe",
+      "status": "retained",
+      "retained_path": "tests/src/agents/test_agent_manager.py",
+      "sha256": "c9b2c87a810358ef6e4c4584db7b79cc448c25a4f98098e7a14f490e1ef529fe"
+    },
+    {
+      "original_path": "tests/src/agents/test_agent.py",
+      "original_sha256": "3e3c7c906c3edc1d6fe12917e9888bbc513f3d90bf0c7cb4126f5627abb3dc5b",
+      "status": "retained",
+      "retained_path": "tests/src/agents/test_agent.py",
+      "sha256": "3e3c7c906c3edc1d6fe12917e9888bbc513f3d90bf0c7cb4126f5627abb3dc5b"
+    },
+    {
+      "original_path": "tests/src/agents/test_content_field_conflict.py",
+      "original_sha256": "e7a7d7821302346ef42a0591c7a34ad8a547c9a78ef5fa7b7c31efb009537b9d",
+      "status": "retained",
+      "retained_path": "tests/src/agents/test_content_field_conflict.py",
+      "sha256": "e7a7d7821302346ef42a0591c7a34ad8a547c9a78ef5fa7b7c31efb009537b9d"
+    },
+    {
+      "original_path": "tests/src/agents/test_customize_action.py",
+      "original_sha256": "1e9a5a87e7431716117b0cf34994b7aa60fd6fc2fd661e698268c2d0b7ca7db3",
+      "status": "retained",
+      "retained_path": "tests/src/agents/test_customize_action.py",
+      "sha256": "1e9a5a87e7431716117b0cf34994b7aa60fd6fc2fd661e698268c2d0b7ca7db3"
+    },
+    {
+      "original_path": "tests/src/agents/test_customize_agent_config.py",
+      "original_sha256": "a116e5307ea7b3136f83982d9a2b2e499b1b5d2b7a051377e03fb035fb5de737",
+      "status": "retained",
+      "retained_path": "tests/src/agents/test_customize_agent_config.py",
+      "sha256": "a116e5307ea7b3136f83982d9a2b2e499b1b5d2b7a051377e03fb035fb5de737"
+    },
+    {
+      "original_path": "tests/src/agents/test_customize_agent.py",
+      "original_sha256": "7e023263d9528cc465a6910feef47f2c3c70dca80a958041b5b4fb7fc7ef36e8",
+      "status": "retained",
+      "retained_path": "tests/src/agents/test_customize_agent.py",
+      "sha256": "7e023263d9528cc465a6910feef47f2c3c70dca80a958041b5b4fb7fc7ef36e8"
+    },
+    {
+      "original_path": "tests/src/agents/test_lazy_memory_imports.py",
+      "original_sha256": "bacf7316250e10a5e4283952c014ebe132817607a98606a0a29872d8aa413c53",
+      "status": "retained",
+      "retained_path": "tests/src/agents/test_lazy_memory_imports.py",
+      "sha256": "bacf7316250e10a5e4283952c014ebe132817607a98606a0a29872d8aa413c53"
+    },
+    {
+      "original_path": "tests/src/benchmark/lcb_solutions.py",
+      "original_sha256": "f2980650d76c5a33e4dd440a2c834b5fe15e8edad06c91368834d6a3f7175bba",
+      "status": "retained",
+      "retained_path": "tests/src/benchmark/lcb_solutions.py",
+      "sha256": "f2980650d76c5a33e4dd440a2c834b5fe15e8edad06c91368834d6a3f7175bba"
+    },
+    {
+      "original_path": "tests/src/benchmark/test_gsm8k.py",
+      "original_sha256": "c7f7cad2dc3a35f7c46b7ae041ab136e527721077e6eb87d71ea00dc23fc1842",
+      "status": "retained",
+      "retained_path": "tests/src/benchmark/test_gsm8k.py",
+      "sha256": "c7f7cad2dc3a35f7c46b7ae041ab136e527721077e6eb87d71ea00dc23fc1842"
+    },
+    {
+      "original_path": "tests/src/benchmark/test_hotpotqa.py",
+      "original_sha256": "6839ee6a6e552f4d6027b81d1965091565e32643b54c13139d47c7fc70d3c014",
+      "status": "retained",
+      "retained_path": "tests/src/benchmark/test_hotpotqa.py",
+      "sha256": "6839ee6a6e552f4d6027b81d1965091565e32643b54c13139d47c7fc70d3c014"
+    },
+    {
+      "original_path": "tests/src/benchmark/test_humaneval.py",
+      "original_sha256": "facbe6aac6bbc234a8dc0767f077a969f861350be581e921af48c84b053ef7a5",
+      "status": "retained",
+      "retained_path": "tests/src/benchmark/test_humaneval.py",
+      "sha256": "facbe6aac6bbc234a8dc0767f077a969f861350be581e921af48c84b053ef7a5"
+    },
+    {
+      "original_path": "tests/src/benchmark/test_livecodebench.py",
+      "original_sha256": "fd00de102b22b2cb4328938672ce6ef8628f596fb6f725a1999a375752deb94c",
+      "status": "retained",
+      "retained_path": "tests/src/benchmark/test_livecodebench.py",
+      "sha256": "fd00de102b22b2cb4328938672ce6ef8628f596fb6f725a1999a375752deb94c"
+    },
+    {
+      "original_path": "tests/src/benchmark/test_math.py",
+      "original_sha256": "b90102dbfba3802823996b98288f4b4a263877bf21e4f56fca54ea0a952c8d99",
+      "status": "retained",
+      "retained_path": "tests/src/benchmark/test_math.py",
+      "sha256": "b90102dbfba3802823996b98288f4b4a263877bf21e4f56fca54ea0a952c8d99"
+    },
+    {
+      "original_path": "tests/src/benchmark/test_mbpp.py",
+      "original_sha256": "c30247b0ef54fb4ff0aad27e7ca473c9565f7d149dc887b44fdb7053dbe6b307",
+      "status": "retained",
+      "retained_path": "tests/src/benchmark/test_mbpp.py",
+      "sha256": "c30247b0ef54fb4ff0aad27e7ca473c9565f7d149dc887b44fdb7053dbe6b307"
+    },
+    {
+      "original_path": "tests/src/benchmark/test_nq.py",
+      "original_sha256": "49dc3740ac5244644de91c5b6a3031aea20bd1f46e9d3a685c0acdc177582657",
+      "status": "retained",
+      "retained_path": "tests/src/benchmark/test_nq.py",
+      "sha256": "49dc3740ac5244644de91c5b6a3031aea20bd1f46e9d3a685c0acdc177582657"
+    },
+    {
+      "original_path": "tests/src/core/test_base_config.py",
+      "original_sha256": "b397da772832569f8af5779f9b0489ad3049422e6a07789142cc191428da75dc",
+      "status": "retained",
+      "retained_path": "tests/src/core/test_base_config.py",
+      "sha256": "b397da772832569f8af5779f9b0489ad3049422e6a07789142cc191428da75dc"
+    },
+    {
+      "original_path": "tests/src/core/test_dependency_extras.py",
+      "original_sha256": "4c32fc355af514474c1ee7de0d038322c7cf1945b89eac86b216a18034551107",
+      "status": "retained",
+      "retained_path": "tests/src/core/test_dependency_extras.py",
+      "sha256": "4c32fc355af514474c1ee7de0d038322c7cf1945b89eac86b216a18034551107"
+    },
+    {
+      "original_path": "tests/src/core/test_message.py",
+      "original_sha256": "520d6ef32263f104c26f1fdcae389b91c637635897ec3e7c7f377b6cdb94412b",
+      "status": "retained",
+      "retained_path": "tests/src/core/test_message.py",
+      "sha256": "520d6ef32263f104c26f1fdcae389b91c637635897ec3e7c7f377b6cdb94412b"
+    },
+    {
+      "original_path": "tests/src/core/test_module.py",
+      "original_sha256": "dc7d68c073f8994fe8660fce8e6caba02a5237fac1ef48506ba873a17b237a2a",
+      "status": "retained",
+      "retained_path": "tests/src/core/test_module.py",
+      "sha256": "dc7d68c073f8994fe8660fce8e6caba02a5237fac1ef48506ba873a17b237a2a"
+    },
+    {
+      "original_path": "tests/src/core/test_security_env_files.py",
+      "original_sha256": "e50778c42a15675a2ce462a8b9496f62908642850208114e319179e07f766789",
+      "status": "retained",
+      "retained_path": "tests/src/core/test_security_env_files.py",
+      "sha256": "e50778c42a15675a2ce462a8b9496f62908642850208114e319179e07f766789"
+    },
+    {
+      "original_path": "tests/src/evaluator/test_evaluator.py",
+      "original_sha256": "51f73a4bf17d7dfc039f43a57387ad528af1994ed61c55edd7616602fdf64a7c",
+      "status": "retained",
+      "retained_path": "tests/src/evaluator/test_evaluator.py",
+      "sha256": "51f73a4bf17d7dfc039f43a57387ad528af1994ed61c55edd7616602fdf64a7c"
+    },
+    {
+      "original_path": "tests/src/hitl/__init__.py",
+      "original_sha256": "cbccc696a64a5003fd11e5e328c665c915d576fde7dd64960a51e1d55d345c8a",
+      "status": "retained",
+      "retained_path": "tests/src/hitl/__init__.py",
+      "sha256": "cbccc696a64a5003fd11e5e328c665c915d576fde7dd64960a51e1d55d345c8a"
+    },
+    {
+      "original_path": "tests/src/hitl/test_workflow_editor.py",
+      "original_sha256": "f62bfb5b8a3b6d71c4254d9f1ee671d2ac869c70ce95a4f8c35e336a759b3f1c",
+      "status": "retained",
+      "retained_path": "tests/src/hitl/test_workflow_editor.py",
+      "sha256": "f62bfb5b8a3b6d71c4254d9f1ee671d2ac869c70ce95a4f8c35e336a759b3f1c"
+    },
+    {
+      "original_path": "tests/src/models/mock_response.py",
+      "original_sha256": "b0efb69c9e65046b0c3a44b3a136cc80a73f62bb600b55bb64535559e75e4b9d",
+      "status": "retained",
+      "retained_path": "tests/src/models/mock_response.py",
+      "sha256": "b0efb69c9e65046b0c3a44b3a136cc80a73f62bb600b55bb64535559e75e4b9d"
+    },
+    {
+      "original_path": "tests/src/models/test_openai_model.py",
+      "original_sha256": "d6e31b8cd2f82dd9d9590fd5915b0a53e4ae68506d6e1ff2757613c1b6710be2",
+      "status": "retained",
+      "retained_path": "tests/src/models/test_openai_model.py",
+      "sha256": "d6e31b8cd2f82dd9d9590fd5915b0a53e4ae68506d6e1ff2757613c1b6710be2"
+    },
+    {
+      "original_path": "tests/src/models/test_openrouter_model.py",
+      "original_sha256": "a461f870980679887aa45aa0186dcbe1ca9e425fd5bfc4a77806c9f383c1f937",
+      "status": "retained",
+      "retained_path": "tests/src/models/test_openrouter_model.py",
+      "sha256": "a461f870980679887aa45aa0186dcbe1ca9e425fd5bfc4a77806c9f383c1f937"
+    },
+    {
+      "original_path": "tests/src/optimizers/test_evoprompt_state_isolation.py",
+      "original_sha256": "d918c508c49caa6d6643584b4c361ae92b9a029f242025efcb9b90883d9c50d0",
+      "status": "retained",
+      "retained_path": "tests/src/optimizers/test_evoprompt_state_isolation.py",
+      "sha256": "d918c508c49caa6d6643584b4c361ae92b9a029f242025efcb9b90883d9c50d0"
+    },
+    {
+      "original_path": "tests/src/optimizers/test_map_elites_optimizer.py",
+      "original_sha256": "40c913d3af260ea1db830a0d17986ebf53a7baf7efacbdded563750f0fd6d2f2",
+      "status": "retained",
+      "retained_path": "tests/src/optimizers/test_map_elites_optimizer.py",
+      "sha256": "40c913d3af260ea1db830a0d17986ebf53a7baf7efacbdded563750f0fd6d2f2"
+    },
+    {
+      "original_path": "tests/src/optimizers/test_optimizer_package_imports.py",
+      "original_sha256": "bf432871de9d6284fa817d309b9e6699dd56e0abebbd5885b9da30f483e635c8",
+      "status": "retained",
+      "retained_path": "tests/src/optimizers/test_optimizer_package_imports.py",
+      "sha256": "bf432871de9d6284fa817d309b9e6699dd56e0abebbd5885b9da30f483e635c8"
+    },
+    {
+      "original_path": "tests/src/optimizers/test_sew_workflow_scheme.py",
+      "original_sha256": "605541cfa0f24a4439afe282984b2bc301eff5a45cb338d8a40f57b3f7ba4290",
+      "status": "retained",
+      "retained_path": "tests/src/optimizers/test_sew_workflow_scheme.py",
+      "sha256": "605541cfa0f24a4439afe282984b2bc301eff5a45cb338d8a40f57b3f7ba4290"
+    },
+    {
+      "original_path": "tests/src/rag/sample_from_HotPotQA.json",
+      "original_sha256": "8b6ff1fd9fa0b2b03867092bcd55dcd4e1d0724c77bf893999887435359d07b8",
+      "status": "retained",
+      "retained_path": "tests/src/rag/sample_from_HotPotQA.json",
+      "sha256": "8b6ff1fd9fa0b2b03867092bcd55dcd4e1d0724c77bf893999887435359d07b8"
+    },
+    {
+      "original_path": "tests/src/rag/test_rag.py",
+      "original_sha256": "db67573bc9eaac25b6d49272eecddf0953774f9000c1c5f4b70855041f710d17",
+      "status": "retained",
+      "retained_path": "tests/src/rag/test_rag.py",
+      "sha256": "db67573bc9eaac25b6d49272eecddf0953774f9000c1c5f4b70855041f710d17"
+    },
+    {
+      "original_path": "tests/src/storages/test_storagehandler.py",
+      "original_sha256": "d66697f7e7f326b86d7ab7e3299ba0db2c870eaac1a7970436917ee921c49413",
+      "status": "retained",
+      "retained_path": "tests/src/storages/test_storagehandler.py",
+      "sha256": "d66697f7e7f326b86d7ab7e3299ba0db2c870eaac1a7970436917ee921c49413"
+    },
+    {
+      "original_path": "tests/src/storages/workflow_demo_4o_mini.json",
+      "original_sha256": "7b2c82ee26c8a373b9cf1e608f9f56bde2141f2657250bf5b961eadc5a60e3cb",
+      "status": "retained",
+      "retained_path": "tests/src/storages/workflow_demo_4o_mini.json",
+      "sha256": "7b2c82ee26c8a373b9cf1e608f9f56bde2141f2657250bf5b961eadc5a60e3cb"
+    },
+    {
+      "original_path": "tests/src/tools/test_alita_generated_code_tool.py",
+      "original_sha256": "931054cee1888f15db9bbff2ed786f2ac4bb54afc068dbe697fa5cd371a09103",
+      "status": "retained",
+      "retained_path": "tests/src/tools/test_alita_generated_code_tool.py",
+      "sha256": "931054cee1888f15db9bbff2ed786f2ac4bb54afc068dbe697fa5cd371a09103"
+    },
+    {
+      "original_path": "tests/src/utils/test_validate_param.py",
+      "original_sha256": "6372d062222109a93d1a4ccd09465ccb1aff069d0ab6f9d6244ab7cafe030bf1",
+      "status": "retained",
+      "retained_path": "tests/src/utils/test_validate_param.py",
+      "sha256": "6372d062222109a93d1a4ccd09465ccb1aff069d0ab6f9d6244ab7cafe030bf1"
+    },
+    {
+      "original_path": "tests/src/workflow/test_action_graph.py",
+      "original_sha256": "906cb78dbb4e8c080ae622338a4205dc345a6c7c36281bc84b873c88b6efb9c9",
+      "status": "retained",
+      "retained_path": "tests/src/workflow/test_action_graph.py",
+      "sha256": "906cb78dbb4e8c080ae622338a4205dc345a6c7c36281bc84b873c88b6efb9c9"
+    },
+    {
+      "original_path": "tests/src/workflow/test_sequential_graph.py",
+      "original_sha256": "6a435b39c2ff743dead46770ab882763a0bf957c5dc892bc9bea71fb104f4bae",
+      "status": "retained",
+      "retained_path": "tests/src/workflow/test_sequential_graph.py",
+      "sha256": "6a435b39c2ff743dead46770ab882763a0bf957c5dc892bc9bea71fb104f4bae"
+    },
+    {
+      "original_path": "tests/src/workflow/test_workflow_graph.py",
+      "original_sha256": "7025287c646b03a43eca599439f7e2c7efcc1edcf56d11b95b8c86f8590c3e2f",
+      "status": "retained",
+      "retained_path": "tests/src/workflow/test_workflow_graph.py",
+      "sha256": "7025287c646b03a43eca599439f7e2c7efcc1edcf56d11b95b8c86f8590c3e2f"
+    },
+    {
+      "original_path": "tests/src/workflow/test_workflow_manager.py",
+      "original_sha256": "c1d64e65582f1fde6b7a8c3cfdebe7dcfcf2c0b1993206d976155325e2dee370",
+      "status": "retained",
+      "retained_path": "tests/src/workflow/test_workflow_manager.py",
+      "sha256": "c1d64e65582f1fde6b7a8c3cfdebe7dcfcf2c0b1993206d976155325e2dee370"
+    },
+    {
+      "original_path": "tests/test_optional_provider_imports.py",
+      "original_sha256": "2ade2681d6cd2e452d62edd404d16b727b0134653e4c8346eed55d216659cf8a",
+      "status": "retained",
+      "retained_path": "tests/test_optional_provider_imports.py",
+      "sha256": "2ade2681d6cd2e452d62edd404d16b727b0134653e4c8346eed55d216659cf8a"
+    },
+    {
+      "original_path": "Wonderful_workflow_corpus/arxiv_daily_digest/tools.json",
+      "original_sha256": "97ba8ba73bd3983a022d8410f92694f8a99eec589c19efc9ecfd2b0fe7b142f6",
+      "status": "removed",
+      "reason": "Unrelated standalone workflow corpus; no backend or test dependency."
+    },
+    {
+      "original_path": "Wonderful_workflow_corpus/arxiv_daily_digest/workflow.json",
+      "original_sha256": "2f11a06a2c1075c33efde594625f523632c883d36e0c209321e44914faea196b",
+      "status": "removed",
+      "reason": "Unrelated standalone workflow corpus; no backend or test dependency."
+    },
+    {
+      "original_path": "Wonderful_workflow_corpus/execute_workflow.py",
+      "original_sha256": "9a3815e3b89a9d4072a94fe568eb55cdae6486b6ac9abdc5d27a05e1fe77366d",
+      "status": "removed",
+      "reason": "Unrelated standalone workflow corpus; no backend or test dependency."
+    },
+    {
+      "original_path": "Wonderful_workflow_corpus/Fengshui_analysis/tools.json",
+      "original_sha256": "8a8389563aa3de3e820a5d15800224d8797fcfc5f0a01ad1ccef7288c5b75b3f",
+      "status": "removed",
+      "reason": "Unrelated standalone workflow corpus; no backend or test dependency."
+    },
+    {
+      "original_path": "Wonderful_workflow_corpus/Fengshui_analysis/workflow.json",
+      "original_sha256": "7441f9b88700dee2d84a1313b3a783d5af7bf03f3c18d7fa1979e704010b096e",
+      "status": "removed",
+      "reason": "Unrelated standalone workflow corpus; no backend or test dependency."
+    },
+    {
+      "original_path": "Wonderful_workflow_corpus/invest/catl_data_functions.py",
+      "original_sha256": "494d978eac59708f1b847ebf3d679e49a20ab9101554882982dfdde68b99941c",
+      "status": "removed",
+      "reason": "Unrelated standalone workflow corpus; no backend or test dependency."
+    },
+    {
+      "original_path": "Wonderful_workflow_corpus/invest/csv_to_llm_converter.py",
+      "original_sha256": "831fc0323f2b2fc3f0168ae13853fe9890d44505ea89701bf8409d960b511328",
+      "status": "removed",
+      "reason": "Unrelated standalone workflow corpus; no backend or test dependency."
+    },
+    {
+      "original_path": "Wonderful_workflow_corpus/invest/example_goal.txt",
+      "original_sha256": "a4248f3784f9ffb8e67952c335dae72cbdf8fd08af57c4124ef94c62ecf99198",
+      "status": "removed",
+      "reason": "Unrelated standalone workflow corpus; no backend or test dependency."
+    },
+    {
+      "original_path": "Wonderful_workflow_corpus/invest/html_report_generator.py",
+      "original_sha256": "04edfc726d5c3190ed178e7afb83324f719caa13e626559f92ca1ef9de058ee3",
+      "status": "removed",
+      "reason": "Unrelated standalone workflow corpus; no backend or test dependency."
+    },
+    {
+      "original_path": "Wonderful_workflow_corpus/invest/stock_analysis.py",
+      "original_sha256": "e4ad851da9e36768e3424c878ff58b02046cf37c427c3c298102a427e1e8ca1d",
+      "status": "removed",
+      "reason": "Unrelated standalone workflow corpus; no backend or test dependency."
+    },
+    {
+      "original_path": "Wonderful_workflow_corpus/invest/stock_chart_tools.py",
+      "original_sha256": "e2e3711ab5443cd7a3b7695f145ecc6fd3dac50a8a57a4aa4ec18843b6c4583b",
+      "status": "removed",
+      "reason": "Unrelated standalone workflow corpus; no backend or test dependency."
+    },
+    {
+      "original_path": "Wonderful_workflow_corpus/invest/workflow_windows.json",
+      "original_sha256": "c6a8c480b68b1c35932389fb2db50e263b9af57fb3b2285b2f5a0b4224430441",
+      "status": "removed",
+      "reason": "Unrelated standalone workflow corpus; no backend or test dependency."
+    },
+    {
+      "original_path": "Wonderful_workflow_corpus/invest/workflow.json",
+      "original_sha256": "e6b966f860a827f07f6bd1f9e0dde5f00524cb97ab4c694ac42884662d102c76",
+      "status": "removed",
+      "reason": "Unrelated standalone workflow corpus; no backend or test dependency."
+    },
+    {
+      "original_path": "Wonderful_workflow_corpus/README.md",
+      "original_sha256": "b581a0bfad3c3e5746c78b2240fe3f4d8ea82823a6622ca4ff775e44ee568e2e",
+      "status": "removed",
+      "reason": "Unrelated standalone workflow corpus; no backend or test dependency."
+    },
+    {
+      "original_path": "Wonderful_workflow_corpus/recipe_meal_plan/tools.json",
+      "original_sha256": "3cb338fccdec40e7f26b4eedb3e60b7f056b5caf5bcb31ff1e88514d580169c5",
+      "status": "removed",
+      "reason": "Unrelated standalone workflow corpus; no backend or test dependency."
+    },
+    {
+      "original_path": "Wonderful_workflow_corpus/recipe_meal_plan/workflow.json",
+      "original_sha256": "cc695aab6c5d7adc9dbd7c77f13470329ec4d52da9c186d8759021c516d9dae1",
+      "status": "removed",
+      "reason": "Unrelated standalone workflow corpus; no backend or test dependency."
+    },
+    {
+      "original_path": "Wonderful_workflow_corpus/tetris_game/tools.json",
+      "original_sha256": "8a8389563aa3de3e820a5d15800224d8797fcfc5f0a01ad1ccef7288c5b75b3f",
+      "status": "removed",
+      "reason": "Unrelated standalone workflow corpus; no backend or test dependency."
+    },
+    {
+      "original_path": "Wonderful_workflow_corpus/tetris_game/workflow.json",
+      "original_sha256": "b2a5dacef81585c55b0d1b506a9c8f8c2f460f930cf5db01278e6d654675d64d",
+      "status": "removed",
+      "reason": "Unrelated standalone workflow corpus; no backend or test dependency."
+    },
+    {
+      "original_path": "Wonderful_workflow_corpus/travel_recommendation/tools.json",
+      "original_sha256": "cc10dc9c11aeb6b177e394083bb7f651698f719d98ad65bdbdfca2ce847f2e77",
+      "status": "removed",
+      "reason": "Unrelated standalone workflow corpus; no backend or test dependency."
+    },
+    {
+      "original_path": "Wonderful_workflow_corpus/travel_recommendation/workflow.json",
+      "original_sha256": "6cc35472fd18234afacd3a9c60ea4a6f0c0ad2046ce2186a507a347532a8b34a",
+      "status": "removed",
+      "reason": "Unrelated standalone workflow corpus; no backend or test dependency."
+    }
+  ],
+  "supplementary_sources": [
+    {
+      "original_path": "docs/multi_agent_collaborative_platform_implementation_plan_zh-CN_with_duty.md",
+      "original_sha256": "43fa770a4997cfd0439e44a6b54a32e9f4ce0a00ce47aee8b6b3132be3a72704",
+      "status": "translated",
+      "retained_path": "docs/team_execution_and_acceptance.md",
+      "sha256": "ee6be7465a454ca59a738567b790c1474bbaa921915bbae34157260c0ae10025",
+      "reason": "Translate added acceptance cards; shared plan content already retained in English v1.1."
+    }
+  ]
+}

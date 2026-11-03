@@ -1,14 +1,18 @@
 site_name: Multi-Agent Collaborative Platform
-site_description: Project identity and backend reference documentation.
+site_description: Project baseline and implementation documentation for MACP.
 repo_url: https://github.com/TwoboxesofChickenMcNuggetsplease/HKUST-MAIE5221-NLP_Project-
 repo_name: HKUST MAIE5221 NLP Project
 use_directory_urls: false
+
 theme:
   name: mkdocs
+
 nav:
   - Project: index.md
   - Repository baseline: repository_baseline.md
   - Implementation plan: multi_agent_collaborative_platform_implementation_plan_v1.1.md
+  - Team acceptance cards: team_execution_and_acceptance.md
   - Upstream sources: upstream_sources.md
+
 plugins:
   - search

@@ -1,14 +1,38 @@
 # MACP documentation
 
-This snapshot records the project identity and preserves the imported EvoAgentX
-backend with English comments and descriptions. The MACP package and CLI shell are introduced by the next starter
-commit. No collaborative platform runtime is implemented by this cleanup.
+MACP is the HKUST MAIE5221 Multi-Agent Collaborative Platform project. The current
+repository contains the imported EvoAgentX backend and a project package with
+help/version CLI output. The platform runtime and its acceptance evidence remain
+future work.
+
+## Project documents
 
 - [Implementation plan v1.1](multi_agent_collaborative_platform_implementation_plan_v1.1.md)
-- [Repository baseline](repository_baseline.md)
-- [Upstream sources and notices](upstream_sources.md)
+- [Team execution and acceptance cards](team_execution_and_acceptance.md)
+- [Repository baseline and ownership](repository_baseline.md)
+- [Upstream sources and attribution](upstream_sources.md)
 
-Retained API, module, and tutorial pages describe the imported library, not
-verified MACP capabilities. Their model and tool examples require review
-against project constraints before use. The active documentation configuration
-does not use the upstream logo, social accounts, or deployment workflow.
+The implementation plan specifies intended behavior and future acceptance gates.
+It does not establish that those capabilities have been implemented or tested.
+The repository baseline records the narrower scope of the current cleanup.
+
+## Imported EvoAgentX references
+
+The following pages describe the imported library. Their provider, tool, and
+document examples require review against project constraints before use.
+
+- [Upstream installation](installation.md) and [quickstart](quickstart.md)
+- [Agent interfaces](modules/agent.md) and [custom agents](modules/customize_agent.md)
+- [Workflow graphs](modules/workflow_graph.md) and [action graphs](modules/action_graph.md)
+- [Storage](modules/storages.md) and [retrieval architecture](modules/rag.md)
+- [Evaluation](modules/evaluator.md) and [benchmarks](modules/benchmark.md)
+- [Tool tutorial](tutorial/tools.md) and [human-in-the-loop tutorial](tutorial/hitl.md)
+- [Workflow optimization](tutorial/aflow_optimizer.md)
+- [Agent API](api/agents.md), [workflow API](api/workflow.md), and [memory API](api/memory.md)
+
+These references and the original source namespace retain their upstream
+attribution. Relevant comments and descriptions have been translated into English;
+duplicate language copies, promotional assets, and isolated nonessential demos
+are excluded. Project documentation uses a minimal local MkDocs configuration.
+The adaptation ledger records replaced configuration and retired workflows;
+their originals remain in the private pre-cleanup backup.

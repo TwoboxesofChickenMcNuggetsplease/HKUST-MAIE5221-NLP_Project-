@@ -1,21 +1,128 @@
 # Repository baseline and ownership
 
-The baseline import adapts the recorded local EvoAgentX snapshot, including
-earlier project edits. Necessary source comments and explanations are translated
-into English; duplicate and unrelated artifacts are omitted. It is not an
-unmodified checkout of the upstream commit named by the implementation plan.
+## Current scope
 
-This cleanup changes project-facing identity, maintenance instructions,
-environment settings, ignore rules, and documentation configuration. The
-distribution metadata identifies MACP rather than an upstream release; the
-imported Python package keeps the name `evoagentx` and its original version.
+This cleanup establishes a project-facing base for the Multi-Agent Collaborative
+Platform. It replaces inherited maintenance and branding entry points while
+preserving backend functionality and attribution. Chinese comments, descriptions,
+and relevant explanations are translated into English. Duplicate translations,
+promotional media, and unrelated isolated demos are excluded.
 
-The complete license, backend, tests, required fixtures, and relevant English
-references remain. Original copies are in the verified private pre-commit ZIP.
-The following commit adds an adaptation ledger accounting for all 538 source
-entries as retained, translated, replaced, or removed, plus its verification script.
+The runnable project surface is a package and CLI shell with `--help` and
+`--version`. This is part of the foundation described by milestone M0, not a
+claim that M0 or the platform is complete. The full implementation contract is
+[plan v1.1](multi_agent_collaborative_platform_implementation_plan_v1.1.md).
 
-The previous deployment and upstream-wide test/style workflows are retired.
-There is no active CI workflow in this intermediate snapshot. The following
-starter commit adds the project package, CLI shell, focused tests, and base CI.
-Neither stage implements task orchestration, models, tools, or sandboxing.
+| Available in the base | Deferred implementation |
+| --- | --- |
+| `macp-platform` distribution and `macp` Python namespace | Runtime contracts, SQLite state, and scheduler |
+| Imported `evoagentx` package | Validated one-turn worker and approved-provider adapters |
+| Help/version CLI and packaging checks | Task execution, delegation, messages, and handoffs |
+| Source provenance and preservation checks | Tool broker, Docker isolation, and permission enforcement |
+| Project setup and contribution documentation | Recovery, cancellation, memory, and evaluation |
+
+No runtime, isolation, model-provider, or task-completion result follows from the
+shell checks. Model credentials and Docker are unnecessary for the current shell;
+they become prerequisites for the corresponding future acceptance checks.
+
+## Source and platform boundaries
+
+| Location | Ownership and intended use |
+| --- | --- |
+| `src/macp/` | Project-owned code, starting with the CLI shell |
+| `tests/macp/` | Project-owned deterministic checks |
+| `evoagentx/` | Imported EvoAgentX implementation; retain imports and attribution |
+| Other `tests/` and selected `examples/` | Imported tests and fixtures; runtime dependencies retained |
+| `docs/api/`, `docs/modules/`, `docs/tutorial/` | Upstream library reference documentation |
+| `docs/upstream/baseline_manifest.json` | Original hashes and exact adaptation/removal records |
+| `docs/team_execution_and_acceptance.md` | English translation of the added team acceptance cards |
+
+The platform owns its eventual task, message, permission, persistence, and budget
+contracts. EvoAgentX supplies selected agent/action/model interfaces behind
+adapters. Its workflow executor is not already a durable platform scheduler.
+Do not install additional orchestrators as nested runtimes to satisfy the plan.
+
+## Branding and provenance
+
+Project entry points use MACP: the README, contribution guide, issue templates,
+environment template, distribution metadata, and documentation site settings.
+The imported `evoagentx` namespace and version remain unchanged because code
+depends on them. Source references and upstream names remain where they identify
+the origin of code, interfaces, or documentation.
+
+The complete root `LICENSE` is retained, including the EvoAgentX, AFlow, and
+LiveCodeBench notices. Replacing a logo, maintenance email, promotional banner,
+or community link does not remove the obligation to preserve these notices.
+See [upstream sources](upstream_sources.md) for pinned references and reuse status.
+
+The working baseline was copied from the existing project directory rather than
+downloaded anew. It includes earlier local project edits and dependency changes.
+The recorded upstream EvoAgentX commit is therefore provenance, not proof that
+every copied file matches that upstream checkout. The adaptation check uses
+the local snapshot records and hashes of retained or translated files:
+
+```powershell
+python scripts/check_upstream_baseline.py
+```
+
+Original copies remain in the verified private pre-commit ZIP, including
+replaced configuration, untranslated material, and excluded optional artifacts.
+The public ledger records source hashes and reasons; it does not bundle the
+non-English originals. No commit claims to be the complete unmodified import.
+
+## Dependencies and configuration
+
+The help/version shell uses the Python standard library and can run after an
+editable installation with dependency resolution disabled. Package building still
+requires the declared `setuptools` and `wheel` build tools.
+
+The root packaging configuration retains upstream base dependencies and extras,
+and adds a small `platform` extra for planned Docker/HTTP/text-retrieval adapters.
+The broader `platform,dev` environment is for adapter work. The complete
+`requirements.txt` and the upstream `all`, `tools`, `rag`, and other optional extras
+are retained reference configurations, not required shell dependencies. Some
+contain integrations outside the project's document and provider constraints.
+
+The project configuration template names only DeepSeek and HKGAI. Obtain HKGAI's
+endpoint and model from the institution. The shell neither loads `.env` nor
+performs model calls; endpoint validation and credential handling belong to the
+future provider adapter. Keep real secrets in ignored local configuration.
+
+## Automation and verification
+
+The previous upstream workflows are excluded from `.github/workflows/`.
+In particular, the inherited documentation workflow could force-publish a site
+on main/master pushes. The project base has no documentation deployment action.
+The active checks target project packaging and CLI behavior instead of installing
+the full upstream requirements and running all imported integrations.
+
+Use `python -m pytest tests/macp/unit -q` for the project unit checks and run
+affected upstream tests separately when adapters change. Report fake-provider,
+live-provider, and Docker checks separately when they are implemented.
+
+This cleanup preserves the original repository identity and the source project
+directory. It does not push commits or publish a package or documentation site.
+Next work should freeze the Week 1 domain contracts and prove the one-turn
+EvoAgentX adapter against a deterministic fake provider.
+
+## Starter verification (2026-11-03)
+
+Verified locally with Python 3.11.5:
+
+- All 538 source-snapshot entries are accounted for as retained, translated,
+  replaced, or intentionally removed; current-file hashes are verified.
+- The dependency-free editable installation passes eight packaging/CLI and
+  adaptation-ledger tests.
+  Local pytest emits one configuration warning because `pytest-asyncio` is not
+  installed; CI explicitly includes that plugin.
+- A built wheel installs into a separate clean virtual environment without
+  runtime dependencies. Both package imports and CLI help/version work outside
+  the checkout with Python's isolated import mode.
+- Wheel contents include only `macp`, `evoagentx`, and distribution metadata,
+  including the complete unchanged original license.
+- Project-document local links and English artifacts pass focused checks.
+  Source translations preserve executable structure and schema identifiers;
+  only comments, docstrings, and display/error messages are translated.
+
+No dependency-resolved backend installation, hosted CI run, local Ruff run,
+model request, Docker execution, or platform acceptance test is claimed here.
