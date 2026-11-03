@@ -1,5 +1,5 @@
-name: 🐞 Bug Report
-description: Report something that isn't working as expected
+name: Bug Report
+description: Report a reproducible problem in the MACP project
 title: "[Bug] <describe your bug>"
 labels: [bug]
 body:
@@ -14,7 +14,7 @@ body:
       label: Describe the Bug
       description: A clear and concise summary of what the bug is.
       placeholder: |
-        When I try to run `evoagentx.run()`, I get an unexpected error.
+        When I run `python -m macp --help`, I get an unexpected error.
     validations:
       required: true
 
@@ -30,7 +30,7 @@ body:
     id: python
     attributes:
       label: Python Version
-      placeholder: "e.g., 3.10.12"
+      placeholder: "e.g., 3.11.9"
     validations:
       required: true
 
@@ -50,7 +50,7 @@ body:
     id: logs
     attributes:
       label: Logs or Screenshots
-      description: Paste traceback, logs, or attach screenshots
+      description: Paste relevant errors or logs with credentials and private content removed
       placeholder: |
         ```
         Paste logs or errors here

@@ -3,13 +3,12 @@ requires = ["setuptools>=64", "wheel"]
 build-backend = "setuptools.build_meta"
 
 [project]
-name = "evoagentx"
-version = "0.1.4"
-description = "A framework for evolving agentic workflows with LLMs."
+name = "macp-platform"
+version = "0.1.0"
+description = "Repository foundation for the Multi-Agent Collaborative Platform."
 readme = "README.md"
 requires-python = ">=3.10"
 license = {text = "MIT"}
-authors = [{name = "EvoAgentX Team", email = "evoagentx.ai@gmail.com"}]
 classifiers = [
     "Programming Language :: Python :: 3",
     "License :: OSI Approved :: MIT License",
@@ -167,9 +166,7 @@ all = [
 ]
 
 [project.urls]
-Homepage = "https://github.com/EvoAgentX/EvoAgentX"
-Documentation = "https://EvoAgentX.github.io/EvoAgentX/"
-Repository = "https://github.com/EvoAgentX/EvoAgentX"
+Repository = "https://github.com/TwoboxesofChickenMcNuggetsplease/HKUST-MAIE5221-NLP_Project-"
 
 [tool.setuptools.packages.find]
 where = ["."]

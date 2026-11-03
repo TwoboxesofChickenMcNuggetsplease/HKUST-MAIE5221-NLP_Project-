@@ -1,19 +1,29 @@
-# EvoAgentX Backend Starting Snapshot
+# Multi-Agent Collaborative Platform
 
-This is the backend source selected for the HKUST MAIE5221 Multi-Agent
-Collaborative Platform starter. It is reconstructed from the recorded local
-snapshot associated with EvoAgentX commit
-`e3df900662443e94dd92141be5633b040a69a70a`, which already contained project edits.
+This is the HKUST MAIE5221 NLP project, based on an adapted English EvoAgentX
+snapshot. Project-facing maintenance information is now separated from the
+upstream library's identity. A MACP package and CLI shell are not yet included
+in this snapshot; they are introduced by the following starter commit.
 
-Necessary comments, docstrings, status messages, and explanations have been
-translated into English. Duplicate language documentation, marketing images,
-optional notebook copies, unrelated workflow corpora, and isolated financial,
-PDF-resume, and teaching demos are omitted. This is an adapted source import,
-not a pristine upstream checkout or a claim that the platform is implemented.
+## Project documents
 
-The complete [LICENSE](LICENSE), backend Python modules, imported tests and
-required fixtures remain. Reference documentation is under `docs/`; the
-[English implementation plan](docs/multi_agent_collaborative_platform_implementation_plan_v1.1.md)
-describes future work. The next commits separate project-facing configuration
-and add the minimal MACP package and help/version CLI. No platform runtime is
-implemented by this source import.
+- [Implementation plan v1.1](docs/multi_agent_collaborative_platform_implementation_plan_v1.1.md)
+- [Repository baseline](docs/repository_baseline.md)
+- [Upstream sources](docs/upstream_sources.md)
+- [Contribution guide](CONTRIBUTING.md)
+
+## Scope
+
+Keep the imported `evoagentx/` namespace, source, examples, and technical
+references. New platform work belongs in `src/macp/` when its package shell
+lands. The scheduler, provider adapters, tool broker, and collaboration
+runtime remain future work.
+
+New project artifacts use English, approved DeepSeek/HKGAI providers, and
+Markdown or plain-text human-facing output. Imported integrations require
+review before use. The environment template describes intended configuration;
+it does not establish an implemented provider adapter.
+
+The complete [LICENSE](LICENSE) retains EvoAgentX, AFlow, and LiveCodeBench
+notices. Original project-facing configuration remains in
+the private pre-commit backup. Old deployment workflows are no longer active.

@@ -1,9 +1,14 @@
-site_name: EvoAgentX Backend Reference
-site_description: Adapted English backend references for the MACP starter.
+site_name: Multi-Agent Collaborative Platform
+site_description: Project identity and backend reference documentation.
+repo_url: https://github.com/TwoboxesofChickenMcNuggetsplease/HKUST-MAIE5221-NLP_Project-
+repo_name: HKUST MAIE5221 NLP Project
 use_directory_urls: false
 theme:
   name: mkdocs
 nav:
-  - Backend reference: index.md
+  - Project: index.md
+  - Repository baseline: repository_baseline.md
+  - Implementation plan: multi_agent_collaborative_platform_implementation_plan_v1.1.md
+  - Upstream sources: upstream_sources.md
 plugins:
   - search

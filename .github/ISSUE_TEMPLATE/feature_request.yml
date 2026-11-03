@@ -1,5 +1,5 @@
-name: 💡 Feature Request
-description: Suggest a new idea or improvement for EvoAgentX
+name: Feature Request
+description: Suggest an improvement to the MACP project
 title: "[Feature] <short description of the idea>"
 labels: [enhancement]
 
@@ -7,8 +7,8 @@ body:
   - type: markdown
     attributes:
       value: |
-        Thank you for suggesting a feature for **EvoAgentX**!  
-        Please provide as much context as possible so we can better understand your idea.
+        Describe the proposed MACP change and how it fits implementation plan v1.1.
+        Include an acceptance check and any permission, budget, or isolation implications.
 
   - type: textarea
     id: summary

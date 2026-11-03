@@ -1,5 +1,5 @@
-name: 🤔 Questions / Help / Support
-description: Ask a question or request help with using EvoAgentX
+name: Questions and Support
+description: Ask a question about the MACP project
 title: "[Question] "
 labels: [question]
 body:
@@ -9,7 +9,7 @@ body:
       label: Your Question
       description: Clearly describe your question or the help you need. Include relevant details such as code snippets, configs, links, error messages, or screenshots.
       placeholder: |
-        I'm trying to use EvoAgentX to build a multi-agent workflow, but I'm not sure how to ...
+        I'm working on the MACP adapter interface, but I'm not sure how to ...
     validations:
       required: true
 
@@ -19,6 +19,6 @@ body:
       label: Additional Context (Optional)
       description: Any other context, environment info, or related issues.
       placeholder: |
-        Python version, OS, EvoAgentX version, etc.
+        Python version, OS, MACP version, relevant module, and implementation milestone.
     validations:
       required: false
