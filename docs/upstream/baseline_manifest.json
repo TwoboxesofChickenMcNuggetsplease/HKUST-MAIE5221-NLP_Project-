@@ -381,9 +381,10 @@
     {
       "original_path": "docs/multi_agent_collaborative_platform_implementation_plan_v1.1.md",
       "original_sha256": "863e9e66ce66e035adbc5c6b2f3879bafd0e55978b4a0093fba1c252ed53191b",
-      "status": "retained",
+      "status": "replaced",
       "retained_path": "docs/multi_agent_collaborative_platform_implementation_plan_v1.1.md",
-      "sha256": "863e9e66ce66e035adbc5c6b2f3879bafd0e55978b4a0093fba1c252ed53191b"
+      "sha256": "04e519920817aa32af90b2230e8319cf7ab337fe9073c075e6e0e7b6f5b73427",
+      "reason": "Retain the v1.1 architecture and three-week scope with a 2026-11-06 Hermes documentation addendum: canonical module mapping, strict decision correction, completion delivery, evidence-based acceptance, post-MVP skills/memory, current starter status, corrected package discovery, and Windows setup. Original source hash and private backup are preserved."
     },
     {
       "original_path": "docs/multi_agent_collaborative_platform_implementation_plan_zh-CN.md",
