@@ -3707,8 +3707,8 @@
       "original_sha256": "43fa770a4997cfd0439e44a6b54a32e9f4ce0a00ce47aee8b6b3132be3a72704",
       "status": "translated",
       "retained_path": "docs/team_execution_and_acceptance.md",
-      "sha256": "ee6be7465a454ca59a738567b790c1474bbaa921915bbae34157260c0ae10025",
-      "reason": "Translate added acceptance cards; shared plan content already retained in English v1.1."
+      "sha256": "d9891f4e5b4fe443a1d7d8691ac769373bd1a64e9e142b7484e297cc3f10ab02",
+      "reason": "English translation of the supplied acceptance cards, revised as v1.2 on 2026-11-06 with pinned Hermes design references, module ownership, handoff contracts, weekly acceptance and post-MVP skills/memory assignments. Aligned with the v1.1 technical addendum and canonical module paths; original source hash and private backup are preserved."
     }
   ]
 }
