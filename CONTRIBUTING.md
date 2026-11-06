@@ -5,6 +5,12 @@ Read [AGENTS.md](AGENTS.md), the [repository baseline](docs/repository_baseline.
 and [implementation plan v1.1](docs/multi_agent_collaborative_platform_implementation_plan_v1.1.md)
 before changing shared interfaces.
 
+Use [team execution and acceptance v1.2](docs/team_execution_and_acceptance.md)
+for module ownership and weekly evidence gates. The
+[Hermes reuse review](docs/research/hermes_agent_reuse_en.md) supplies pinned
+design references; future ports must record their source and license. Skills
+and memory stay outside the three-week MVP.
+
 ## Scope and ownership
 
 Write project functionality in `src/macp/` and its tests in `tests/macp/`.
@@ -22,8 +28,10 @@ Use Python 3.11. Follow the shell setup in [README.md](README.md) for dependency
 CLI work. For backend adapters, install the retained base dependencies and the
 `platform,dev` extras:
 
-```powershell
-.\.venv\Scripts\python.exe -m pip install -e '.[platform,dev]'
+With the Python 3.11 environment activated, use Windows CMD:
+
+```cmd
+python -m pip install -e ".[platform,dev]"
 ```
 
 The full upstream `requirements.txt` and `all`, `tools`, and `rag` extras are
@@ -50,12 +58,13 @@ material and must not be copied back into the public repository by default.
 
 Run the focused project checks from the checkout root:
 
-```powershell
-.\.venv\Scripts\python.exe -m macp --help
-.\.venv\Scripts\python.exe -m macp --version
-.\.venv\Scripts\python.exe -m pytest tests/macp/unit -q
-.\.venv\Scripts\python.exe scripts/check_project_artifacts.py
-.\.venv\Scripts\python.exe -m ruff check src/macp tests/macp scripts
+```cmd
+python -m macp --help
+python -m macp --version
+python -m pytest tests/macp/unit -q
+python scripts/check_english.py
+python scripts/check_project_artifacts.py
+python -m ruff check src/macp tests/macp scripts
 ```
 
 The default `python -m pytest` selects only project tests and excludes `sandbox`

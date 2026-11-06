@@ -1,16 +1,28 @@
 # Multi-Agent Collaborative Platform: Implementation Plan
 
-Version: 1.1 | Evidence checked: 2026-11-02 | Status: full-platform implementation specification plus a three-week MVP execution plan; not an implemented platform
+Architecture baseline: 1.1 | Documentation updated: 2026-11-06 (Asia/Shanghai) | Status: full-platform implementation specification plus a three-week MVP execution plan; not an implemented platform
 
-Project repository: `D:\HKUST AIE\NLP\Project`
+Research addendum: Hermes Agent was reviewed at commit
+`71736c9f32597bbca9d89cede5aa136e55946b2f`. Its reusable mechanisms are mapped
+below and in [the Hermes reuse report](research/hermes_agent_reuse_en.md); no
+Hermes runtime or source code is installed or copied into this repository.
+The original source review was dated November 2; the Hermes review was dated
+November 4. This addendum aligns technical contracts with
+[team execution and acceptance v1.2](team_execution_and_acceptance.md), updates
+the starter status and packaging example, and preserves the existing document
+path and November 2-22 MVP window.
+
+Project repository: [HKUST MAIE5221 NLP Project](https://github.com/TwoboxesofChickenMcNuggetsplease/HKUST-MAIE5221-NLP_Project-).
+Run project commands from the root of your local checkout; workstation-specific
+paths from the original planning session are not prerequisites.
 
 ## 1. Decision and intended result
 
-Use **EvoAgentX as the single starting repository**, which has already been imported into the project. Build a project-specific Python control plane around its Agent, Action, model, tool-schema, and evaluation interfaces. Borrow the durable work-management architecture from **DeepSeek SuperAgent**, the small execution-loop discipline from **mini-SWE-agent**, the coordination patterns from **OWL and ChatDev**, and the offline optimization methodology from **AFlow**.
+Use **EvoAgentX as the single starting repository**, which has already been imported into the project. Build a project-specific Python control plane around its Agent, Action, model, tool-schema, and evaluation interfaces. Borrow the durable work-management architecture from **DeepSeek SuperAgent**, the bounded delegation, tool registry, completion-delivery, context, skill, and memory mechanisms inspected in **Hermes Agent**, the small execution-loop discipline from **mini-SWE-agent**, the coordination patterns from **OWL and ChatDev**, and the offline optimization methodology from **AFlow**.
 
-This is a single runtime with explicit adapters. The platform does not run six orchestrators inside one another. Its task, message, permission, and budget contracts belong to this project; an upstream workflow schema must not determine those contracts.
+This is a single runtime with explicit adapters. Its task, message, permission, and budget contracts belong to this project; an upstream workflow schema must not determine those contracts. Reference projects supply selected mechanisms without becoming nested orchestrators.
 
-EvoAgentX is the most practical starting repository for this project because the code is already present, its core is Python, and it provides usable Agent/Action/model interfaces together with planning and evaluation components. DeepSeek's prototype is the stronger reference for durable task operations, but its actual implementation is TypeScript, depends on DeepSeek Harness alpha packages, and contains deployment-specific GitHub/Feishu integration. Port its relevant mechanisms to Python rather than translating its entire application or changing this project to a second language/runtime.
+EvoAgentX is the most practical starting repository for this project because the code is already present, its core is Python, and it provides usable Agent/Action/model interfaces together with planning and evaluation components. DeepSeek's prototype is the stronger reference for durable task operations, but its actual implementation is TypeScript, depends on DeepSeek Harness alpha packages, and contains deployment-specific GitHub/Feishu integration. Hermes is a complementary implementation reference for agent-local lifecycle details, not a second control plane or provider ecosystem. Port only the relevant mechanisms to Python rather than translating either application or changing this project to a second language/runtime.
 
 The required result is a platform where:
 
@@ -33,27 +45,31 @@ The initial end-to-end workload is a small Python repository development or repa
 - Use Python 3.11 for the main development environment. The course's minimum is Python 3.10; Python 3.11 is the chosen development baseline.
 - All model requests go exclusively to configured **DeepSeek or HKGAI** endpoints. An OpenAI-compatible client SDK is a protocol client, not permission to call other providers.
 - Human-facing document artifacts are Markdown or plain text. Python code and internal JSON/SQL/configuration records remain necessary implementation data. Do not add Office/PDF parsing or generation dependencies.
-- Newly authored source, comments, prompts, tests, and project documentation are English. Preserve upstream attribution and original imported source as provenance; do not translate or rewrite third-party code merely for this plan.
+- All retained source text, comments, prompts, tests, configuration, and documentation are English. Preserve identifiers, executable behavior, licenses, and attribution when translating source text. Original hashes and private backups record provenance; non-English originals stay outside the repository.
 - Deliver a CLI first. A small text interface can be added after the backend acceptance gates pass.
 - Keep the user's existing `.git`, `AGENTS.md`, and research documents. Do not replace the repository, delete imported files, reset the user's worktree, or push anything as part of writing this plan.
 
-### 2.2 What exists today
+### 2.2 Current starter status (2026-11-06)
 
 - The target repository contains the imported EvoAgentX source, examples, tests, and original license.
 - The imported upstream snapshot is EvoAgentX commit `e3df900662443e94dd92141be5633b040a69a70a`.
-- Its 567 imported files were previously copied and hash-checked. That source import is not proof of working provider credentials, a functioning Docker runtime, or application-level tests.
-- Reference clones currently exist under `C:\Users\25965\.codex\worktrees\ad4a\Project\references`. They are separate clones, not dependencies installed in the target project's environment.
+- The current adaptation ledger accounts for 538 original local-snapshot records plus the supplementary duty-plan translation, now maintained as the v1.2 acceptance cards. The original plan's 567-file count described an earlier snapshot; neither count proves an exact unmodified upstream import or runtime acceptance.
+- The `macp` package, help/version CLI, packaging tests, English/provenance checks, and optional seven-reference bootstrap are present. The [repository baseline](repository_baseline.md) records their narrower verification scope.
+- Hermes was inspected in a separate source-reading clone outside MACP. Reference clones are reading material, not installed runtime dependencies; the [source ledger](upstream_sources.md) records their pins and roles.
 - DeepSeek's source was inspected remotely at the pinned commit below. Its application has not been installed or deployed for this project.
-- The `macp` package, commands, schemas, tests, images, and services specified below are **to be implemented**. No application acceptance result is claimed by this document.
+- Task commands, durable schemas/state, worker adapters, tool execution, Docker images, memory, and application acceptance tests specified below remain **to be implemented**. No platform acceptance result is claimed by this document.
 
 ## 3. Pinned sources and reproducibility
 
 Use the following versions for the first implementation and comparison. Update them only in a reviewed baseline change.
+Hermes is an additional research pin. The existing M0 bootstrap manages only
+EAX, DSH, MINI, OWL, CD2, CD1, and AF; this addendum does not extend its clone list.
 
 | ID | Official repository | Branch / snapshot | Full commit | License |
 | --- | --- | --- | --- | --- |
 | EAX | [EvoAgentX/EvoAgentX](https://github.com/EvoAgentX/EvoAgentX) | `main` | `e3df900662443e94dd92141be5633b040a69a70a` | MIT |
 | DSH | [deepseek-ai/dsh-superagent-prototype](https://github.com/deepseek-ai/dsh-superagent-prototype) | `main` | `6337fc823ce20251c8de8085948165c81aaa701e` | MIT |
+| HERMES | [NousResearch/hermes-agent](https://github.com/NousResearch/hermes-agent) | `main` | `71736c9f32597bbca9d89cede5aa136e55946b2f` | MIT |
 | MINI | [SWE-agent/mini-swe-agent](https://github.com/SWE-agent/mini-swe-agent) | `main` | `04d809ceab9df28f9adaed044884180159172930` | MIT |
 | OWL | [camel-ai/owl](https://github.com/camel-ai/owl) | `main` | `4e5e6e2c427eca82ce1f4db2c77dee1fa546e1fc` | Apache-2.0 |
 | CD2 | [OpenBMB/ChatDev](https://github.com/OpenBMB/ChatDev) | `main`, ChatDev 2.0 | `464a681ba7bda869db97a50c5fa707c9a0fb57a0` | Apache-2.0 |
@@ -62,7 +78,7 @@ Use the following versions for the first implementation and comparison. Update t
 
 All source paths in the reuse tables are relative to the named upstream repository. New implementation paths are relative to the target project. Source links are pinned to these commits.
 
-In milestone M0, add `docs/upstream_sources.md` containing this table, the exact source symbols reused, modification notes, and retained copyright/license notices. Preserve Apache notices if a copied source requires them. New Python ports must identify the source file and commit in their module attribution. MIT and Apache source can be referenced or adapted; this does not remove their attribution requirements.
+Maintain the existing `docs/upstream_sources.md` with this table, the exact source symbols reused, modification notes, and retained copyright/license notices. Preserve Apache notices if a copied source requires them. New Python ports must identify the source file and commit in their module attribution. MIT and Apache source can be referenced or adapted; this does not remove their attribution requirements.
 
 Keep optional complete reference clones under `.local-upstreams/`, ignored by the outer repository. Keep runtime dependencies separate from reference source. Do not install OWL, ChatDev, mini-SWE-agent, and AFlow into the main environment just to read their code.
 
@@ -139,6 +155,34 @@ ChatDev 1.0 recruitment is configured role registration, not proof of runtime re
 Port the candidate lineage and validation procedure from [scripts/optimizer.py][af-optimizer] `Optimizer.optimize`, `_optimize_graph`, and `GraphOptimize`, together with [scripts/optimizer_utils/evaluation_utils.py][af-evaluation] `EvaluationUtils.evaluate_graph` and [scripts/evaluator.py][af-evaluator] `Evaluator.graph_evaluate`.
 
 Destination: `src/macp/evolution/search.py`, `candidates.py`, and `evaluation/runner.py`. Optimize a validated policy configuration, not arbitrary host Python. `sample` in the upstream optimizer concerns historical candidate sampling; it is not agent concurrency. Upstream operators include a migration warning, so retain independent reproduction results rather than assuming they work unchanged.
+
+### 4.7 Hermes Agent: bounded delegation, tools, delivery, and reusable context
+
+The [Hermes reuse report](research/hermes_agent_reuse_en.md) records observed
+behavior, exceptions, and acceptance scenarios. The seven patterns below map to
+the v1.2 team cards. Module paths after the first `src/macp/` path in a row use
+that same package root. These are proposed adaptations, not completed ports.
+
+| Pattern and pinned source | Project destination and required adaptation | Timing |
+| --- | --- | --- |
+| R01 - [tools/registry.py][hermes-registry]: `ToolRegistry.register`, `get_definitions`, `dispatch` | `src/macp/tools/registry.py`, `tools/broker.py`, `tools/result.py`: separate schemas, availability, authorization, and execution; check current grant, resource, generation, deadline, and operation identity on every dispatch. | MVP |
+| R02 - [child construction][hermes-delegation] and [toolset narrowing][hermes-toolsets] | `src/macp/runtime/delegation.py`, `runtime/budget.py`, `policy/grants.py`, `agents/registry.py`, `messaging/context.py`: fresh child state, authorized inputs, narrower authority, root-budget reservation, and a private workspace from C. | MVP, maximum child depth one |
+| R03 - [output validation and one correction][hermes-schema] | `src/macp/contracts/decisions.py`, `agents/turn_action.py`, `agents/runner.py`: strict decisions; persist the validation error and at most one separately budgeted correction for that decision. The host schedules the correction as a new turn. Never repair authority fields. | MVP |
+| R04 - [persisted async completion and delivery claims][hermes-async] | `src/macp/storage/sqlite_store.py`, `messaging/outbox.py`, `runtime/recovery.py`: atomic state/outbox, leased delivery claims, stable IDs, deduplicated consumption, and reconciliation when terminal evidence is missing. | MVP |
+| R05 - [child result and exit metadata][hermes-results] | `src/macp/contracts/handoff.py`, `telemetry/trace.py`, `evaluation/scoring.py`: preserve exit reason, usage, artifact hashes, and observed check results. Trusted acceptance establishes success independently of the worker's summary. | MVP |
+| R09 - [skills_list / skill_view][hermes-skills] | `src/macp/memory/skills.py`: compact catalog followed by the selected versioned Markdown body; record its hash and require a reload if pruned. Reads are inert and cannot widen grants. | M7, after Week 3 |
+| R08 - [curated notes][hermes-memory] and [session search][hermes-search] | `src/macp/memory/experience.py`, `memory/retrieval.py`, shared `storage/`: full scoped history plus bounded verified projections; structured filters and SQLite text search first, with frozen evaluation snapshots. | M7, after Week 3 |
+
+R06 reinforces the existing container policy in section 12.2. R07 starts with
+bounded context projection; model compression requires measured need and explicit
+budgeting. R10 experience-to-skill promotion remains later verified M7-M9 work.
+None expands the three-week MVP.
+
+Do not inherit Hermes's role-granted delegation exception, implicit MCP toolset
+inheritance, fresh per-child total budgets, permissive validation fallback, or
+completion-as-success policy. The MACP host owns grants, state, budgets, and
+acceptance. Preserve the applicable MIT and file-specific notices if code is
+ported later; this documentation revision copies no implementation code.
 
 ## 5. Target architecture and module ownership
 
@@ -247,6 +291,7 @@ Project/
       experience.py
       retrieval.py
       reflection.py
+      skills.py                     # M7 read-only procedure catalog
       evo_adapter.py
     telemetry/
       events.py
@@ -274,7 +319,9 @@ Project/
   scripts/bootstrap_references.ps1
   scripts/check_project_artifacts.py
   docs/upstream_sources.md
-  docs/multi_agent_collaborative_platform_implementation_plan.md
+  docs/multi_agent_collaborative_platform_implementation_plan_v1.1.md
+  docs/team_execution_and_acceptance.md
+  docs/research/hermes_agent_reuse_en.md
   .macp/                            # Ignored database, snapshots, workspaces
   .local-upstreams/                 # Ignored independent reference clones
 ```
@@ -321,6 +368,14 @@ Create tables for all records above, with these important constraints:
 - Persist a task transition, event, budget reservation, mailbox change, and required outbox work in one transaction when they represent one command.
 
 Store normalized current state plus an append-only event log. The first release does not need a general event-sourcing framework. SQLite and the current state are authoritative; in-memory queues are wakeup hints only.
+
+Completion delivery records include stable event/operation IDs, originating
+attempt and generation, persisted payload, pending/claimed/delivered status,
+lease owner/expiry, and a consumer receipt. Commit before notifying, use a
+conditional claim to choose a delivery owner, and deduplicate consumption after
+lease expiry or restart. A missing authoritative terminal record is an uncertain
+outcome to reconcile; a delivered message alone proves neither accepted success
+nor exactly-once external effects.
 
 ### 7.3 Task and agent state
 
@@ -374,6 +429,13 @@ Construct an EvoAgentX `Agent` with `llm=platform_llm` and `actions=[DurableTurn
 `DurableTurnAction.async_execute` builds a bounded authorized context, performs exactly one logical model request, validates one `TurnDecision`, and returns it. If `return_prompt=True`, return both decision and prompt. `Agent.async_execute(action_name=..., action_input_data=...)` returns a Message whose content is the validated decision. The host persists it and dispatches the selected command.
 
 Define `TurnDecision` as a strict discriminated union: one `kind` and the matching arguments. Reject unknown fields, arbitrary code-class names, invalid recipients, and malformed IDs. If subclassing `ActionOutput`, explicitly disable its inherited automatic schema-repair behavior for security-sensitive fields; invalid permissions/enums must fail validation rather than be silently coerced.
+
+Following Hermes R03, persist an invalid decision's error and request charge.
+The host may schedule at most one correction for that decision as a separate
+persisted turn with its own request ID and root-budget reservation. There is no
+hidden correction call inside the Action. Missing validators fail closed;
+invalid correction, cancellation, or insufficient budget ends through a defined
+failure path without tool dispatch. A valid correction still passes broker checks.
 
 Start with JSON decision output and broker-mediated tools, with `supports_native_tool_calling=False`. If a provider reliably supports native function calling, add a tested adapter that normalizes it to the same TurnDecision contract. Do not return raw SDK objects to EvoAgentX or bypass the broker. The SDK retry policy is disabled or explicitly accounted for centrally; every actual provider request is charged and traced.
 
@@ -666,6 +728,11 @@ Private profile memory and team memory are different scopes. A sibling cannot qu
 
 An optional EvoAgentX RAG adapter comes after this structured version proves useful. Inject its required storage and RAG config explicitly. Do not enable unverified embedding endpoints or assume DeepSeek/HKGAI provides a compatible embedding model; the initial structured approach requires no embedding service.
 
+Hermes R08 informs the split between full history and selected notes. Freeze the
+verified memory projection at session start, record snapshot and retrieved entry
+IDs, and enforce current owner/project/profile/split scope on every lookup.
+Revocation still takes effect at the broker even when context is cached.
+
 ### 13.2 What may evolve
 
 Version a `CollaborationPolicy` with a small validated search space:
@@ -684,6 +751,21 @@ Prefer success rate under a fixed cost/latency budget as the primary selection c
 
 The research hypothesis is that evidence-backed experience and failure-aware collaboration selection improve completion or efficiency. This is a hypothesis to test, not a promised novelty claim or expected numerical gain.
 
+### 13.3 Progressive procedure loading (M7, after the MVP)
+
+Following Hermes R09, `memory/skills.py` exposes ID, name, description, version,
+and hash before loading a selected Markdown procedure. Initially cover repository
+repair, test-failure diagnosis, and review handoffs. Persist the selected version
+in the run; keep unused bodies out of context. A missing or pruned body must be
+reloaded before dependent actions. Skill reads cannot execute embedded commands,
+install dependencies, load executable plugins, or grant extra permissions.
+
+B owns the catalog behavior, A owns version persistence, C reviews scoped reads,
+and D measures context size and task outcomes under fixed budgets. Automatic
+experience-to-skill promotion (R10) requires verified evidence, sharing permission,
+version lineage, and held-out evaluation before activation; it is outside the
+first read-only catalog and the November 22 MVP commitment.
+
 ## 14. Implementation milestones and merge gates
 
 M0-M9 together deliver the requested platform. Intermediate baselines do not count as completion. Every milestone includes a small reviewed change, meaningful tests, an executable demonstration, and an English Conventional Commit. Do not push without applicable user authorization. The time-boxed MVP in Section 19 selects only a subset of these milestones; it is not completion of M0-M9 or the complete-platform Definition of Done in Section 20.
@@ -694,7 +776,7 @@ M0-M9 together deliver the requested platform. Intermediate baselines do not cou
 
 **Reference:** EAX package structure; source/version table in this document.
 
-**Bootstrap-script contract:** for each missing `.local-upstreams/<name>`, clone the official repository with full history and remote `upstream`, then check out the pinned commit. If a directory already exists, verify its independent Git root, remote, commit, and cleanliness; do not fetch/reset/overwrite it automatically. Keep ChatDev 1.0 as a local branch at its pinned SHA. Support `-VerifyOnly`. Git nonzero exits are failures; paths must remain inside the reference root.
+**Bootstrap-script contract:** for each missing `.local-upstreams/<name>` in the original seven-reference list, clone the official repository with full history and remote `upstream`, then check out the pinned commit. Hermes is a separate research citation, not part of this helper. If a directory already exists, verify its independent Git root, remote, commit, and cleanliness; do not fetch/reset/overwrite it automatically. Keep ChatDev 1.0 as a local branch at its pinned SHA. Support `-VerifyOnly`. Git nonzero exits are failures; paths must remain inside the reference root.
 
 **Gate:** clean-environment editable installation can import both `evoagentx` and `macp`, CLI `--help` works, source-provenance check passes, and the original `origin` is unchanged. This is an environment gate, not an application result.
 
@@ -706,7 +788,7 @@ M0-M9 together deliver the requested platform. Intermediate baselines do not cou
 
 **Port:** DSH `model.ts`, `ports.ts`, `engine.ts`, `store.ts`, `effects.ts`, and `outbox.ts` using the mappings above.
 
-**Gate:** invalid transitions fail; duplicate intake/commands are idempotent; task/event/outbox are atomic; a crash after commit but before dispatch resumes exactly the pending work at the domain level. Use a fake worker, no provider calls.
+**Gate:** invalid transitions fail; duplicate intake/commands are idempotent; task/event/outbox are atomic; a crash after commit but before dispatch resumes exactly the pending work at the domain level. Apply the Hermes completion-claim and replay scenarios as contract tests, but use MACP's task/generation and authority rules. Use a fake worker, no provider calls.
 
 **Suggested commit:** `feat(runtime): persist task transitions and queued effects`.
 
@@ -714,7 +796,7 @@ M0-M9 together deliver the requested platform. Intermediate baselines do not cou
 
 **Implement:** provider adapter, `DurableTurnAction`, Evo backend, registry, runner, basic budgets, Docker/path isolation, file/Python tools, events/traces, and fixture scoring.
 
-**Reuse:** EAX Agent/Action/BaseLLM/tool schemas; port MINI loop/result conventions. The first executable task must already have isolation, timeouts, and trace attribution.
+**Reuse:** EAX Agent/Action/BaseLLM/tool schemas; Hermes registry and strict decision-contract patterns; port MINI loop/result conventions. The first executable task must already have isolation, timeouts, and trace attribution.
 
 **Gate:** a fake-model task writes a small Python implementation, runs public tests in the sandbox, publishes a Markdown handoff, and records failure as well as success. Provider live smoke verifies normal generation, strict decision parsing, usage attribution, and a tool-result round trip. Docker unavailable means explicit capability failure.
 
@@ -722,7 +804,7 @@ M0-M9 together deliver the requested platform. Intermediate baselines do not cou
 
 ### M3: Runtime children, grandchildren, peer communication, and groups
 
-**Implement:** `runtime/delegation.py`, scheduler, profiles, broker/context, proposal acceptance/rejection, `wait_for`, direct/group channels, and all required collaboration operations.
+**Implement:** `runtime/delegation.py`, scheduler, profiles, broker/context, proposal acceptance/rejection, `wait_for`, direct/group channels, and all required collaboration operations. Use Hermes's fresh-child and narrowed-toolset behavior as a reference while enforcing MACP grant intersection and root-budget accounting.
 
 **Port:** DSH task/attempt separation, OWL capability registration/coordinator separation, CD1 typed handoffs, CD2 bounded map/tree expansion and context projection.
 
@@ -732,7 +814,7 @@ M0-M9 together deliver the requested platform. Intermediate baselines do not cou
 
 ### M4: Restart recovery, background jobs, cancellation, and approvals
 
-**Implement:** `runtime/attempts.py`, `jobs.py`, `recovery.py`, generation fencing, heartbeat/reconciliation, persistent waits/approvals, pause/cancel/resume CLI.
+**Implement:** `runtime/attempts.py`, `jobs.py`, `recovery.py`, generation fencing, heartbeat/reconciliation, persistent waits/approvals, pause/cancel/resume CLI. Include Hermes-style completion replay and owner-exit uncertainty, then apply MACP reconciliation before retrying any external effect.
 
 **Port:** DSH `Assignments.interrupted`, executor `resume/stop`, and background cleanup concepts. Adapt slot policy to the platform's turn-level design.
 
@@ -760,11 +842,11 @@ M0-M9 together deliver the requested platform. Intermediate baselines do not cou
 
 ### M7: Per-agent reflection, retrieval, and team experience
 
-**Implement:** `memory/experience.py`, `retrieval.py`, `reflection.py`; optional EAX memory adapter only when required.
+**Implement:** `memory/experience.py`, `retrieval.py`, `reflection.py`, and read-only `skills.py`; optional EAX memory adapter only when required. Use Hermes's progressive skill catalog and layered note/session-search separation as references, with project/profile ACLs and frozen evaluation snapshots.
 
-**Reference:** EAX memory APIs, with project-owned ACL and verification metadata.
+**Reference:** EAX memory APIs and Hermes R08/R09, with project-owned ACL, verification metadata, and versioned skill text.
 
-**Gate:** every participating profile records a factual post-task outcome/evidence entry and explicit reflection status, a subsequent related task retrieves verified experience with attribution, unrelated/private memories are excluded, and unverified recommendations are not automatically promoted. Cancelled/exhausted tasks record why model reflection did not run. Compare memory on/off with fixed collaboration and budget.
+**Gate:** every participating profile records a factual post-task outcome/evidence entry and explicit reflection status, a subsequent related task retrieves verified experience with attribution, unrelated/private memories are excluded, and unverified recommendations are not automatically promoted. Cancelled/exhausted tasks record why model reflection did not run. Selected skills load reproducibly without executing content or widening authority. Compare memory on/off and selected/full skill loading separately with fixed collaboration and budget.
 
 **Suggested commit:** `feat(memory): persist scoped verified agent experience`.
 
@@ -794,7 +876,11 @@ Required: Git, Python 3.11, and Docker Desktop with Linux containers/WSL2 enable
 
 Retain the upstream base dependencies initially. Add a small `platform` extra for the Docker SDK, HTTP client, and HTML text extraction; use the upstream `dev` extra for pytest/async testing/linting. Do not install upstream `[all]`, `[tools]`, `[rag]`, or the complete `requirements.txt` merely to start this platform: they include optional capabilities outside the current document/tool boundary.
 
-In M0, update the existing package-discovery section and add the entry point/extra below. Merge into the existing TOML tables; do not append a second table with the same name.
+The starter already defines the entry point/extra and package discovery below.
+Section 15.1 originally used `namespaces = false`, which omitted 37 importable
+backend modules; the [starter alignment record](starter_plan_alignment.md)
+documents the verified correction. Preserve these existing TOML tables rather
+than appending duplicates.
 
 ```toml
 [project.scripts]
@@ -808,43 +894,59 @@ platform = [
     "beautifulsoup4>=4.12"
 ]
 
-# Replace the existing [tool.setuptools.packages.find] settings.
+[tool.setuptools]
+include-package-data = false
+
 [tool.setuptools.packages.find]
 where = [".", "src"]
-include = ["evoagentx*", "macp*"]
-namespaces = false
+include = ["evoagentx", "evoagentx.*", "macp", "macp.*"]
+namespaces = true
+
+[tool.setuptools.package-data]
+"evoagentx.tools" = ["financial_materials/stock_symbols.json"]
 ```
 
-These are merge instructions for the existing tables: retain the existing `dev` extra and base dependencies. Verify package discovery through a clean editable install before proceeding. Do not rename or remove the imported EvoAgentX package just to expose the new CLI.
+Retain the existing `dev` extra and base dependencies when editing these tables.
+Verify both editable installation and wheel/sdist completeness after packaging
+changes; top-level imports alone cannot establish nested module discovery.
+Do not rename or remove the imported EvoAgentX package to expose the CLI.
 
-Add pytest markers `sandbox` and `live`, with `testpaths` including `tests/macp`. Keep existing upstream tests available; run the subset affected by adapter changes rather than assume unrelated optional integrations are installed. Add a project-authored artifact check scoped to new/modified MACP source and docs, excluding unmodified third-party material.
+Retain the existing pytest markers `sandbox` and `live`, with default collection
+in `tests/macp` excluding both markers. Keep upstream tests available through
+explicit paths; run affected adapter checks when dependencies are available.
+The existing artifact checker covers retained repository text, decoded JSON,
+source hashes, and starter configuration; it includes imported text as required
+by the English-only repository policy.
 
-### 15.2 Initial PowerShell setup
+### 15.2 Initial Windows setup
 
-Run the following **after M0 adds the package/extra and after prerequisite installation**. These are intended implementation commands, not commands that have been run as part of this plan.
+Run these **Windows CMD commands** from the checkout root after prerequisites
+are installed. Confirm that `python --version` reports Python 3.11 before
+creating the environment. These are setup instructions, not a record of commands
+executed by this documentation revision.
 
-```powershell
-Set-Location -LiteralPath 'D:\HKUST AIE\NLP\Project'
+```cmd
 git status --short --branch
-py -3.11 --version
+python --version
 docker version
-py -3.11 -m venv .venv
-.\.venv\Scripts\python.exe -m pip install --upgrade pip
-.\.venv\Scripts\python.exe -m pip install -e '.[platform,dev]'
-.\.venv\Scripts\python.exe -m macp --help
-.\.venv\Scripts\python.exe -m pytest tests/macp/unit -q
+python -m venv .venv
+call .venv\Scripts\activate.bat
+python -m pip install --upgrade pip
+python -m pip install -e ".[platform,dev]"
+python -m macp --help
+python -m pytest tests/macp/unit -q
 ```
 
-The actual bootstrap script and container definition are milestone deliverables. After they exist:
+The reference-bootstrap script exists; the container definition and `doctor` command remain milestone deliverables. Use these **PowerShell commands** only after the relevant prerequisites are available:
 
 ```powershell
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\scripts\bootstrap_references.ps1
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\scripts\bootstrap_references.ps1 -VerifyOnly
 docker build -t macp-python:dev -f docker/macp/Dockerfile .
-.\.venv\Scripts\python.exe -m macp doctor
+python -m macp doctor
 ```
 
-The process-level execution-policy flag does not change the machine's persistent PowerShell policy. The reference bootstrap must use the exact repository URLs and commits in section 3, including DSH. It must not clone another repository over `Project/.git`.
+The process-level execution-policy flag does not change the machine's persistent PowerShell policy. The reference bootstrap uses the original seven repository URLs and commits in section 3, including DSH, and excludes the later Hermes research pin. It must not clone another repository over the project's `.git`.
 
 After resolving a working environment, generate and commit a reproducible dependency snapshot or lockfile with the interpreter/platform metadata. Record the image digest; a mutable `:dev` tag alone is not the final reproducibility record.
 
@@ -900,6 +1002,10 @@ Define `TaskSpec` and fixture files before using the examples below: ID, objecti
 
 ### 15.5 First concrete fixture and launch sequence
 
+Use an activated Python 3.11 environment in each terminal below. In PowerShell,
+activate the existing environment with `.\.venv\Scripts\Activate.ps1` before
+running the commands.
+
 M2 must add `benchmarks/macp/tasks/parser_repair.json`, the registered fixture `tiny_parser_v1`, `configs/macp/single_agent.json`, and `configs/macp/dynamic_team.json` (the latter becomes operational in M3). The fixture contains `tiny_parser.py` and public tests. The known defect is that `parse_count(text)` currently accepts negative counts. Requirements are to accept whitespace-padded nonnegative integer text and raise `ValueError` for negative, empty, or non-integer input. Hidden cases and their expected results remain with the evaluator.
 
 Implement this minimal task-file contract; acceptance-check IDs refer to registered trusted checks, not executable host commands supplied by a model:
@@ -934,29 +1040,29 @@ Implement this minimal task-file contract; acceptance-check IDs refer to registe
 
 The authenticated local user must match the owner mapping; a supplied `owner_id` does not grant impersonation. Resolve fixture IDs through a host registry, verify the registered snapshot hash, and apply check/output/path allowlists. Internal root Task/Run IDs remain host-generated. Return the run ID explicitly so later commands can address it. Treat task ID plus client request ID as idempotent submission identity; retries do not create duplicate tasks.
 
-M2, with no daemon already running:
+M2, with no daemon already running (**PowerShell commands**, activated environment):
 
 ```powershell
-.\.venv\Scripts\python.exe -m macp run benchmarks/macp/tasks/parser_repair.json --policy configs/macp/single_agent.json --provider fake --foreground
+python -m macp run benchmarks/macp/tasks/parser_repair.json --policy configs/macp/single_agent.json --provider fake --foreground
 ```
 
-After M3-M6, terminal A starts the host:
+After M3-M6, terminal A starts the host (**PowerShell command**):
 
 ```powershell
-.\.venv\Scripts\python.exe -m macp serve
+python -m macp serve
 ```
 
-Terminal B submits and inspects the collaboration. The deterministic demonstration profile requests a requirement clarification before finishing, so the following sequence can answer it and then wait for accepted results. The actual IDs are captured from submission:
+Terminal B submits and inspects the collaboration. The deterministic demonstration profile requests a requirement clarification before finishing, so the following sequence can answer it and then wait for accepted results. The actual IDs are captured from submission with **PowerShell commands**:
 
 ```powershell
-$macpSubmission = .\.venv\Scripts\python.exe -m macp run benchmarks/macp/tasks/parser_repair.json --policy configs/macp/dynamic_team.json --provider fake --format json | ConvertFrom-Json
+$macpSubmission = python -m macp run benchmarks/macp/tasks/parser_repair.json --policy configs/macp/dynamic_team.json --provider fake --format json | ConvertFrom-Json
 $macpRunId = $macpSubmission.run_id
-.\.venv\Scripts\python.exe -m macp status $macpRunId
-.\.venv\Scripts\python.exe -m macp inspect $macpRunId
-.\.venv\Scripts\python.exe -m macp wait $macpRunId --until actionable --timeout 120
-.\.venv\Scripts\python.exe -m macp chat --run $macpRunId --agent $macpSubmission.root_agent_id --message 'Keep the public function signature unchanged.'
-.\.venv\Scripts\python.exe -m macp wait $macpRunId --until terminal --timeout 300
-.\.venv\Scripts\python.exe -m macp export $macpRunId --output .macp/reports/parser_repair.md
+python -m macp status $macpRunId
+python -m macp inspect $macpRunId
+python -m macp wait $macpRunId --until actionable --timeout 120
+python -m macp chat --run $macpRunId --agent $macpSubmission.root_agent_id --message 'Keep the public function signature unchanged.'
+python -m macp wait $macpRunId --until terminal --timeout 300
+python -m macp export $macpRunId --output .macp/reports/parser_repair.md
 ```
 
 The fake provider must deterministically demonstrate the required delegation and messages. Re-run with `--provider deepseek` or `--provider hkgai` only after provider smoke tests and configured credentials pass, using a distinct client request ID. Live behavior is evaluated honestly rather than forced to match the scripted fake transcript.
@@ -1028,17 +1134,18 @@ Implement the following as executable tests, with deterministic fake providers f
 
 Store tests under the `tests/macp/unit`, `integration`, `e2e`, and `live` directories. Default test configuration excludes `sandbox` and `live`; explicitly select them when prerequisites are available. Put the credential smoke tests in `tests/macp/live` and mark them `live`.
 
-After the corresponding milestones implement these files and markers:
+After the corresponding milestones implement these files and markers, use these
+**PowerShell commands** from an activated environment:
 
 ```powershell
-.\.venv\Scripts\python.exe -m pytest tests/macp/unit -q
-.\.venv\Scripts\python.exe -m pytest tests/macp/integration -m 'not sandbox and not live' -q
-.\.venv\Scripts\python.exe -m pytest tests/macp/integration -m sandbox -q
-.\.venv\Scripts\python.exe -m pytest tests/macp/e2e -m 'not sandbox and not live' -q
-.\.venv\Scripts\python.exe -m pytest tests/macp/e2e -m 'sandbox and not live' -q
-.\.venv\Scripts\python.exe -m pytest tests/macp/live -m live -q
-.\.venv\Scripts\python.exe -m ruff check src/macp tests/macp
-.\.venv\Scripts\python.exe scripts/check_project_artifacts.py
+python -m pytest tests/macp/unit -q
+python -m pytest tests/macp/integration -m 'not sandbox and not live' -q
+python -m pytest tests/macp/integration -m sandbox -q
+python -m pytest tests/macp/e2e -m 'not sandbox and not live' -q
+python -m pytest tests/macp/e2e -m 'sandbox and not live' -q
+python -m pytest tests/macp/live -m live -q
+python -m ruff check src/macp tests/macp
+python scripts/check_project_artifacts.py
 ```
 
 Security tests must exercise real denied access/cleanup paths where possible. A mocked Docker configuration assertion alone does not prove a container cannot reach a host secret. Use disposable test secrets, isolated test repositories, and local bare remotes; never use actual credentials as test fixtures.
@@ -1094,13 +1201,19 @@ AI can assist with implementation, retrieval, debugging, and editing. The team m
 
 ## 19. Three-week MVP execution and team ownership
 
+[Team execution and acceptance v1.2](team_execution_and_acceptance.md) supplies
+the current module owners, shared handoffs, weekly commands, and evidence gates.
+The schedule below retains the original scope and dates. The November 4 contract
+checkpoint is not assumed met: record a frozen version and migrations, or record
+the missed checkpoint and recovery plan against the November 8 gate.
+
 ### 19.1 Delivery boundary
 
-This calendar is the agreed three-week window: Week 1 is 2026-11-02 to 2026-11-08, Week 2 is 2026-11-09 to 2026-11-15, and Week 3 is 2026-11-16 to 2026-11-22. It assumes four contributors and an existing EvoAgentX checkout. Replace Member A-D with the team's names at kickoff. Before implementation, verify the actual target repository root, base commit, current worktree changes, Python 3.11, and Docker availability; the repository path recorded near the top of this source plan is a project assumption and must be checked against the team's working copy.
+This calendar is the agreed three-week window: Week 1 is 2026-11-02 to 2026-11-08, Week 2 is 2026-11-09 to 2026-11-15, and Week 3 is 2026-11-16 to 2026-11-22. It assumes four contributors and an existing EvoAgentX checkout. Replace Member A-D with the team's names at kickoff. Before implementation, verify the actual target repository root, base commit, current worktree changes, Python 3.11, and Docker availability; the local checkout root must be confirmed for each contributor.
 
 The three-week result is a tested coding-task vertical slice: a CLI accepts a task, persists it in SQLite, a coordinator delegates one bounded child task, an EvoAgentX-backed worker makes validated one-turn decisions, the child uses only brokered file/Python tools in an isolated workspace, and the coordinator returns a Markdown handoff with actual test evidence. A deterministic fake provider is required for repeatable tests. A DeepSeek or HKGAI live smoke test is required only when the team has valid credentials; it must be reported separately from fake-provider results.
 
-This slice demonstrates durable task flow and parent-child collaboration. It does not claim production readiness or completion of the full platform. Keep grandchildren, peer negotiation, mixed human-agent groups, web retrieval, Git integration, broad approval workflows, long-term memory, offline evolution, and a second research workflow outside this three-week commitment. Revisit them only after the Week 3 gate passes.
+This slice demonstrates durable task flow and parent-child collaboration. It does not claim production readiness or completion of the full platform. Hermes-informed tool registry, child-scope, decision-validation, durable-completion, and structured-handoff details are part of this slice; progressive skills and layered memory remain post-MVP. Keep grandchildren, peer negotiation, mixed human-agent groups, web retrieval, Git integration, broad approval workflows, offline evolution, and a second research workflow outside this three-week commitment. Revisit them only after the Week 3 gate passes.
 
 ### 19.2 Four-person work allocation
 
@@ -1108,7 +1221,7 @@ Each cell names a reviewable artifact and the evidence that closes it. Every con
 
 | Owner / workstream | Week 1: contracts and risk spikes (Nov 2-8) | Week 2: vertical slice (Nov 9-15) | Week 3: recovery and release evidence (Nov 16-22) |
 | --- | --- | --- | --- |
-| **Member A - runtime and integration** | Freeze Task, Attempt, AgentSession, Grant, Message, Artifact, and TurnDecision contracts; add SQLite schema and state-transition tests. Deliver an ADR naming the target repository/base commit and recording scope decisions. | Implement durable intake, task dispatch, parent-to-child delegation with maximum depth 1, message/artifact handoff, and idempotent command handling against the frozen contracts. Demonstrate a fake-worker end-to-end trace. | Implement restart reconciliation for pending/interrupted work, cancellation generation fencing, and CLI status/resume/report commands. Run the release integration suite and publish the final architecture/known-limitations note. |
+| **Member A - runtime and integration** | Freeze Task, Attempt, AgentSession, Grant, Message, Artifact, and TurnDecision contracts; add SQLite schema and state-transition tests. Deliver an ADR naming the target repository/base commit and recording scope decisions. | Implement durable intake, task dispatch, parent-to-child delegation with maximum depth 1, message/artifact handoff, and idempotent command handling against the frozen contracts. Demonstrate a fake-worker end-to-end trace. | Implement restart reconciliation for pending/interrupted work, cancellation generation fencing, and CLI status/resume/export commands. Run the release integration suite and publish the final architecture/known-limitations note. |
 | **Member B - EvoAgentX and model adapter** | Prove the pinned EvoAgentX Agent/Action/BaseLLM integration shape with a deterministic fake provider; validate structured turn decisions and add adapter contract tests. Record any upstream incompatibility before changing the plan. | Implement the one-turn runner, per-agent context projection, model usage/timing attribution where available, and child completion handoff. Demonstrate a fixture task through the CLI with no real credentials. | Add bounded retry/error mapping and a coordinator review/acceptance-summary turn that cites test evidence. Run one live DeepSeek or HKGAI smoke test if credentials are available; otherwise document that live-provider behavior remains unverified. |
 | **Member C - tools and isolation** | Time-box a Docker feasibility spike; define tool allowlists, workspace boundaries, resource limits, and a short threat model. Add path traversal and unauthorized-scope tests before building the broker. | Implement the private workspace, safe file operations, and isolated Python/test execution with timeout, output limits, cleanup, and typed results. Prove allowed access succeeds and out-of-scope paths/commands are denied. | Harden failure cleanup and process termination; test timeout, malformed input, workspace escape, and cancellation during a tool run. Record the exact isolation limits and any Docker-dependent gaps; do not describe a local subprocess as a security sandbox. |
 | **Member D - evaluation, observability, and CI** | Create a small fixed set of repository-repair fixtures with independent expected outcomes; add the test/trace harness and CI checks for contracts, packaging, and CLI help. Publish the metric definitions before collecting results. | Add end-to-end tests for successful handoff, model/tool failure, denied access, and missing credentials. Produce structured run summaries for outcome, elapsed time, attempts, tool exit status, and provider usage when present. | Run a descriptive pilot comparing the single-agent and parent-child modes on the same fixed fixtures and budget; publish all runs, failures, and limitations. Verify clean setup commands and attach the final test report to the demo handoff. Do not claim statistical significance from a small pilot. |
@@ -1149,10 +1262,12 @@ These gates define the time-boxed result only. Mark each item pass, fail, or not
 
 - [ ] A clean supported environment can install the project, import both `macp` and `evoagentx`, and run CLI help from documented commands.
 - [ ] A deterministic fake-provider run persists a root task, one child task, attempts, messages, and artifact references; child depth is bounded at one.
-- [ ] The child completes one Python repository-repair fixture through validated one-turn decisions and a brokered tool call.
+- [ ] The child completes one Python repository-repair fixture through validated one-turn decisions and a brokered tool call; unknown schemas, malformed decisions, and forbidden scope never dispatch a handler.
+- [ ] Each child has fresh context and a narrower grant; calls and any separate correction turn are charged to the same root budget. No invalid decision receives more than one correction attempt.
 - [ ] Workspace path escape and unauthorized tool requests are denied; Python execution has a verified timeout and cleanup path in the declared Docker environment.
 - [ ] The final Markdown handoff contains the actual test command/result and links to the run trace; model usage/cost fields are reported only when supplied by the provider.
-- [ ] Restart/cancel tests show that interrupted work is reconciled explicitly and stale results cannot complete a cancelled generation.
+- [ ] Restart/cancel tests cover completion-before-delivery crashes, duplicate delivery consumers, child construction racing cancellation, and missing terminal evidence; stale results cannot complete a cancelled generation.
+- [ ] Worker exit reason and trusted acceptance are distinct. A useful summary, missing test evidence, or failing checks cannot by itself set task success.
 - [ ] The fixed-fixture pilot reports all runs, failures, configuration, budget, and known limitations; it makes no unsupported performance or significance claim.
 - [ ] Live-provider verification is marked pass only when a real DeepSeek/HKGAI request and tool-result round trip were run; otherwise it is marked not run.
 
@@ -1192,6 +1307,15 @@ The full implementation is complete only when all rows have linked evidence in a
 [eax-evaluator]: https://github.com/EvoAgentX/EvoAgentX/blob/e3df900662443e94dd92141be5633b040a69a70a/evoagentx/evaluators/evaluator.py
 [eax-aflow]: https://github.com/EvoAgentX/EvoAgentX/blob/e3df900662443e94dd92141be5633b040a69a70a/evoagentx/optimizers/aflow_optimizer.py
 [eax-custom-action]: https://github.com/EvoAgentX/EvoAgentX/blob/e3df900662443e94dd92141be5633b040a69a70a/evoagentx/actions/customize_action.py
+[hermes-registry]: https://github.com/NousResearch/hermes-agent/blob/71736c9f32597bbca9d89cede5aa136e55946b2f/tools/registry.py#L735
+[hermes-delegation]: https://github.com/NousResearch/hermes-agent/blob/71736c9f32597bbca9d89cede5aa136e55946b2f/tools/delegate_tool.py#L293
+[hermes-toolsets]: https://github.com/NousResearch/hermes-agent/blob/71736c9f32597bbca9d89cede5aa136e55946b2f/tools/delegate_tool_toolsets.py#L82
+[hermes-schema]: https://github.com/NousResearch/hermes-agent/blob/71736c9f32597bbca9d89cede5aa136e55946b2f/tools/delegation_output_schema.py#L19
+[hermes-async]: https://github.com/NousResearch/hermes-agent/blob/71736c9f32597bbca9d89cede5aa136e55946b2f/tools/async_delegation.py#L175
+[hermes-results]: https://github.com/NousResearch/hermes-agent/blob/71736c9f32597bbca9d89cede5aa136e55946b2f/tools/delegate_tool_child_run.py#L618
+[hermes-skills]: https://github.com/NousResearch/hermes-agent/blob/71736c9f32597bbca9d89cede5aa136e55946b2f/tools/skills_tool.py#L290
+[hermes-memory]: https://github.com/NousResearch/hermes-agent/blob/71736c9f32597bbca9d89cede5aa136e55946b2f/tools/memory_tool_store.py#L1
+[hermes-search]: https://github.com/NousResearch/hermes-agent/blob/71736c9f32597bbca9d89cede5aa136e55946b2f/tools/session_search_tool.py#L434
 [dsh-domain]: https://github.com/deepseek-ai/dsh-superagent-prototype/blob/6337fc823ce20251c8de8085948165c81aaa701e/docs/001-domain.md
 [dsh-model]: https://github.com/deepseek-ai/dsh-superagent-prototype/blob/6337fc823ce20251c8de8085948165c81aaa701e/src/core/model.ts
 [dsh-ports]: https://github.com/deepseek-ai/dsh-superagent-prototype/blob/6337fc823ce20251c8de8085948165c81aaa701e/src/core/ports.ts
