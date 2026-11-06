@@ -66,9 +66,10 @@
     {
       "original_path": "AGENTS.md",
       "original_sha256": "f8b55a28885213abb0cde9816c23639cc558205f984b9a548ce2aa15db616ccd",
-      "status": "retained",
+      "status": "replaced",
       "retained_path": "AGENTS.md",
-      "sha256": "f8b55a28885213abb0cde9816c23639cc558205f984b9a548ce2aa15db616ccd"
+      "sha256": "17817b05ffa34443c4994b4de02d0266dc0309c6325fb87220576bae18608379",
+      "reason": "Normalize GB18030/CRLF to UTF-8/LF so repository English checks include the constitution; decoded instructions and rendered text are unchanged. Original bytes remain identified by the original hash and private backup."
     },
     {
       "original_path": "assets/framework_en.jpg",
