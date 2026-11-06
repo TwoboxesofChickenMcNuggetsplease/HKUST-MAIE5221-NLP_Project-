@@ -13,6 +13,14 @@ The runnable project surface is a package and CLI shell with `--help` and
 claim that M0 or the platform is complete. The full implementation contract is
 [plan v1.1](multi_agent_collaborative_platform_implementation_plan_v1.1.md).
 
+The November 6 technical addendum incorporates the pinned
+[Hermes reuse review](research/hermes_agent_reuse_en.md) and
+[team execution and acceptance v1.2](team_execution_and_acceptance.md).
+It specifies tool registration, bounded children, strict output contracts,
+durable completions, and evidence-linked handoffs. Progressive skills and
+layered memory remain M7 work after the three-week MVP. These are implementation
+assignments; the current runnable surface remains the CLI shell.
+
 | Available in the base | Deferred implementation |
 | --- | --- |
 | `macp-platform` distribution and `macp` Python namespace | Runtime contracts, SQLite state, and scheduler |
@@ -40,7 +48,8 @@ they become prerequisites for the corresponding future acceptance checks.
 | Other `tests/` and selected `examples/` | Imported tests and fixtures; runtime dependencies retained |
 | `docs/api/`, `docs/modules/`, `docs/tutorial/` | Upstream library reference documentation |
 | `docs/upstream/baseline_manifest.json` | Original hashes and exact adaptation/removal records |
-| `docs/team_execution_and_acceptance.md` | English translation of the added team acceptance cards |
+| `docs/team_execution_and_acceptance.md` | Current v1.2 team assignments, module ownership, and weekly evidence gates |
+| `docs/research/hermes_agent_reuse_en.md` | Pinned static Hermes design review with proposed adaptations and limitations |
 
 The platform owns its eventual task, message, permission, persistence, and budget
 contracts. EvoAgentX supplies selected agent/action/model interfaces behind
@@ -126,6 +135,10 @@ checking their working tree, and disables lazy fetching for each Git invocation.
 The tests use local repositories and fake Git only; they do not contact pinned
 upstreams.
 
+That bootstrap contract covers the original seven references. The separate
+Hermes reading clone is outside the MACP checkout and is not managed by the
+helper. Adding a research citation does not add an installation or clone step.
+
 This cleanup preserves the original repository identity and the source project
 directory. It does not push commits or publish a package or documentation site.
 Next work should freeze the Week 1 domain contracts and prove the one-turn
@@ -168,3 +181,44 @@ Verified locally with Python 3.11.5:
 
 No dependency-resolved backend installation, live reference clone, hosted CI run,
 model request, Docker execution, or platform acceptance test is claimed here.
+
+## Documentation alignment (2026-11-06)
+
+The technical plan, research report, team cards, entry points, and source ledger
+now use the same planned modules: `storage/`, `messaging/outbox.py`, `telemetry/`,
+`evaluation/scoring.py`, and `memory/experience.py`. References to future runtime
+tests remain acceptance contracts, not passing test results. The November 3
+starter verification above is a historical record, not a new runtime test run.
+
+The English artifact check scans retained source, comments, strings, prompts,
+configuration, documentation, and decoded JSON text. Private backups and the
+earlier Chinese research note stay outside the repository. Re-run the current
+source and language checks from the checkout root:
+
+```cmd
+python scripts/check_english.py
+python scripts/check_project_artifacts.py
+```
+
+The November 6 documentation audit used Anaconda Python 3.13.5, not the
+project's selected Python 3.11 runtime. It checked all 457 tracked/new files:
+454 UTF-8 text files and three decoded Arrow fixtures containing nine rows.
+Filenames, escaped JSON strings, and Arrow string fields/metadata contained no
+Han characters. `AGENTS.md` was normalized from GB18030/CRLF to UTF-8/LF with
+its decoded instructions unchanged, so it is now covered by the standard check.
+Git history and ignored local runtime/cache directories were outside this audit.
+
+The nine project Markdown documents passed 71 local link/anchor checks and
+balanced-fence checks; all seven navigation entries resolve. All 32 unique
+MACP/Hermes pinned source links used by the review, cards, and plan resolve to
+local Git objects and valid line anchors. These are source/document checks,
+not new model, Docker, or benchmark results.
+
+`check_project_artifacts.py` passed with 538 baseline records and 454 English
+text files. The existing `test_baseline.py` and `test_starter_contract.py` checks
+passed all 13 cases after installing the local CLI without dependencies or
+network access in a temporary environment using the available Python 3.13.5.
+That environment emitted two unknown-asyncio-configuration warnings; no async
+runtime, full Python 3.11 suite, live provider, or Docker acceptance was tested.
+All original provenance hashes and the decoded AGENTS instructions were compared
+against Git and preserved. `git diff --check` passed.

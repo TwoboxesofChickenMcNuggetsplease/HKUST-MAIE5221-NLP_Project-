@@ -10,8 +10,10 @@ theme:
 nav:
   - Project: index.md
   - Repository baseline: repository_baseline.md
+  - Starter plan alignment: starter_plan_alignment.md
   - Implementation plan: multi_agent_collaborative_platform_implementation_plan_v1.1.md
   - Team acceptance cards: team_execution_and_acceptance.md
+  - Hermes reuse research: research/hermes_agent_reuse_en.md
   - Upstream sources: upstream_sources.md
 
 plugins:

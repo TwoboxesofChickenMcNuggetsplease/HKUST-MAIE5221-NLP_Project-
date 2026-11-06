@@ -7,8 +7,9 @@ future work.
 
 ## Project documents
 
-- [Implementation plan v1.1](multi_agent_collaborative_platform_implementation_plan_v1.1.md)
-- [Team execution and acceptance cards](team_execution_and_acceptance.md)
+- [Implementation plan v1.1 with Hermes addendum](multi_agent_collaborative_platform_implementation_plan_v1.1.md)
+- [Team execution and acceptance v1.2](team_execution_and_acceptance.md)
+- [Hermes Agent reuse research](research/hermes_agent_reuse_en.md)
 - [Repository baseline and ownership](repository_baseline.md)
 - [Starter review and plan alignment](starter_plan_alignment.md)
 - [Upstream sources and attribution](upstream_sources.md)
@@ -16,6 +17,8 @@ future work.
 The implementation plan specifies intended behavior and future acceptance gates.
 It does not establish that those capabilities have been implemented or tested.
 The repository baseline records the narrower scope of the current cleanup.
+The Hermes report is a static design review pinned to a specific upstream commit;
+it does not claim Hermes execution, provider compatibility, or MACP runtime support.
 
 ## Imported EvoAgentX references
 
