@@ -1,9 +1,9 @@
 # Multi-Agent Collaborative Platform
 
 MACP is the HKUST MAIE5221 NLP project, built on an imported EvoAgentX backend.
-This repository currently provides the adapted backend, project documentation,
-package discovery, and a minimal CLI shell. The collaborative platform runtime
-is still to be implemented.
+This repository provides the adapted backend, project documentation, package
+discovery, a minimal CLI shell, and an offline one-turn EvoAgentX worker.
+The durable collaborative platform runtime is still to be implemented.
 
 ## Start here
 
@@ -15,6 +15,8 @@ is still to be implemented.
 - [Upstream sources and attribution](docs/upstream_sources.md)
 - [Technical documentation](docs/index.md)
 - [Team contribution guide](CONTRIBUTING.md)
+- [Member B Week 1 evidence](docs/acceptance/week-01.md)
+- [Offline worker and draft-contract ADR](docs/adr/0001-bounded-worker-contract.md)
 
 The November 6 documentation revision maps Hermes designs to the existing
 MACP modules and team assignments. Tool registration, bounded children, strict
@@ -56,18 +58,39 @@ the platform and development extras. Do not install the full `requirements.txt`
 or the upstream `all`, `tools`, or `rag` extras for the shell. Those reference
 integrations include capabilities outside the project's current scope.
 
-Only help and version output are available. Task execution, provider adapters,
-delegation, durable state, sandboxing, memory, and evaluation are future work.
+The main CLI still exposes only help and version. An independent offline worker
+demo is available below. Task execution, live provider adapters, delegation,
+durable state, sandboxing, memory, and evaluation are future work.
 The shell does not read credentials or make model requests. The settings in
 [.env.example](.env.example) document the planned DeepSeek/HKGAI configuration.
 
-## Verify the starter
+## Try the offline worker
 
-For the offline checks, install only the build and test tools in the shell
-environment; this does not require the backend's optional integrations:
+With a Python 3.11 environment activated, run these Windows CMD commands from
+the repository root. The small dependency file enables the real Agent/Action/
+BaseLLM interfaces without installing Docker, RAG or LiteLLM integrations:
 
 ```cmd
-python -m pip install "setuptools>=64" wheel pytest pytest-asyncio ruff
+python -m pip install -r requirements-adapter.txt "setuptools>=64" wheel pytest pytest-asyncio ruff
+python -m pip install --no-deps --no-build-isolation -e .
+python -m macp.agents.demo
+python -m macp.agents.demo --invalid
+```
+
+The valid example makes one fixed fake request and returns a strictly validated
+decision. The invalid example deliberately supplies an authority field and
+returns exit 2 after one request. Neither example dispatches tools or establishes
+task acceptance. Unknown provider usage and cost remain null. No credentials or
+live model client are used. The shared decision schema is a proposal pending
+Member A's review; see the ADR and Week 1 record above.
+
+## Verify the offline implementation
+
+For the complete offline suite, install the minimal adapter imports alongside
+the build and test tools; optional backend integrations remain unnecessary:
+
+```cmd
+python -m pip install -r requirements-adapter.txt "setuptools>=64" wheel pytest pytest-asyncio ruff
 python -m pytest -q
 python scripts/check_english.py
 python scripts/check_project_artifacts.py
@@ -77,8 +100,8 @@ python -m ruff check src/macp tests/macp scripts
 The tests build a wheel and source archive offline, compare their backend source
 and runtime data with the checkout, and install the wheel without dependencies
 in an isolated environment. They check nested module discovery and CLI behavior
-outside the source tree, not just top-level imports. This does not validate
-Agent execution or its optional integrations. Default pytest discovery is limited
+outside the source tree, not just top-level imports. Separate adapter tests
+exercise real Agent execution with fake responses. Default pytest discovery is limited
 to `tests/macp` and excludes `sandbox` and `live`; upstream tests remain available
 through explicit paths. Windows CI also exercises the PowerShell reference
 bootstrap with local test doubles, without downloading reference repositories.
@@ -109,9 +132,9 @@ helper or installed into the project environment.
 
 | Path | Role |
 | --- | --- |
-| `src/macp/` | Project-owned package and CLI shell |
+| `src/macp/` | CLI shell, shared decision proposal, fake adapter and bounded one-turn worker |
 | `evoagentx/` | Imported backend; preserve its namespace and provenance |
-| `tests/macp/` | Offline packaging, source provenance, and starter safety tests |
+| `tests/macp/` | Offline packaging, provenance, adapter, context and safety tests |
 | Other `tests/` and `examples/` | Retained upstream tests, fixtures, and selected examples |
 | `docs/` | Project plan, baseline notes, and retained technical references |
 | `docs/upstream/baseline_manifest.json` | Source hashes, English adaptations, and intentional removals |

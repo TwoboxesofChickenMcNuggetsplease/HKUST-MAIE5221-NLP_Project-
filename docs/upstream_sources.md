@@ -62,9 +62,19 @@ inspection scope and exact source links.
 
 ## Reuse ledger
 
-The imported EvoAgentX tree contains these interfaces. The MACP shell does
-not yet invoke them. The following are planned adapter boundaries from the
-implementation plan, not completed integration claims.
+The imported EvoAgentX tree contains these interfaces. As of 2026-11-07, the
+separate offline worker invokes Agent, Action and BaseLLM through the fake
+adapter; the main CLI remains a shell. Other rows remain planned boundaries.
+See [Week 1 evidence](acceptance/week-01.md) for the implemented subset.
+
+The worker required six narrow upstream adaptations: lazy exports in
+`agents/__init__.py`, `models/__init__.py` and `tools/__init__.py`; deferred
+StorageHandler validation in `agents/agent.py`; on-demand model registration in
+`core/registry.py`; and capture-safe console configuration in `core/logging.py`.
+The source ledger preserves original hashes and records each changed hash and
+reason. [ADR 0001](adr/0001-bounded-worker-contract.md) describes the observed
+Docker/RAG import incompatibility and compatibility checks. Existing source
+pins and license notices are unchanged.
 
 | Imported path | Symbols | Planned MACP destination |
 | --- | --- | --- |
