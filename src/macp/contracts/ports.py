@@ -255,24 +255,22 @@ class OutboxItem(HostRecord):
             "deliver_handoff": HandoffResult,
         }[self.kind]
         if not isinstance(self.payload, expected):
-            raise ValueError("Outbox kind must match its typed payload.")
+            raise ValueError("Outbox kind must match its typed payload.")  # noqa: TRY004 - Pydantic must wrap validation errors.
         if (self.claim_owner is None) != (self.claim_expires_at is None):
             raise ValueError("Outbox claim owner and expiry must be present together.")
         if self.state == "claimed" and self.claim_owner is None:
             raise ValueError("A claimed outbox item requires a delivery lease.")
-        if isinstance(self.payload, ExecutionRequest):
-            if (
-                self.payload.identity.operation_id != self.operation_id
-                or self.payload.fence.attempt_id != self.originating_attempt_id
-                or self.payload.fence.generation != self.generation
-            ):
-                raise ValueError("Execution delivery must retain its originating identity.")
-        if isinstance(self.payload, HandoffResult):
-            if (
-                self.payload.attempt_id != self.originating_attempt_id
-                or self.payload.generation != self.generation
-            ):
-                raise ValueError("Handoff delivery must retain its originating identity.")
+        if isinstance(self.payload, ExecutionRequest) and (
+            self.payload.identity.operation_id != self.operation_id
+            or self.payload.fence.attempt_id != self.originating_attempt_id
+            or self.payload.fence.generation != self.generation
+        ):
+            raise ValueError("Execution delivery must retain its originating identity.")
+        if isinstance(self.payload, HandoffResult) and (
+            self.payload.attempt_id != self.originating_attempt_id
+            or self.payload.generation != self.generation
+        ):
+            raise ValueError("Handoff delivery must retain its originating identity.")
         return self
 
 

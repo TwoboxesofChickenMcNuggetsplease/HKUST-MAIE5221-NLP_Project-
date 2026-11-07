@@ -29,7 +29,6 @@ from pydantic import (
 
 from macp.contracts.internal import _ReservationState, _SessionState
 
-
 _ModelT = TypeVar("_ModelT", bound="ContractModel")
 _UUID4_HEX = r"[0-9a-f]{12}4[0-9a-f]{3}[89ab][0-9a-f]{15}"
 
@@ -240,7 +239,7 @@ class ContractModel(BaseModel):
         revalidate_instances="always",
     )
 
-    def model_copy(
+    def model_copy(  # noqa: PYI019 - Retain Python 3.10 compatibility without typing.Self.
         self: _ModelT,
         *,
         update: Mapping[str, Any] | None = None,
@@ -712,17 +711,21 @@ class Usage(HostRecord):
         for component in (input_tokens, output_tokens):
             if component is not None and total_tokens < component:
                 raise ValueError(f"{label} token total cannot be below a known component.")
-        if input_tokens is not None and output_tokens is not None:
-            if total_tokens != input_tokens + output_tokens:
-                raise ValueError(f"{label} token total must match its known components.")
+        if (
+            input_tokens is not None
+            and output_tokens is not None
+            and total_tokens != input_tokens + output_tokens
+        ):
+            raise ValueError(f"{label} token total must match its known components.")
 
 
 __all__ = [
+    "ID_PREFIXES",
     "AclEntry", "AgentId", "AgentSession", "Artifact", "ArtifactId", "ArtifactRef",
     "Attempt", "AttemptExitReason", "AttemptId", "AttemptState", "BoundedText",
     "BudgetRequest", "BudgetReservation", "CapabilityName", "ChannelCursor", "ChannelId",
     "ContractModel", "CorrelationId", "DispatchId", "EventId", "EvidenceRef", "Grant",
-    "GrantId", "HandoffId", "HostId", "HostRecord", "ID_PREFIXES", "JobId", "LedgerId",
+    "GrantId", "HandoffId", "HostId", "HostRecord", "JobId", "LedgerId",
     "MessageId", "ModelProposal", "NonEmptyText", "NonNegativeDecimal", "NonNegativeInt",
     "OperationId", "OwnerId", "PositiveInt", "PrincipalId", "ProfileId", "ProjectId",
     "ProposalId", "RelativePath", "RequestId", "ReservationId", "ResourceId", "Run",

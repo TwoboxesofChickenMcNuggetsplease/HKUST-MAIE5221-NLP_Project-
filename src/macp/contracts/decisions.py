@@ -47,7 +47,6 @@ from macp.contracts.domain import (
     VersionId,
 )
 
-
 DecisionKind: TypeAlias = Literal[
     "spawn_subagent",
     "list_peers",
@@ -138,19 +137,19 @@ class CallToolArgs(ModelProposal):
     def registered_arguments(cls, value: object, info: ValidationInfo) -> ModelProposal:
         context = info.context
         if not isinstance(context, DecisionContext):
-            raise ValueError("A host tool-schema registry is required.")
+            raise ValueError("A host tool-schema registry is required.")  # noqa: TRY004 - Pydantic must wrap validation errors.
         tool_name = info.data.get("tool_name")
         argument_model = context.tool_argument_models.get(tool_name)
         if argument_model is None:
             raise ValueError("The tool name is not registered.")
         if not isinstance(argument_model, type) or not issubclass(argument_model, ModelProposal):
-            raise ValueError("The tool argument schema must be a ModelProposal subclass.")
+            raise ValueError("The tool argument schema must be a ModelProposal subclass.")  # noqa: TRY004 - Pydantic must wrap validation errors.
         config = argument_model.model_config
         if config.get("strict") is not True or config.get("extra") != "forbid":
             raise ValueError("The tool argument schema must reject coercion and extra fields.")
         _validate_tool_schema(argument_model.model_json_schema())
         if not isinstance(value, dict):
-            raise ValueError("Tool arguments must be a JSON object.")
+            raise ValueError("Tool arguments must be a JSON object.")  # noqa: TRY004 - Pydantic must wrap validation errors.
         # Keep JSON-mode validation so arrays can represent immutable tuple fields.
         arguments = argument_model.model_validate_json(
             json.dumps(value, allow_nan=False), strict=True, context=context
@@ -158,7 +157,7 @@ class CallToolArgs(ModelProposal):
         validate_immutable_tool_arguments(arguments)
         validator = context.tool_reference_validators.get(tool_name)
         if not callable(validator):
-            raise ValueError("The tool requires an explicit host reference validator.")
+            raise ValueError("The tool requires an explicit host reference validator.")  # noqa: TRY004 - Pydantic must wrap validation errors.
         try:
             references_valid = validator(arguments, context.known_reference_ids)
         except Exception as exc:
@@ -439,14 +438,14 @@ def _validate_tool_schema(schema: dict[str, object]) -> None:
         if isinstance(children, dict):
             for child in children.values():
                 if not isinstance(child, dict):
-                    raise ValueError("Tool argument schemas must be typed objects.")
+                    raise ValueError("Tool argument schemas must be typed objects.")  # noqa: TRY004 - Called inside Pydantic validation.
                 _validate_tool_schema(child)
     for key in ("anyOf", "oneOf", "allOf", "prefixItems"):
         children = schema.get(key, [])
         if isinstance(children, list):
             for child in children:
                 if not isinstance(child, dict):
-                    raise ValueError("Tool argument schemas must be typed objects.")
+                    raise ValueError("Tool argument schemas must be typed objects.")  # noqa: TRY004 - Called inside Pydantic validation.
                 _validate_tool_schema(child)
     items = schema.get("items")
     if isinstance(items, dict):
@@ -473,12 +472,12 @@ def _reject_constant(value: str) -> None:
 
 def _check_json(raw_json: str) -> None:
     if not isinstance(raw_json, str):
-        raise ValueError("A decision or policy must be supplied as JSON text.")
+        raise ValueError("A decision or policy must be supplied as JSON text.")  # noqa: TRY004 - Preserve the ValueError parser boundary.
     value = json.loads(
         raw_json, object_pairs_hook=_unique_object, parse_constant=_reject_constant
     )
     if not isinstance(value, dict):
-        raise ValueError("The JSON document must be an object.")
+        raise ValueError("The JSON document must be an object.")  # noqa: TRY004 - Preserve the ValueError parser boundary.
 
 
 def load_operation_policy(path: str | Path) -> OperationPolicy:

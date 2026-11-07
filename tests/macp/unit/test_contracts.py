@@ -54,9 +54,8 @@ from macp.contracts.ports import (
     ProviderResponse,
 )
 
-
 ROOT = Path(__file__).resolve().parents[3]
-NOW = datetime(2026, 11, 8, 8, 0, tzinfo=timezone.utc)
+NOW = datetime(2026, 11, 8, 8, 0, tzinfo=timezone.utc)  # noqa: UP017 - Retain Python 3.10 compatibility.
 HASH = "a" * 64
 MVP_OPERATIONS = {
     "spawn_subagent", "send_message", "wait_for", "call_tool",
@@ -582,7 +581,7 @@ def test_reservation_retains_unknown_charges_and_requires_known_settlement():
     })
     assert settled.actual_cost is None
     with pytest.raises(ValidationError):
-        settled.model_copy(update={"reserved_cost": Decimal("1"), "currency": "USD"})
+        settled.model_copy(update={"reserved_cost": Decimal(1), "currency": "USD"})
 
 
 def test_run_persists_the_selected_policy_version_and_limits_provider_names():
@@ -818,7 +817,7 @@ def test_provider_contract_requires_request_attribution_without_credentials_or_u
 
 
 def test_private_states_are_not_public_contract_exports():
-    import macp.contracts as contracts
+    from macp import contracts
 
     for name in ("SessionState", "ReservationState", "_SessionState", "_ReservationState"):
         assert name not in contracts.__all__
@@ -912,6 +911,6 @@ def test_tool_arguments_reject_open_mappings_and_allow_immutable_tuples(context)
 
 def test_measured_zero_usage_is_distinct_from_unavailable_usage():
     usage = Usage(**usage_data(), usage_source="provider", input_tokens=0,
-                  output_tokens=0, total_tokens=0, actual_cost=Decimal("0"), currency="USD")
-    assert usage.total_tokens == 0 and usage.actual_cost == Decimal("0")
+                  output_tokens=0, total_tokens=0, actual_cost=Decimal(0), currency="USD")
+    assert usage.total_tokens == 0 and usage.actual_cost == Decimal(0)
     assert Usage(**usage_data()).total_tokens is None

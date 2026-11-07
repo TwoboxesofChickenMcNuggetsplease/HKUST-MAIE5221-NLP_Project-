@@ -35,7 +35,12 @@ from macp.contracts.domain import (
 )
 from macp.contracts.handoff import CheckEvidence, HandoffResult, OperationObservation
 from macp.contracts.messages import Message
-from macp.contracts.ports import ExecutorPort, ProviderPort, StoragePort, StorageTransaction
+from macp.contracts.ports import (
+    ExecutorPort,
+    ProviderPort,
+    StoragePort,
+    StorageTransaction,
+)
 
 __all__ = [
     "AgentSession", "Artifact", "ArtifactRef", "Attempt", "AttemptExitReason",
