@@ -1,0 +1,14 @@
+{
+  "schema_version": 1,
+  "version": "mvp_policy_v1",
+  "enabled_operations": [
+    "spawn_subagent",
+    "send_message",
+    "wait_for",
+    "call_tool",
+    "publish_artifact",
+    "submit_handoff",
+    "report_result",
+    "ask_human"
+  ]
+}
