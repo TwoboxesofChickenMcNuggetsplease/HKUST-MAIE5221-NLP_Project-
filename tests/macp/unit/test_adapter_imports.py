@@ -17,7 +17,7 @@ def probe(source):
     )
 
 
-def test_core_agent_import_without_optional_runtimes_or_network():
+def test_fake_and_agent_import_without_optional_runtimes_or_network():
     result = probe('''
         import importlib.abc
         import socket
@@ -40,16 +40,46 @@ def test_core_agent_import_without_optional_runtimes_or_network():
         from evoagentx.agents import Agent
         from evoagentx.models import BaseLLM
         from evoagentx.tools import Tool, Toolkit
-        agent = Agent(name='offline_probe', description='Check core imports.', is_human=True)
-        assert isinstance(agent, Agent)
-        assert BaseLLM.__abstractmethods__
-        assert Tool is not None and Toolkit is not None
+        from macp.adapters.fake import FakeProvider
+        from macp.agents.decisions import DecisionValidator
+        from macp.agents.evo_backend import build_agent
+        from macp.messaging.context import TaskContext
+        provider = FakeProvider(['fixed output'])
+        assignment = TaskContext(
+            session_id='session_probe', objective='Check pinned imports.',
+            profile_id='coder', profile_version='v1', input_artifact_ids=(),
+        )
+        agent = build_agent(assignment, provider, DecisionValidator())
+        assert isinstance(agent, Agent) and isinstance(provider, BaseLLM)
+        assert provider.generate(prompt='Check', parse_mode='str').content == 'fixed output'
+        assert provider.request_count == 1
         assert 'evoagentx.models.openai_model' not in sys.modules
         assert 'evoagentx.storages.base' not in sys.modules
         from evoagentx.core.registry import MODEL_REGISTRY
         assert {'OpenAILLM', 'openai_llm', 'LiteLLM', 'litellm'} <= set(MODEL_REGISTRY.get_model_names())
         assert 'evoagentx.models.litellm_model' not in sys.modules
         print('Offline pinned interface probe passed.')
+    ''')
+    assert result.returncode == 0, result.stdout + result.stderr
+
+
+def test_missing_validation_dependency_stops_import_before_dispatch():
+    result = probe('''
+        import importlib.abc
+        import sys
+
+        class MissingValidator(importlib.abc.MetaPathFinder):
+            def find_spec(self, fullname, path=None, target=None):
+                if fullname == 'jsonschema':
+                    raise ModuleNotFoundError('Planned missing validator')
+
+        sys.meta_path.insert(0, MissingValidator())
+        try:
+            from macp.agents.turn_action import DurableTurnAction
+        except ModuleNotFoundError:
+            print('Missing validator failed closed.')
+        else:
+            raise AssertionError('Dispatch must not become available')
     ''')
     assert result.returncode == 0, result.stdout + result.stderr
 
