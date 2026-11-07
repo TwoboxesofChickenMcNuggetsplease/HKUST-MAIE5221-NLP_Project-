@@ -2,7 +2,9 @@
 /AGENTS.md -text
 /LICENSE -text
 /requirements.txt -text
+/requirements-adapter.txt text eol=lf
 /evoagentx/** -text
+/evoagentx/** whitespace=blank-at-eol,blank-at-eof,space-before-tab,cr-at-eol
 /examples/** -text
 /tests/** -text
 /assets/** -text

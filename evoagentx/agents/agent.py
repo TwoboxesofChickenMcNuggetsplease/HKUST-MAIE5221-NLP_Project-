@@ -12,15 +12,16 @@ from ..core.registry import MODEL_REGISTRY
 from ..memory.memory import ShortTermMemory
 from ..models.base_model import BaseLLM
 from ..models.model_configs import LLMConfig
-from ..storages.base import StorageHandler
 from ..utils.async_utils import call_maybe_async, is_method_overridden
 from ..utils.utils import add_llm_config_to_agent_dict
 
 if TYPE_CHECKING:
+    from ..storages.base import StorageHandler
     from ..memory.long_term_memory import LongTermMemory
     from ..memory.memory_manager import MemoryManager
 else:
     # Concrete types are validated on demand, without importing the RAG stack.
+    StorageHandler = Any
     LongTermMemory = Any
     MemoryManager = Any
 
@@ -59,6 +60,15 @@ class Agent(BaseModule):
     is_human: bool = Field(default=False)
     version: int = 0 
 
+    @field_validator("storage_handler", mode="before")
+    @classmethod
+    def _validate_storage_handler(cls, value):
+        if value is None:
+            return None
+        from ..storages.base import StorageHandler
+
+        return TypeAdapter(StorageHandler).validate_python(value)
+
     @field_validator("long_term_memory", "long_term_memory_manager", mode="before")
     @classmethod
     def _validate_long_term_memory_fields(cls, value, info):
@@ -75,6 +85,10 @@ class Agent(BaseModule):
     def _process_data(cls, data: Any) -> Any:
         # BaseModule resolves serialized class names through the module registry.
         # Register optional memory types only when a configuration uses them.
+        if isinstance(data, dict) and data.get("class_name") == "StorageHandler":
+            from ..storages.base import StorageHandler
+
+            return StorageHandler._create_instance(data)
         if isinstance(data, dict) and data.get("class_name") in {
             "LongTermMemory", "MemoryManager"
         }:

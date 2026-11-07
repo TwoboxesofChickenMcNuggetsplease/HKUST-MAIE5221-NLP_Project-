@@ -826,9 +826,10 @@
     {
       "original_path": "evoagentx/agents/__init__.py",
       "original_sha256": "7e95fd0309d5d8145afad6ab8e2d13e4dd600ab684440875071cdd7abf618369",
-      "status": "retained",
+      "status": "replaced",
       "retained_path": "evoagentx/agents/__init__.py",
-      "sha256": "7e95fd0309d5d8145afad6ab8e2d13e4dd600ab684440875071cdd7abf618369"
+      "sha256": "609ef65ff9090f6172c4e083852601e35f8709eac1d1e2fd8af8f5aab129e41b",
+      "reason": "Member B Week 1: preserve public names with lazy exports so core Agent does not import optional AgentManager/storage integrations. See ADR 0001."
     },
     {
       "original_path": "evoagentx/agents/action_agent.py",
@@ -854,9 +855,10 @@
     {
       "original_path": "evoagentx/agents/agent.py",
       "original_sha256": "a1e43e7d6193b6b92b521cabdbcf88a825d1093a3d55b902c1c5d7b7661c05ca",
-      "status": "retained",
+      "status": "replaced",
       "retained_path": "evoagentx/agents/agent.py",
-      "sha256": "a1e43e7d6193b6b92b521cabdbcf88a825d1093a3d55b902c1c5d7b7661c05ca"
+      "sha256": "7fd4f9db23fada7aa4cefbd1f96198a29a5210d78436d5468621bc2ab135a2c1",
+      "reason": "Member B Week 1: defer StorageHandler imports and retain concrete field and serialized-class validation only when storage is supplied; permit isolated offline Agent construction. See ADR 0001."
     },
     {
       "original_path": "evoagentx/agents/customize_agent.py",
@@ -1072,10 +1074,10 @@
     {
       "original_path": "evoagentx/core/logging.py",
       "original_sha256": "a9b74c990eb02391efa007f0e1558089bc684bdd2eab9dc195596e2e3a1a47a5",
-      "status": "translated",
+      "status": "replaced",
       "retained_path": "evoagentx/core/logging.py",
-      "sha256": "7ea8367bcbd3a734cfac926bc2c059616e0ce766dd31aa2254a059d3a1380c69",
-      "reason": "Translate necessary comments, docstrings, descriptions, or display/error text into English; preserve executable structure and identifiers."
+      "sha256": "e27edf33a8296019ea7cededeef6045df31fb5cf4bcb2c8875181b8a641510f2",
+      "reason": "Translate necessary comments, docstrings, descriptions, or display/error text into English; preserve executable structure and identifiers. Subsequent adaptation: Member B Week 1: reconfigure the actual console without wrapping/closing pytest capture streams during real Agent integration. See ADR 0001."
     },
     {
       "original_path": "evoagentx/core/message.py",
@@ -1116,9 +1118,10 @@
     {
       "original_path": "evoagentx/core/registry.py",
       "original_sha256": "0b8345824c7476db1157f43288eeab8e9e26207c25e0f21a470dc56e0be5551e",
-      "status": "retained",
+      "status": "replaced",
       "retained_path": "evoagentx/core/registry.py",
-      "sha256": "0b8345824c7476db1157f43288eeab8e9e26207c25e0f21a470dc56e0be5551e"
+      "sha256": "0f21fe3228fd9164990cc9dc6f937694125308c254c3344611ec9c45c52a78a8",
+      "reason": "Member B Week 1: preserve configuration-based provider lookup, aliases and advertised names with on-demand imports. See ADR 0001."
     },
     {
       "original_path": "evoagentx/evaluators/__init__.py",
@@ -1251,9 +1254,10 @@
     {
       "original_path": "evoagentx/models/__init__.py",
       "original_sha256": "8719138dd6991d17637ae1e975c58edc07d9846d8930307e9d11a9765d1d9ac2",
-      "status": "retained",
+      "status": "replaced",
       "retained_path": "evoagentx/models/__init__.py",
-      "sha256": "8719138dd6991d17637ae1e975c58edc07d9846d8930307e9d11a9765d1d9ac2"
+      "sha256": "01bf7ba74de03017449fc64f5290543cfe25e54a05b36f09c08782aa00a5be96",
+      "reason": "Member B Week 1: lazily export provider classes and maintain alias loading so BaseLLM imports do not load live SDK integrations. See ADR 0001."
     },
     {
       "original_path": "evoagentx/models/aliyun_model.py",
@@ -1946,9 +1950,10 @@
     {
       "original_path": "evoagentx/tools/__init__.py",
       "original_sha256": "5f85be9ab8cd2dfcf09f38685e23dc9ae962fd04c831e4aeba0fc9b4fd287c6e",
-      "status": "retained",
+      "status": "replaced",
       "retained_path": "evoagentx/tools/__init__.py",
-      "sha256": "5f85be9ab8cd2dfcf09f38685e23dc9ae962fd04c831e4aeba0fc9b4fd287c6e"
+      "sha256": "b575c760eb79e7488f8f508e99705c77d90002761ba2e6b084d68940b16a320d",
+      "reason": "Member B Week 1: preserve declared tool exports with lazy loading so Action and prompts import no Docker/browser/RAG dependencies. See ADR 0001."
     },
     {
       "original_path": "evoagentx/tools/alita_agent.py",
