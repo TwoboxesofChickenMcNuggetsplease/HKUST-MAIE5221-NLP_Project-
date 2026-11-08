@@ -88,8 +88,8 @@
       "original_sha256": "2b7439191ccde7ed270aef9b6b34e92de520ee6667d69c176afcf091df3fa56f",
       "status": "replaced",
       "retained_path": "CONTRIBUTING.md",
-      "sha256": "373526da37f38e945b96fc96d8786ca1df4ddcb92df55f27c26081c9862f5514",
-      "reason": "MACP contribution workflow with offline distribution/artifact checks and live/sandbox opt-in; align v1.2 team ownership and pinned Hermes references, with Windows CMD commands using python. Use member or descriptive topic branch names without assistant or tool branding. Original available in verified private backup."
+      "sha256": "e2922672a5112973982a4a6bea4994cf574d5031a8f7ffb0a9750cc0e95606a0",
+      "reason": "Consolidate engineering rules, source attribution requirements, offline checks, and team branch conventions in the contributor guide."
     },
     {
       "original_path": "docs/api/actions.md",
@@ -282,8 +282,8 @@
       "original_sha256": "57fcacff80b3dceffffa7da036fd34377ab0810a3ec4318456716f9cb211746e",
       "status": "replaced",
       "retained_path": "docs/index.md",
-      "sha256": "42963ea09595c4cb6f3569584aeaec3c32d65636c84872d23bd5707ed1de15ed",
-      "reason": "MACP documentation entry point with starter alignment, the current v1.2 cards, and the pinned Hermes static review. Original available in verified private backup."
+      "sha256": "a81f0ccc1799d102299afff5e40c129a875c93275876932104cb4acfd217ac5a",
+      "reason": "Update project navigation and implementation status after Week 1 integration; remove duplicate setup and audit narration."
     },
     {
       "original_path": "docs/installation.md",
@@ -384,8 +384,8 @@
       "original_sha256": "863e9e66ce66e035adbc5c6b2f3879bafd0e55978b4a0093fba1c252ed53191b",
       "status": "replaced",
       "retained_path": "docs/multi_agent_collaborative_platform_implementation_plan_v1.1.md",
-      "sha256": "0beb93105c53943308a7caac7436bc415478a86622417536d415db259f2636bf",
-      "reason": "Retain the v1.1 architecture and three-week scope with a 2026-11-06 Hermes documentation addendum: canonical module mapping, strict decision correction, completion delivery, evidence-based acceptance, post-MVP skills/memory, current starter status, corrected package discovery, and Windows setup. Use member or descriptive topic branch names without assistant or tool branding. Original source hash and private backup are preserved."
+      "sha256": "f1b90f3ac82600303f8ad9f2981920b0a2c1ee874c48173cdf14ee5aaea5160f",
+      "reason": "Update current implementation status and contributor references; point packaging guidance to the consolidated repository overview."
     },
     {
       "original_path": "docs/multi_agent_collaborative_platform_implementation_plan_zh-CN.md",
@@ -3174,8 +3174,8 @@
       "original_sha256": "7f00d821386309e9012735409d50dd44f193a7d50f8a4739f6f03a95a4d0db11",
       "status": "replaced",
       "retained_path": "mkdocs.yml",
-      "sha256": "924608c0f78c7c725f3a277b6532f6daa66926de29a8c5d64def8083df09c4a4",
-      "reason": "Project documentation navigation including starter alignment and the English Hermes research report; no deployment workflow added. Original available in verified private backup."
+      "sha256": "ab7b5d71672de383c0705b53af6bd5cc77792800538815dc43a8d9f7409ea48e",
+      "reason": "Add runtime contracts, Week 1 results, and the worker decision; remove the merged starter-review navigation entry."
     },
     {
       "original_path": "pyproject.toml",
@@ -3198,8 +3198,8 @@
       "original_sha256": "f0830b0290bc06f17134375fa2ba76637774be5bd441406f74b3a98d08788851",
       "status": "replaced",
       "retained_path": "README.md",
-      "sha256": "7062d172dcf5f34bd3da23112310900fb8f73c7f8abacc7fe1b3cbe25c03313e",
-      "reason": "MACP starter setup, offline self-tests, optional seven-reference bootstrap, and honest implementation boundaries; add the Hermes research and v1.2 cards, with Windows CMD/python setup. Original available in verified private backup. Subsequent adaptation: integrate Member B's executable offline worker with Member A's version 1 contracts and storage and Member D's evaluation/telemetry. Document minimal adapter dependencies and Pydantic 2 consistently with CI, preserving separate runtime acceptance gates."
+      "sha256": "3310443872327088a6b3088d4298aa23bb0c8d22d75435acb3d2170c4625f227",
+      "reason": "Document the integrated contracts, SQLite storage, worker, evaluation, telemetry, minimal offline environment, and verification commands; remove repeated setup narration."
     },
     {
       "original_path": "requirements.txt",
