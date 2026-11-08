@@ -7,30 +7,38 @@ is still to be implemented.
 
 ## Start here
 
-- [Implementation plan v1.1](docs/multi_agent_collaborative_platform_implementation_plan_v1.1.md)
-- [Team execution and acceptance cards](docs/team_execution_and_acceptance.md)
+- [Implementation plan v1.1 with Hermes addendum](docs/multi_agent_collaborative_platform_implementation_plan_v1.1.md)
+- [Team execution and acceptance v1.2](docs/team_execution_and_acceptance.md)
+- [Hermes Agent reuse research](docs/research/hermes_agent_reuse_en.md)
 - [Repository baseline and ownership](docs/repository_baseline.md)
 - [Starter review and plan alignment](docs/starter_plan_alignment.md)
 - [Upstream sources and attribution](docs/upstream_sources.md)
 - [Technical documentation](docs/index.md)
 - [Team contribution guide](CONTRIBUTING.md)
 
+The November 6 documentation revision maps Hermes designs to the existing
+MACP modules and team assignments. Tool registration, bounded children, strict
+decision correction, completion delivery, and evidence-linked handoffs refine
+the MVP. Skills and layered memory remain later M7 work. The source review adds
+no runtime dependency or completed implementation claim.
+
 ## Try the shell
 
-Use Python 3.11 and run these PowerShell commands from your checkout root:
+Use Python 3.11 and run these Windows CMD commands from your checkout root.
+Check the Python version before creating the environment:
 
-```powershell
-py -3.11 -m venv .venv
-.\.venv\Scripts\python.exe -m pip install 'setuptools>=64' wheel
-.\.venv\Scripts\python.exe -m pip install --no-deps --no-build-isolation -e .
-.\.venv\Scripts\python.exe -m macp --help
-.\.venv\Scripts\python.exe -m macp --version
-.\.venv\Scripts\macp.exe --help
-.\.venv\Scripts\python.exe scripts/check_upstream_baseline.py
+```cmd
+python --version
+python -m venv .venv
+call .venv\Scripts\activate.bat
+python -m pip install "setuptools>=64" wheel
+python -m pip install --no-deps --no-build-isolation -e .
+python -m macp --help
+python -m macp --version
+python scripts/check_upstream_baseline.py
 ```
 
-If the Windows Python launcher is unavailable, use `python -m venv .venv`
-after checking that `python --version` reports Python 3.11. The shell has no
+Keep the environment activated for subsequent Python commands. The shell has no
 runtime dependencies. This installation skips dependency resolution and build
 isolation. The build-tool installation above needs package-index access unless
 `setuptools>=64` and `wheel` are already available locally. This lightweight setup does
@@ -38,9 +46,9 @@ not prepare the optional EvoAgentX integrations or validate live providers.
 
 For adapter development, the broader environment described by the plan is:
 
-```powershell
-.\.venv\Scripts\python.exe -m pip install -e '.[platform,dev]'
-.\.venv\Scripts\python.exe -m pytest tests/macp/unit -q
+```cmd
+python -m pip install -e ".[platform,dev]"
+python -m pytest tests/macp/unit -q
 ```
 
 This second installation resolves the retained upstream base dependencies plus
@@ -55,14 +63,17 @@ The shell does not read credentials or make model requests. The settings in
 
 ## Verify the starter
 
-For the offline checks, install only the build and test tools in the shell
-environment; this does not require the backend's optional integrations:
+For the offline checks, install the build and test tools plus Pydantic 2 for
+contract validation in the shell environment. The earlier `--no-deps` installation
+does not install these dependencies. CLI help remains dependency-free; the checks
+do not require the backend's optional integrations:
 
-```powershell
-.\.venv\Scripts\python.exe -m pip install 'setuptools>=64' wheel pytest pytest-asyncio ruff
-.\.venv\Scripts\python.exe -m pytest -q
-.\.venv\Scripts\python.exe scripts/check_project_artifacts.py
-.\.venv\Scripts\python.exe -m ruff check src/macp tests/macp scripts
+```cmd
+python -m pip install "setuptools>=64" wheel pytest pytest-asyncio ruff "pydantic>=2.9,<3"
+python -m pytest -q
+python scripts/check_english.py
+python scripts/check_project_artifacts.py
+python -m ruff check src/macp tests/macp scripts
 ```
 
 The tests build a wheel and source archive offline, compare their backend source
@@ -76,7 +87,8 @@ bootstrap with local test doubles, without downloading reference repositories.
 
 ## Optional pinned references
 
-The M0 source-reading helper is available separately from runtime installation:
+The M0 source-reading helper is available separately from runtime installation.
+These are **PowerShell commands**:
 
 ```powershell
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\scripts\bootstrap_references.ps1 -VerifyOnly
@@ -90,6 +102,10 @@ The second needs network access and creates full-history clones under the ignore
 commit, official `upstream` remote, and clean state; they are never fetched,
 reset, or overwritten automatically. These clones are reading material, not
 extra orchestrators installed into the MACP environment.
+
+The helper covers the original seven references. Hermes is a separate pinned
+research reference documented in the source ledger and is not cloned by this
+helper or installed into the project environment.
 
 ## Repository layout
 

@@ -57,25 +57,25 @@ Build a quantitative evaluation harness into the core orchestrator from Day 1. E
 Maintain a clean, modular Python architecture:
 
     .
-    ©À©¤©¤ AGENT.md                     # Project-level AI coding guidelines (English only)
-    ©À©¤©¤ README.md                    # Setup, usage, and architecture overview (English only)
-    ©À©¤©¤ .env.example                 # Template for DEEPSEEK_API_KEY / HKGAI_API_KEY
-    ©À©¤©¤ pyproject.toml               # Dependencies and linter configs
-    ©À©¤©¤ docs/
-    ©¦   ©À©¤©¤ architecture.md          # System Architecture Document (.md only)
-    ©¦   ©¸©¤©¤ performance_report.md    # Test Results & Performance Report (.md only)
-    ©À©¤©¤ src/
-    ©¦   ©À©¤©¤ config/                  # Settings, API client configs (DeepSeek/HKGAI)
-    ©¦   ©À©¤©¤ core/                    # Message bus, 1-on-1 & Group Chat router, HITL manager
-    ©¦   ©À©¤©¤ agents/                  # Base agent class, role definitions, delegation logic
-    ©¦   ©À©¤©¤ memory/                  # Per-agent JSON/Vector memory & reflection/evolution engine
-    ©¦   ©À©¤©¤ sandbox/                 # Isolated file system & Python code execution sandbox
-    ©¦   ©À©¤©¤ tools/                   # Web search, File CRUD, Code runner, Git/GitHub tools
-    ©¦   ©À©¤©¤ evaluation/              # Telemetry tracker (Completion Rate, Execution Time)
-    ©¦   ©¸©¤©¤ ui/                      # Minimal CLI / Streamlit / Gradio entrypoints
-    ©À©¤©¤ workspaces/                  # Runtime isolated directories per agent (gitignored)
-    ©À©¤©¤ memory_store/                # Persistent per-agent memory logs (or sample fixtures)
-    ©¸©¤©¤ tests/                       # Unit and integration tests
+    â”œâ”€â”€ AGENT.md                     # Project-level AI coding guidelines (English only)
+    â”œâ”€â”€ README.md                    # Setup, usage, and architecture overview (English only)
+    â”œâ”€â”€ .env.example                 # Template for DEEPSEEK_API_KEY / HKGAI_API_KEY
+    â”œâ”€â”€ pyproject.toml               # Dependencies and linter configs
+    â”œâ”€â”€ docs/
+    â”‚   â”œâ”€â”€ architecture.md          # System Architecture Document (.md only)
+    â”‚   â””â”€â”€ performance_report.md    # Test Results & Performance Report (.md only)
+    â”œâ”€â”€ src/
+    â”‚   â”œâ”€â”€ config/                  # Settings, API client configs (DeepSeek/HKGAI)
+    â”‚   â”œâ”€â”€ core/                    # Message bus, 1-on-1 & Group Chat router, HITL manager
+    â”‚   â”œâ”€â”€ agents/                  # Base agent class, role definitions, delegation logic
+    â”‚   â”œâ”€â”€ memory/                  # Per-agent JSON/Vector memory & reflection/evolution engine
+    â”‚   â”œâ”€â”€ sandbox/                 # Isolated file system & Python code execution sandbox
+    â”‚   â”œâ”€â”€ tools/                   # Web search, File CRUD, Code runner, Git/GitHub tools
+    â”‚   â”œâ”€â”€ evaluation/              # Telemetry tracker (Completion Rate, Execution Time)
+    â”‚   â””â”€â”€ ui/                      # Minimal CLI / Streamlit / Gradio entrypoints
+    â”œâ”€â”€ workspaces/                  # Runtime isolated directories per agent (gitignored)
+    â”œâ”€â”€ memory_store/                # Persistent per-agent memory logs (or sample fixtures)
+    â””â”€â”€ tests/                       # Unit and integration tests
 
 ## 6. Engineering Standards & Git Workflow
 1. **Code Quality**: Use Python 3.10+, strict type annotations (`typing`, `pydantic`), structured logging (`logging` or `loguru`), and comprehensive error handling so a sub-agent tool failure never crashes the main orchestrator loop (maximizing Task Completion Rate).

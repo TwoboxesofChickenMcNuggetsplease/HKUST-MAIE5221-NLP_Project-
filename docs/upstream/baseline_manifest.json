@@ -66,9 +66,10 @@
     {
       "original_path": "AGENTS.md",
       "original_sha256": "f8b55a28885213abb0cde9816c23639cc558205f984b9a548ce2aa15db616ccd",
-      "status": "retained",
+      "status": "replaced",
       "retained_path": "AGENTS.md",
-      "sha256": "f8b55a28885213abb0cde9816c23639cc558205f984b9a548ce2aa15db616ccd"
+      "sha256": "17817b05ffa34443c4994b4de02d0266dc0309c6325fb87220576bae18608379",
+      "reason": "Normalize GB18030/CRLF to UTF-8/LF so repository English checks include the constitution; decoded instructions and rendered text are unchanged. Original bytes remain identified by the original hash and private backup."
     },
     {
       "original_path": "assets/framework_en.jpg",
@@ -87,8 +88,8 @@
       "original_sha256": "2b7439191ccde7ed270aef9b6b34e92de520ee6667d69c176afcf091df3fa56f",
       "status": "replaced",
       "retained_path": "CONTRIBUTING.md",
-      "sha256": "e548eff5e558fa6f4ef6289aee565a44e114401e2e51457a3ab3fa8a6d189d1d",
-      "reason": "MACP contribution workflow with offline distribution/artifact checks and live/sandbox opt-in; original available in verified private backup."
+      "sha256": "d387a4fe6b7e27b32f8ad7a3d8e6a38cd96486d0e655d16427f15b2ccdd93b21",
+      "reason": "MACP contribution workflow with offline distribution/artifact checks and live/sandbox opt-in; align v1.2 team ownership and pinned Hermes references, with Windows CMD commands using python. Original available in verified private backup."
     },
     {
       "original_path": "docs/api/actions.md",
@@ -281,8 +282,8 @@
       "original_sha256": "57fcacff80b3dceffffa7da036fd34377ab0810a3ec4318456716f9cb211746e",
       "status": "replaced",
       "retained_path": "docs/index.md",
-      "sha256": "74cd86c0ea9b30f44ed685aaa06e2c620aac5effc9077ad82345885ef0d247c9",
-      "reason": "MACP documentation entry point including the starter plan-alignment record; original available in verified private backup."
+      "sha256": "42963ea09595c4cb6f3569584aeaec3c32d65636c84872d23bd5707ed1de15ed",
+      "reason": "MACP documentation entry point with starter alignment, the current v1.2 cards, and the pinned Hermes static review. Original available in verified private backup."
     },
     {
       "original_path": "docs/installation.md",
@@ -381,9 +382,10 @@
     {
       "original_path": "docs/multi_agent_collaborative_platform_implementation_plan_v1.1.md",
       "original_sha256": "863e9e66ce66e035adbc5c6b2f3879bafd0e55978b4a0093fba1c252ed53191b",
-      "status": "retained",
+      "status": "replaced",
       "retained_path": "docs/multi_agent_collaborative_platform_implementation_plan_v1.1.md",
-      "sha256": "863e9e66ce66e035adbc5c6b2f3879bafd0e55978b4a0093fba1c252ed53191b"
+      "sha256": "04e519920817aa32af90b2230e8319cf7ab337fe9073c075e6e0e7b6f5b73427",
+      "reason": "Retain the v1.1 architecture and three-week scope with a 2026-11-06 Hermes documentation addendum: canonical module mapping, strict decision correction, completion delivery, evidence-based acceptance, post-MVP skills/memory, current starter status, corrected package discovery, and Windows setup. Original source hash and private backup are preserved."
     },
     {
       "original_path": "docs/multi_agent_collaborative_platform_implementation_plan_zh-CN.md",
@@ -3167,8 +3169,8 @@
       "original_sha256": "7f00d821386309e9012735409d50dd44f193a7d50f8a4739f6f03a95a4d0db11",
       "status": "replaced",
       "retained_path": "mkdocs.yml",
-      "sha256": "e15cf93a406990ca91ebdd71dcf12c337018d04c087db4d1508fbc4874cb3ceb",
-      "reason": "Project-specific configuration/documentation or diagram removal; original available in verified private backup."
+      "sha256": "924608c0f78c7c725f3a277b6532f6daa66926de29a8c5d64def8083df09c4a4",
+      "reason": "Project documentation navigation including starter alignment and the English Hermes research report; no deployment workflow added. Original available in verified private backup."
     },
     {
       "original_path": "pyproject.toml",
@@ -3191,8 +3193,8 @@
       "original_sha256": "f0830b0290bc06f17134375fa2ba76637774be5bd441406f74b3a98d08788851",
       "status": "replaced",
       "retained_path": "README.md",
-      "sha256": "226fb6a08a310fefafa84b076bb91fd53c204b00bbc0a61eff825668bde5f69b",
-      "reason": "MACP starter setup, offline self-tests, optional pinned-reference helper, and honest plan/implementation boundaries; original available in verified private backup."
+      "sha256": "68239fc695ff6b79f097b503790a889976500ca9333c7921e3864aa9587c0c75",
+      "reason": "MACP starter setup, offline self-tests, optional seven-reference bootstrap, and honest implementation boundaries; add the Hermes research and v1.2 cards, with Windows CMD/python setup. Include Pydantic 2 in the lightweight offline verification setup, aligned with CI. Original available in verified private backup."
     },
     {
       "original_path": "requirements.txt",
@@ -3706,8 +3708,8 @@
       "original_sha256": "43fa770a4997cfd0439e44a6b54a32e9f4ce0a00ce47aee8b6b3132be3a72704",
       "status": "translated",
       "retained_path": "docs/team_execution_and_acceptance.md",
-      "sha256": "ee6be7465a454ca59a738567b790c1474bbaa921915bbae34157260c0ae10025",
-      "reason": "Translate added acceptance cards; shared plan content already retained in English v1.1."
+      "sha256": "d9891f4e5b4fe443a1d7d8691ac769373bd1a64e9e142b7484e297cc3f10ab02",
+      "reason": "English translation of the supplied acceptance cards, revised as v1.2 on 2026-11-06 with pinned Hermes design references, module ownership, handoff contracts, weekly acceptance and post-MVP skills/memory assignments. Aligned with the v1.1 technical addendum and canonical module paths; original source hash and private backup are preserved."
     }
   ]
 }
