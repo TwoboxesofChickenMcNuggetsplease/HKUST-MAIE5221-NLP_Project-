@@ -3,6 +3,7 @@
 import json
 import socket
 from contextvars import ContextVar
+from uuid import UUID
 
 import pytest
 
@@ -10,12 +11,14 @@ from macp.adapters.fake import FakeProvider
 from macp.adapters.provider_usage import RequestIdentity
 from macp.agents.decisions import DecisionValidator
 from macp.agents.evo_backend import build_agent
+from macp.contracts.decisions import DecisionContext, OperationPolicy
 from macp.messaging.context import TaskContext, project_context
 
 RESULT = {
     "kind": "report_result", "args": {
         "summary": "Candidate ready; acceptance is pending.",
-        "artifact_ids": [], "claimed_outcome": "partial",
+        "artifact_ids": [], "check_operation_ids": [], "claimed_outcome": "partial",
+        "remaining_issues": [],
     },
 }
 
@@ -50,19 +53,42 @@ def deny_network(monkeypatch):
 
 
 @pytest.fixture
-def turn_factory():
+def decision_validator_factory():
+    def make(*, allowed_kinds=("report_result",), **updates):
+        policy = OperationPolicy(
+            version="offline_test_v1", enabled_operations=tuple(allowed_kinds),
+        )
+        fields = {
+            "policy": policy, "run_policy_version": policy.version,
+            "known_profile_ids": frozenset(), "known_reference_ids": frozenset(),
+            "known_capabilities": frozenset(), "tool_argument_models": {},
+            "tool_reference_validators": {}, "authorize": lambda _: True,
+        }
+        fields.update(updates)
+        return DecisionValidator(context=DecisionContext(**fields))
+    return make
+
+
+@pytest.fixture
+def turn_factory(decision_validator_factory):
     def make(response=None, *, validator=None, session_id="session_one", provider=None):
+        session_number = int.from_bytes(session_id.encode("utf-8"), "big") % (1 << 128)
+        session_id = f"session_{UUID(int=session_number, version=4).hex}"
         assignment = TaskContext(
             session_id=session_id, objective="Repair the authorized Python fixture.",
-            profile_id="coder", profile_version="coder/0.1", input_artifact_ids=(),
+            profile_id="coder", profile_version="coder_v1", input_artifact_ids=(),
         )
         identity = RequestIdentity(
-            run_id="run_one", task_id="task_one", attempt_id="attempt_one",
-            session_id=session_id, agent_id="agent_one", request_id="request_one",
-            generation=1, budget_reservation_id="reservation_one",
+            run_id="run_00000000000040008000000000000001",
+            task_id="task_00000000000040008000000000000001",
+            attempt_id="attempt_00000000000040008000000000000001",
+            session_id=session_id, agent_id="agent_00000000000040008000000000000001",
+            request_id="request_00000000000040008000000000000001",
+            generation=1,
+            budget_reservation_id="reservation_00000000000040008000000000000001",
         )
         provider = provider or FakeProvider([json.dumps(RESULT) if response is None else response])
-        agent = build_agent(assignment, provider, validator or DecisionValidator())
+        agent = build_agent(assignment, provider, validator or decision_validator_factory())
         inputs = {"context": project_context(assignment, {}), "identity": identity}
         return agent, provider, inputs
 

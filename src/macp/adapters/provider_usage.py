@@ -4,23 +4,32 @@ from typing import Annotated, Literal
 
 from pydantic import Field
 
-from macp.contracts.decisions import Identifier, StrictContract
+from macp.contracts.domain import (
+    AgentId,
+    AttemptId,
+    ContractModel,
+    RequestId,
+    ReservationId,
+    RunId,
+    SessionId,
+    TaskId,
+)
 
 
-class RequestIdentity(StrictContract):
+class RequestIdentity(ContractModel):
     """Assigned by the host; never reconstructed from a model decision."""
 
-    run_id: Identifier
-    task_id: Identifier
-    attempt_id: Identifier
-    session_id: Identifier
-    agent_id: Identifier
-    request_id: Identifier
+    run_id: RunId
+    task_id: TaskId
+    attempt_id: AttemptId
+    session_id: SessionId
+    agent_id: AgentId
+    request_id: RequestId
     generation: Annotated[int, Field(ge=0)]
-    budget_reservation_id: Identifier
+    budget_reservation_id: ReservationId
 
 
-class ModelRequestRecord(StrictContract):
+class ModelRequestRecord(ContractModel):
     """A validated decision is not a trusted task-success verdict."""
 
     identity: RequestIdentity

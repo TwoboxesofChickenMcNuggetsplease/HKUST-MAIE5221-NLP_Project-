@@ -43,13 +43,21 @@ def test_fake_and_agent_import_without_optional_runtimes_or_network():
         from macp.adapters.fake import FakeProvider
         from macp.agents.decisions import DecisionValidator
         from macp.agents.evo_backend import build_agent
+        from macp.contracts.decisions import DecisionContext, OperationPolicy
         from macp.messaging.context import TaskContext
         provider = FakeProvider(['fixed output'])
         assignment = TaskContext(
-            session_id='session_probe', objective='Check pinned imports.',
+            session_id='session_00000000000040008000000000000001', objective='Check pinned imports.',
             profile_id='coder', profile_version='v1', input_artifact_ids=(),
         )
-        agent = build_agent(assignment, provider, DecisionValidator())
+        policy = OperationPolicy(version='probe_v1', enabled_operations=('report_result',))
+        context = DecisionContext(
+            policy=policy, run_policy_version=policy.version,
+            known_profile_ids=frozenset(), known_reference_ids=frozenset(),
+            known_capabilities=frozenset(), tool_argument_models={},
+            tool_reference_validators={}, authorize=lambda _: True,
+        )
+        agent = build_agent(assignment, provider, DecisionValidator(context=context))
         assert isinstance(agent, Agent) and isinstance(provider, BaseLLM)
         assert provider.generate(prompt='Check', parse_mode='str').content == 'fixed output'
         assert provider.request_count == 1
@@ -70,7 +78,7 @@ def test_missing_validation_dependency_stops_import_before_dispatch():
 
         class MissingValidator(importlib.abc.MetaPathFinder):
             def find_spec(self, fullname, path=None, target=None):
-                if fullname == 'jsonschema':
+                if fullname == 'pydantic':
                     raise ModuleNotFoundError('Planned missing validator')
 
         sys.meta_path.insert(0, MissingValidator())

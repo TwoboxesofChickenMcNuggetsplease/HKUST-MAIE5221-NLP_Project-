@@ -6,37 +6,45 @@ from typing import Annotated
 from pydantic import Field
 
 from macp.adapters.provider_usage import TurnFailure
-from macp.contracts.decisions import Identifier, StrictContract, Text
+from macp.contracts.domain import (
+    ArtifactId,
+    ContractModel,
+    NonEmptyText,
+    OperationId,
+    ProfileId,
+    SessionId,
+    VersionId,
+)
 
-CONTEXT_VERSION = "authorized-context/0.1"
+CONTEXT_VERSION = "authorized-context/1"
 
 
-class ArtifactPreview(StrictContract):
+class ArtifactPreview(ContractModel):
     """The host has already checked access before supplying this preview."""
 
-    artifact_id: Identifier
+    artifact_id: ArtifactId
     sha256: Annotated[str, Field(pattern=r"^[a-f0-9]{64}$")]
     preview: str
 
 
-class Observation(StrictContract):
+class Observation(ContractModel):
     """A host-approved observation, not unfiltered stdout or a private message."""
 
-    operation_id: Identifier
-    safe_summary: Text
+    operation_id: OperationId
+    safe_summary: NonEmptyText
 
 
-class TaskContext(StrictContract):
+class TaskContext(ContractModel):
     """Host-supplied assignment fields; model output cannot widen them."""
 
-    session_id: Identifier
-    objective: Text
-    profile_id: Identifier
-    profile_version: Annotated[str, Field(min_length=1, max_length=64)]
-    input_artifact_ids: tuple[Identifier, ...]
+    session_id: SessionId
+    objective: NonEmptyText
+    profile_id: ProfileId
+    profile_version: VersionId
+    input_artifact_ids: tuple[ArtifactId, ...]
 
 
-class ProjectedContext(StrictContract):
+class ProjectedContext(ContractModel):
     context_version: str = CONTEXT_VERSION
     assignment: TaskContext
     artifacts: tuple[ArtifactPreview, ...]

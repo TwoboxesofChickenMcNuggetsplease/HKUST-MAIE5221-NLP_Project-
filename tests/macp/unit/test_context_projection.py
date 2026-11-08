@@ -16,35 +16,42 @@ pytestmark = pytest.mark.usefixtures("deny_network")
 
 def assignment(**updates):
     return TaskContext(**{
-        "session_id": "session_child", "objective": "Inspect the authorized input.",
-        "profile_id": "coder", "profile_version": "coder/0.1",
-        "input_artifact_ids": ("artifact_public",), **updates,
+        "session_id": "session_00000000000040008000000000000001",
+        "objective": "Inspect the authorized input.",
+        "profile_id": "coder", "profile_version": "coder_v1",
+        "input_artifact_ids": ("artifact_00000000000040008000000000000001",), **updates,
     })
 
 
 def test_only_explicit_artifacts_and_bounded_recent_observations_are_projected():
-    public = ArtifactPreview(artifact_id="artifact_public", sha256="a" * 64, preview="x" * 2000)
-    secret = ArtifactPreview(artifact_id="artifact_private", sha256="b" * 64, preview="private-sentinel")
+    public = ArtifactPreview(
+        artifact_id="artifact_00000000000040008000000000000001", sha256="a" * 64, preview="x" * 2000,
+    )
+    secret = ArtifactPreview(
+        artifact_id="artifact_00000000000040008000000000000002", sha256="b" * 64,
+        preview="private-sentinel",
+    )
     observations = tuple(
-        Observation(operation_id=f"operation_{index}", safe_summary="y" * 800)
+        Observation(operation_id=f"operation_{index:064x}", safe_summary="y" * 800)
         for index in range(12)
     )
-    source = {"artifact_public": public, "artifact_private": secret}
+    source = {public.artifact_id: public, secret.artifact_id: secret}
     context = project_context(assignment(), source, observations)
     source.clear()
     assert len(context.artifacts) == 1
     assert context.artifacts[0] is not public
     assert len(context.artifacts[0].preview) == 1024
     assert len(public.preview) == 2000
-    assert context.recent_observations[0].operation_id == "operation_4"
+    assert context.recent_observations[0].operation_id == f"operation_{4:064x}"
     assert len(context.recent_observations) == 8
     assert len(context.recent_observations[0].safe_summary) == 512
     assert "private-sentinel" not in context.model_dump_json()
 
 
 def test_missing_or_misbound_artifact_is_not_replaced_with_unfiltered_input():
-    for source in ({}, {"artifact_public": ArtifactPreview(
-        artifact_id="artifact_private", sha256="a" * 64, preview="private-sentinel",
+    for source in ({}, {"artifact_00000000000040008000000000000001": ArtifactPreview(
+        artifact_id="artifact_00000000000040008000000000000002", sha256="a" * 64,
+        preview="private-sentinel",
     )}):
         with pytest.raises(TurnFailure, match="authorized_input_unavailable"):
             project_context(assignment(), source)
@@ -94,7 +101,8 @@ async def test_parent_memory_cannot_trigger_extra_context_extraction(turn_factor
 async def test_directly_supplied_context_cannot_include_an_unlisted_preview(turn_factory):
     agent, provider, inputs = turn_factory()
     private = ArtifactPreview(
-        artifact_id="artifact_private", sha256="b" * 64, preview="private-sentinel",
+        artifact_id="artifact_00000000000040008000000000000002", sha256="b" * 64,
+        preview="private-sentinel",
     )
     inputs["context"] = inputs["context"].model_copy(update={"artifacts": (private,)})
     with pytest.raises(TurnFailure, match="context_scope_mismatch"):

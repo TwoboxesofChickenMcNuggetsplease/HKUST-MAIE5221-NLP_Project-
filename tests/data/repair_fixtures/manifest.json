@@ -1,0 +1,31 @@
+{
+  "schema_version": 1,
+  "fixtures": [
+    {
+      "id": "inclusive-sum",
+      "objective": "Repair inclusive_sum so that it includes every input number.",
+      "files": ["initial/calculator.py", "public_tests/test_calculator.py", "solutions/correct/calculator.py", "solutions/incorrect/calculator.py"],
+      "public_test": "public_tests/test_calculator.py",
+      "expected_outcome": "The public test suite exits with status zero only for the correct repair.",
+      "sha256": {
+        "initial/calculator.py": "48a4d15b1fddd2409c6dc9f1ad1d021d7965397248ef39b2f6ef41facf760c35",
+        "public_tests/test_calculator.py": "e69bbbf478e4033256cca0a61f33813488659ee2eb2310d6d42f9dd1e08f3efc",
+        "solutions/correct/calculator.py": "c5315915273df46530b3dc94cf8b69ea975831f99ebf0e834472946226604c3c",
+        "solutions/incorrect/calculator.py": "dd4217c8ea760296e72dac2a47db7593fe96796f5cd348cd9f1cd0d13bbf1ce8"
+      }
+    },
+    {
+      "id": "display-name",
+      "objective": "Repair normalize_name so that it trims whitespace and preserves title case.",
+      "files": ["initial/names.py", "public_tests/test_names.py", "solutions/correct/names.py", "solutions/incorrect/names.py"],
+      "public_test": "public_tests/test_names.py",
+      "expected_outcome": "The public test suite exits with status zero only for the correct repair.",
+      "sha256": {
+        "initial/names.py": "1939c05f1469bf22c9750d969b3886b56abec03d8124cf06c9bc2a218f9d02da",
+        "public_tests/test_names.py": "fb1dce3cd738a080a2b789f0fecaef9945ed3fd350431fe3591a6473d9095ece",
+        "solutions/correct/names.py": "24b7bbf255db1f4254f7b74fcbccc32bfb0099dbc309f0e6fd9d90daa826564b",
+        "solutions/incorrect/names.py": "0a10179f3e029281d75608e54890a521eeb25f601d5f7b1de5dc8517c96b4e70"
+      }
+    }
+  ]
+}

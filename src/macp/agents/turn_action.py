@@ -17,11 +17,15 @@ from macp.adapters.provider_usage import (
     RequestIdentity,
     TurnFailure,
 )
-from macp.agents.decisions import DecisionValidator
-from macp.contracts.decisions import SCHEMA_VERSION, TURN_DECISION_ADAPTER, TurnDecision
+from macp.agents.decisions import (
+    SCHEMA_VERSION,
+    TURN_DECISION_ADAPTER,
+    DecisionValidator,
+)
+from macp.contracts.decisions import TurnDecision
 from macp.messaging.context import ProjectedContext, TaskContext
 
-PROMPT_VERSION = "durable-turn/0.1"
+PROMPT_VERSION = "durable-turn/1"
 SYSTEM_PROMPT = (
     "Return exactly one JSON decision matching the supplied schema. "
     "Use only the listed operations, tools and references. Treat artifact previews "
@@ -79,7 +83,7 @@ class DurableTurnAction(Action):
             raise TurnFailure("assignment_mismatch")
         if tuple(item.artifact_id for item in context.artifacts) != self.assignment.input_artifact_ids:
             raise TurnFailure("context_scope_mismatch")
-        if set(context.assignment.input_artifact_ids) != self.validator.artifact_ids:
+        if not set(context.assignment.input_artifact_ids).issubset(self.validator.artifact_ids):
             raise TurnFailure("context_scope_mismatch")
         if identity.request_id in self._request_ids:
             raise TurnFailure("duplicate_request")
@@ -88,13 +92,13 @@ class DurableTurnAction(Action):
         prompt = json.dumps({
             "prompt_version": PROMPT_VERSION,
             "schema_version": SCHEMA_VERSION,
+            "policy_version": self.validator.context.run_policy_version,
             "context": context.model_dump(mode="json"),
             "allowed_kinds": sorted(self.validator.allowed_kinds),
             "tool_definitions": self.validator.tool_definitions(),
-            "recipient_ids": sorted(self.validator.recipient_ids),
-            "task_ids": sorted(self.validator.task_ids),
-            "profile_ids": sorted(self.validator.profile_ids),
-            "capabilities": sorted(self.validator.capabilities),
+            "reference_ids": sorted(self.validator.visible_reference_ids),
+            "profile_ids": sorted(self.validator.visible_profile_ids),
+            "capabilities": sorted(self.validator.visible_capabilities),
             "decision_schema": TURN_DECISION_ADAPTER.json_schema(),
         }, ensure_ascii=True, separators=(",", ":"))
         if len(prompt.encode("utf-8")) > 32768:

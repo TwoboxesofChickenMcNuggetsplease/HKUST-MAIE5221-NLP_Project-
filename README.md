@@ -1,9 +1,10 @@
 # Multi-Agent Collaborative Platform
 
 MACP is the HKUST MAIE5221 NLP project, built on an imported EvoAgentX backend.
-This repository provides the adapted backend, project documentation, package
-discovery, a minimal CLI shell, and an offline one-turn EvoAgentX worker.
-The durable collaborative platform runtime is still to be implemented.
+This repository provides the adapted backend, shared runtime contracts, durable
+SQLite persistence, deterministic evaluation and telemetry, a minimal CLI shell,
+and an offline one-turn EvoAgentX worker. The full scheduler and tool-execution
+runtime remain to be implemented.
 
 ## Start here
 
@@ -15,8 +16,9 @@ The durable collaborative platform runtime is still to be implemented.
 - [Upstream sources and attribution](docs/upstream_sources.md)
 - [Technical documentation](docs/index.md)
 - [Team contribution guide](CONTRIBUTING.md)
-- [Member B Week 1 evidence](docs/acceptance/week-01.md)
-- [Offline worker and draft-contract ADR](docs/adr/0001-bounded-worker-contract.md)
+- [Team Week 1 evidence](docs/acceptance/week-01.md)
+- [Shared runtime contracts](docs/contracts_v1.md)
+- [Offline worker integration ADR](docs/adr/0001-bounded-worker-contract.md)
 
 The November 6 documentation revision maps Hermes designs to the existing
 MACP modules and team assignments. Tool registration, bounded children, strict
@@ -59,8 +61,9 @@ or the upstream `all`, `tools`, or `rag` extras for the shell. Those reference
 integrations include capabilities outside the project's current scope.
 
 The main CLI still exposes only help and version. An independent offline worker
-demo is available below. Task execution, live provider adapters, delegation,
-durable state, sandboxing, memory, and evaluation are future work.
+demo is available below. Shared contracts, SQLite storage, deterministic scoring,
+and telemetry have offline component checks. Scheduler integration, live provider
+adapters, delegation, sandboxing, and memory remain future work.
 The shell does not read credentials or make model requests. The settings in
 [.env.example](.env.example) document the planned DeepSeek/HKGAI configuration.
 
@@ -71,7 +74,7 @@ the repository root. The small dependency file enables the real Agent/Action/
 BaseLLM interfaces without installing Docker, RAG or LiteLLM integrations:
 
 ```cmd
-python -m pip install -r requirements-adapter.txt "setuptools>=64" wheel pytest pytest-asyncio ruff
+python -m pip install -r requirements-adapter.txt "setuptools>=64" wheel
 python -m pip install --no-deps --no-build-isolation -e .
 python -m macp.agents.demo
 python -m macp.agents.demo --invalid
@@ -81,16 +84,19 @@ The valid example makes one fixed fake request and returns a strictly validated
 decision. The invalid example deliberately supplies an authority field and
 returns exit 2 after one request. Neither example dispatches tools or establishes
 task acceptance. Unknown provider usage and cost remain null. No credentials or
-live model client are used. The shared decision schema is a proposal pending
-Member A's review; see the ADR and Week 1 record above.
+live model client are used. B uses the shared version 1 decision contracts and
+host-supplied policy, typed tool registries, and authorization. The demo permits
+only a result claim with empty evidence; see the ADR and Week 1 record above.
 
 ## Verify the offline implementation
 
 For the complete offline suite, install the minimal adapter imports alongside
-the build and test tools; optional backend integrations remain unnecessary:
+the build and test tools, including Pydantic 2 for shared contract validation.
+The earlier `--no-deps` shell installation does not install these dependencies;
+optional backend integrations remain unnecessary:
 
 ```cmd
-python -m pip install -r requirements-adapter.txt "setuptools>=64" wheel pytest pytest-asyncio ruff
+python -m pip install -r requirements-adapter.txt "setuptools>=64" wheel pytest pytest-asyncio ruff "pydantic>=2.9,<3"
 python -m pytest -q
 python scripts/check_english.py
 python scripts/check_project_artifacts.py
