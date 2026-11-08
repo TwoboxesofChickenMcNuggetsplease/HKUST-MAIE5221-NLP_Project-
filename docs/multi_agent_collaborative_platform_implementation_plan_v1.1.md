@@ -697,7 +697,7 @@ Model-generated patches cannot edit acceptance tests and then use those edits to
 
 ### 12.5 Git safety and external writes
 
-Git is managed by the host broker in a dedicated trusted integration repository/worktree. A Git worktree is useful for versioning, but is not a filesystem or process sandbox. Start experiment branches with `codex/`.
+Git is managed by the host broker in a dedicated trusted integration repository/worktree. A Git worktree is useful for versioning, but is not a filesystem or process sandbox. Use member branches `A`, `B`, `C`, and `D`, or descriptive topic branches such as `experiment/describe-the-change`. Branch names must not include assistant or tool branding.
 
 Use typed argv, repository allowlists, a trusted Git configuration, disabled untrusted hooks/external diff/filter behavior, and a clean baseline snapshot. Do not execute repository-controlled hooks or copy incoming `.git/config` from an agent artifact. Preserve the user's dirty working tree; integration happens separately and returns a reviewable diff.
 

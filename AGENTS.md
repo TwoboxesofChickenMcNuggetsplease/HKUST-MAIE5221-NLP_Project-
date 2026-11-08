@@ -81,6 +81,7 @@ Maintain a clean, modular Python architecture:
 1. **Code Quality**: Use Python 3.10+, strict type annotations (`typing`, `pydantic`), structured logging (`logging` or `loguru`), and comprehensive error handling so a sub-agent tool failure never crashes the main orchestrator loop (maximizing Task Completion Rate).
 2. **Continuous Collaborative Git History**:
    - The project requires continuous commit verification across all team members.
+   - Use member branches `A`, `B`, `C`, and `D`, or descriptive topic branches such as `docs/describe-the-change`. Branch names must not include assistant or tool branding.
    - Break features into small, incremental, testable units. Suggest atomic commits with clear Conventional Commit messages in English (e.g., `feat(sandbox): implement path-isolated workspace per agent`).
 3. **Pre-Output Self-Check**:
    - Before finishing any file edit or code generation step, scan your output to verify:

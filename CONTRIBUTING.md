@@ -82,7 +82,8 @@ and results; unavailable prerequisites mean those checks were not run.
 
 ## Review and integration
 
-Use a branch such as `codex/describe-the-change` or the team's agreed naming scheme.
+Use member branches `A`, `B`, `C`, and `D`, or descriptive topic branches such as
+`docs/describe-the-change`. Branch names must not include assistant or tool branding.
 Use short English Conventional Commit messages. In each review, state the problem,
 resulting behavior, commands run, actual results, and material limitations.
 Keep project questions and issues in this repository. Link upstream issues only
