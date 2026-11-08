@@ -308,3 +308,50 @@ The required Member D command passed. A separate full-suite attempt stopped in t
 ### Acceptance conclusion
 
 Accepted for Member D Week 1 deterministic scope. The fixtures, scoring rule, telemetry schema, unit checks, and Python 3.11 CI step are present and the deliberately incorrect candidate produced a real failing public-test result. These records do not claim live-provider, Docker-sandbox, or end-to-end runtime verification.
+
+### Member D shared-contract integration follow-up (2026-11-08)
+
+Member A's Week 1 changes were merged into the local D branch before this
+follow-up. The integration adds `score_handoff()` in
+`src/macp/evaluation/scoring.py`, consuming the shared `HandoffResult`,
+`CheckEvidence`, and `SnapshotRef` contracts. It compares submitted checks with
+host-resolved durable observations and the candidate snapshot, rejects failed or
+timed-out checks, and leaves missing observations inconclusive. Current scope,
+generation, artifact references, and required check coverage remain the host
+verifier's responsibility. The evaluator itself performs no task-state mutation.
+
+`export_observations()` in `src/macp/telemetry/records.py` exports shared tool and
+usage records while preserving nullable fields and provider/fake provenance.
+The original fixture scoring entry point remains available; production callers
+must explicitly integrate the host-verified handoff entry point.
+
+`tests/macp/unit/test_handoff_scoring.py` covers successful verification, failed
+checks despite a completion claim, timeout, missing durable results, candidate
+snapshot mismatch, denied host verification, and tool-observation export.
+
+#### Local verification supplied by the developer
+
+Evidence source: terminal output supplied by the developer in this chat on
+2026-11-08 (Asia/Taipei). These results were not independently rerun for this
+documentation update. The terminal showed the active `.venv311` environment and
+the repository root `E:\\HKUST-MAIE5221-NLP_Project-`. No separate run identifier,
+raw-output archive, or explicit shell exit-code printout was supplied for this
+follow-up; none is invented here.
+
+| Command | Observed result |
+| --- | --- |
+| `python -m pytest -q tests/macp` | 487 passed in 119.44 seconds; no failures or skips reported |
+| `python scripts/check_project_artifacts.py` | Verified 538 baseline records and 489 English text files; starter configuration checks passed |
+| `python -m ruff check src/macp tests/macp scripts` | All checks passed |
+
+The earlier local distribution temporary-directory permission failure did not
+recur in this reported full-suite run. The original failure record above remains
+part of the historical evidence.
+
+#### Integration status and remaining work
+
+The reported offline component suite passes after integration. Runtime wiring of
+the durable check resolver, current host verification, and consumption of the
+acceptance verdict still requires coordination with Member A. Remote CI status
+was not supplied for this follow-up. These observations establish no live-provider,
+Docker-isolation, or end-to-end runtime acceptance result.

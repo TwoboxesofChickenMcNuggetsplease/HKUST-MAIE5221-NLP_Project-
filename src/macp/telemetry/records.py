@@ -5,6 +5,23 @@ from __future__ import annotations
 from dataclasses import asdict, dataclass, field
 from typing import Any
 
+from macp.contracts.domain import Usage
+from macp.contracts.handoff import OperationObservation
+
+
+def export_observations(
+    tools: tuple[OperationObservation, ...], usage: tuple[Usage, ...],
+) -> dict[str, Any]:
+    """Export A's validated records without inventing missing usage or totals.
+
+    Request identities and fake/provider provenance remain attached to each
+    observation. No aggregate is presented as complete when contributors are unknown.
+    """
+    return {
+        "tools": [item.model_dump(mode="json") for item in tools],
+        "usage": [item.model_dump(mode="json") for item in usage],
+    }
+
 
 @dataclass(frozen=True)
 class ToolObservation:
