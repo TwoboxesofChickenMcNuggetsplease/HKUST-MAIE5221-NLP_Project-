@@ -115,9 +115,6 @@ ENV/
 
 # Misc
 .DS_Store
-.agents/
-.claude/
-/CLAUDE.md
 
 # result or debug files
 outputs/
@@ -142,8 +139,8 @@ evoagentx/tools/assets/research_tools/*
 /examples/output/direction/output.md
 /examples/workflow/invest/[0-9]*/
 
-# Local agent configuration and MACP runtime data.
-.codex/
+# Local settings and MACP runtime data.
+.local-settings/
 .macp/
 .local-upstreams/
 /workspaces/

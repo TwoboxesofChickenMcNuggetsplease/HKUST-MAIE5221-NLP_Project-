@@ -16,7 +16,7 @@ import pytest
 
 ROOT = Path(__file__).resolve().parents[3]
 LOCAL_DIRECTORIES = {
-    ".git", ".codex", ".agents", ".macp", ".local-upstreams", "venv",
+    ".git", ".local-settings", ".macp", ".local-upstreams", "venv",
     "__pycache__", ".pytest_cache", ".ruff_cache", ".mypy_cache", "build", "dist",
 }
 SYMBOL_DATA = "evoagentx/tools/financial_materials/stock_symbols.json"
@@ -83,7 +83,7 @@ def built_distributions(tmp_path_factory: pytest.TempPathFactory) -> Distributio
     # Synthetic local files must not enter either artifact. Similar root names
     # must also stay outside the explicitly selected package namespaces.
     for relative in (
-        ".env", ".macp/private-note.txt", ".codex/local-settings.json",
+        ".env", ".macp/private-note.txt", ".local-settings/settings.json",
         ".local-upstreams/reference.py", "evoagentx/.env",
         "macp_private/__init__.py", "evoagentx_private/__init__.py",
     ):

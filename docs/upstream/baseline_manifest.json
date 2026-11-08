@@ -60,8 +60,8 @@
       "original_sha256": "e02b0774ecd21817195471412f004604d1027fa8e5fb70feddd555e60be43797",
       "status": "replaced",
       "retained_path": ".gitignore",
-      "sha256": "86731d304c97725f7b3418dd7673871bfc7b828d7596eea25b0138b190b0e195",
-      "reason": "Project runtime/credential exclusions, including the starter Ruff cache; original available in verified private backup."
+      "sha256": "ea65e01c8238b235e147ede79b9dfd3a6e85fe0aab742c47e132c6e4fc3cfcf7",
+      "reason": "Remove obsolete tool-specific entries and use a generic local-settings directory; retain credential, cache, build, and runtime exclusions."
     },
     {
       "original_path": "AGENTS.md",

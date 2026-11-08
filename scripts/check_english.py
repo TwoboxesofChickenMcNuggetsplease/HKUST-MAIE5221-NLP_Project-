@@ -11,7 +11,7 @@ from pathlib import Path
 
 HAN = re.compile(r"[\u3400-\u4dbf\u4e00-\u9fff\U00020000-\U0003134f]")
 IGNORED = {
-    ".git", ".codex", ".agents", ".idea", ".macp", ".local-upstreams", ".venv", "venv",
+    ".git", ".local-settings", ".idea", ".macp", ".local-upstreams", ".venv", "venv",
     "__pycache__", ".pytest_cache", ".ruff_cache", "build", "dist", "site",
 }
 
