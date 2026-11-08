@@ -3193,8 +3193,8 @@
       "original_sha256": "f0830b0290bc06f17134375fa2ba76637774be5bd441406f74b3a98d08788851",
       "status": "replaced",
       "retained_path": "README.md",
-      "sha256": "b5e85e1c2d8d207fb3934afa2f49bb4f3e9ca240a4fd03a1db5db024cf1cbe1e",
-      "reason": "MACP starter setup, offline self-tests, optional seven-reference bootstrap, and honest implementation boundaries; add the Hermes research and v1.2 cards, with Windows CMD/python setup. Original available in verified private backup."
+      "sha256": "68239fc695ff6b79f097b503790a889976500ca9333c7921e3864aa9587c0c75",
+      "reason": "MACP starter setup, offline self-tests, optional seven-reference bootstrap, and honest implementation boundaries; add the Hermes research and v1.2 cards, with Windows CMD/python setup. Include Pydantic 2 in the lightweight offline verification setup, aligned with CI. Original available in verified private backup."
     },
     {
       "original_path": "requirements.txt",
