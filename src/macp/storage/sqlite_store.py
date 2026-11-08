@@ -14,7 +14,7 @@ import json
 import os
 import sqlite3
 import threading
-from collections.abc import Callable, Iterator, Mapping
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from datetime import datetime, timezone
 from functools import wraps
@@ -80,6 +80,18 @@ _TRANSITIONS = {
 }
 _TRANSITIONS["waiting_for_tool"].add("waiting_for_human")
 _DECISIONS = TypeAdapter(TurnDecision)
+_USAGE_OBSERVATION_FIELDS = frozenset(
+    {
+        "finished_at",
+        "duration_ms",
+        "input_tokens",
+        "output_tokens",
+        "total_tokens",
+        "actual_cost",
+        "currency",
+        "error_code",
+    }
+)
 
 
 class StoreError(RuntimeError):
@@ -1521,10 +1533,18 @@ class SQLiteTransaction:
                     "kind",
                     "reserved_maximum",
                     "reserved_cost",
-                    "currency",
                     "created_at",
                 ),
             )
+            if old.currency != reservation.currency and not (
+                old.currency is None
+                and reservation.currency is not None
+                and reservation.state in {"settled", "released"}
+                and reservation.actual_cost is not None
+            ):
+                raise ConflictError(
+                    "Currency can only be supplied once during monetary reconciliation."
+                )
             if (
                 old.state in {"settled", "released"}
                 and reservation != old
@@ -1551,6 +1571,13 @@ class SQLiteTransaction:
             )
         else:
             self._authority(task)
+            if (
+                reservation.parent_reservation_id is not None
+                and parent.state != "reserved"
+            ):
+                raise ConflictError(
+                    "A new child hold requires an unreconciled parent allocation."
+                )
             if reservation.state != "reserved":
                 raise InvalidTransitionError("New budget holds must start reserved.")
             if any(
@@ -1635,34 +1662,84 @@ class SQLiteTransaction:
                 raise ConflictError(
                     "Reconciled charges must equal all observed request attempts."
                 )
-            if reservation.reserved_cost is not None and (
-                any(
-                    item.actual_cost is None or item.currency != reservation.currency
-                    for item in observations
-                )
-                or reservation.actual_cost
-                != sum(item.actual_cost for item in observations)
+            self._validate_cost_total(reservation, observations)
+
+    @staticmethod
+    def _validate_cost_total(
+        reservation: BudgetReservation,
+        observations: Sequence[Usage | BudgetReservation],
+    ) -> None:
+        """Reconcile complete same-currency charges without inventing unknown costs."""
+        observed_costs = [
+            item.actual_cost for item in observations if item.actual_cost is not None
+        ]
+        if len(observed_costs) != len(observations):
+            if (
+                reservation.actual_cost is not None
+                or reservation.reserved_cost is not None
             ):
                 raise ConflictError(
-                    "Unknown or mismatched monetary usage must retain its hold."
+                    "Unknown monetary usage cannot become a measured total or release a cost hold."
                 )
+            return
+        currencies = {item.currency for item in observations}
+        if (
+            len(currencies) != 1
+            or reservation.currency not in currencies
+            or reservation.actual_cost != sum(observed_costs)
+        ):
+            raise ConflictError(
+                "Reconciled monetary charges must match every observation in one currency."
+            )
 
     @_write
     def record_usage(self, usage: Usage) -> None:
+        """Insert or supplement a complete observation snapshot without reattribution.
+
+        Known fields and estimate provenance are immutable. Only previously null
+        observations and unavailable usage provenance may advance before the hold
+        is reconciled. Replays keep the first usage ID and never add a second row.
+        """
         usage = Usage.model_validate(usage)
-        if self._same("usage", "usage_id", usage.usage_id, usage):
-            return
+        by_id = self._read("usage", "usage_id", usage.usage_id, Usage)
         old = self._db.execute(
             "SELECT data FROM usage WHERE request_id = ? AND request_attempt_index = ?",
             (usage.request_id, usage.request_attempt_index),
         ).fetchone()
-        if old is not None:
-            previous = Usage.model_validate_json(old["data"])
-            if previous.model_copy(update={"usage_id": usage.usage_id}) != usage:
+        previous = None if old is None else Usage.model_validate_json(old["data"])
+        if by_id is not None and (
+            previous is None or by_id.usage_id != previous.usage_id
+        ):
+            raise ConflictError(
+                "A usage identity cannot be rebound to another request."
+            )
+        if previous is not None:
+            self._immutable(
+                previous,
+                usage,
+                tuple(
+                    name
+                    for name in Usage.model_fields
+                    if name
+                    not in _USAGE_OBSERVATION_FIELDS | {"usage_id", "usage_source"}
+                ),
+            )
+            if any(
+                getattr(previous, name) is not None
+                and getattr(usage, name) != getattr(previous, name)
+                for name in _USAGE_OBSERVATION_FIELDS
+            ):
                 raise ConflictError(
-                    "A request attempt cannot acquire different usage observations."
+                    "Known usage observations cannot be changed or downgraded to null."
                 )
-            return
+            if (
+                previous.usage_source != "unavailable"
+                and usage.usage_source != previous.usage_source
+            ):
+                raise ConflictError("Observed usage provenance cannot be rewritten.")
+            usage = usage.model_copy(update={"usage_id": previous.usage_id})
+            if usage == previous:
+                return
         reservation = self._required(self.get_reservation(usage.reservation_id))
         attempt = self._required(self.get_attempt(usage.attempt_id))
         session = self._required(self.get_session(usage.session_id))
@@ -1692,6 +1769,9 @@ class SQLiteTransaction:
                 "Usage must retain the original request hold and producer scope."
             )
         # Late observed usage is accounting, not a new old-generation execution effect.
+        if previous is not None:
+            self._update("usage", "usage_id", previous.usage_id, usage)
+            return
         self._insert(
             "usage",
             usage,
@@ -1784,7 +1864,18 @@ class SQLiteTransaction:
                         break
                     parent = self._required(self.get_task(parent.parent_task_id))
             self._validate_dependencies(task)
-        for identity in self._changed.get("reservations", ()):
+        reservation_ids = set(self._changed.get("reservations", ()))
+        for identity in tuple(reservation_ids):
+            reservation = self._required(self.get_reservation(identity))
+            visited = {identity}
+            while reservation.parent_reservation_id is not None:
+                parent_id = reservation.parent_reservation_id
+                if parent_id in visited:
+                    raise ConflictError("Reservation ancestry cannot contain a cycle.")
+                visited.add(parent_id)
+                reservation_ids.add(parent_id)
+                reservation = self._required(self.get_reservation(parent_id))
+        for identity in reservation_ids:
             reservation = self._required(self.get_reservation(identity))
             run = self._required(self.get_run(reservation.run_id))
             limit = run.budget
@@ -1815,6 +1906,14 @@ class SQLiteTransaction:
                             "Reservation ancestry cannot contain a cycle."
                         )
                     visited.add(parent.reservation_id)
+                    if (
+                        reservation.state in {"settled", "released"}
+                        and reservation.actual_cost is None
+                        and parent.reserved_cost is not None
+                    ):
+                        raise ConflictError(
+                            "Unknown child costs must remain open while an ancestor holds monetary capacity."
+                        )
                     if parent.parent_reservation_id is None:
                         break
                     parent = self._required(
@@ -1855,7 +1954,7 @@ class SQLiteTransaction:
                     raise ConflictError(
                         "An allocation with unknown child usage cannot release its hold."
                     )
-                if children and (
+                if (children or reservation.kind == "child_allocation") and (
                     reservation.actual_model_calls
                     != sum(child.actual_model_calls for child in children)
                     or reservation.actual_tokens
@@ -1863,6 +1962,18 @@ class SQLiteTransaction:
                 ):
                     raise ConflictError(
                         "Allocation settlement must retain every child charge."
+                    )
+                if children:
+                    self._validate_cost_total(reservation, children)
+                elif reservation.kind == "child_allocation" and (
+                    reservation.actual_cost not in (None, 0)
+                    or (
+                        reservation.reserved_cost is not None
+                        and reservation.actual_cost is None
+                    )
+                ):
+                    raise ConflictError(
+                        "An unused allocation has no monetary charge; a cost hold requires known zero."
                     )
 
     def _validate_dependencies(self, task: Task) -> None:

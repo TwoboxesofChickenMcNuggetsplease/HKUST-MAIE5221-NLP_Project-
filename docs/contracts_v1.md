@@ -12,6 +12,16 @@ validated copies. Python callers supply tuples for tuple fields; JSON arrays are
 accepted through JSON validation. Datetimes must explicitly identify UTC. Parsing
 a host record establishes its shape, not the authority or truth of its contents.
 
+Validated `call_tool` decisions and their argument envelopes retain the host
+validation context as private, nonserialized metadata. Their `model_copy()` calls,
+including deep copies and updates, revalidate against the same current tool
+registry and reference checks, then repeat policy and authorization checks. A
+copy never inherits an earlier permission decision. Copies made from a
+structural-only storage context without authorization fail closed; reconstruct
+and admit that proposal with a current `DecisionContext` before using it. Typed
+tool arguments must match the exact registered class and pass strict validation;
+supplying an already constructed model does not bypass these checks.
+
 | Module | Host-owned values | Model-visible proposals |
 | --- | --- | --- |
 | `domain.py` | Run, accepted Task, Attempt, AgentSession, effective Grant, Artifact, BudgetReservation, and Usage identities and authoritative state | TaskSpec, ScopeRequest, and BudgetRequest request work or limits; host admission binds identities and effective authority |
@@ -167,6 +177,33 @@ hold additionally requires its actual monetary charge. A zero charge is valid
 only when the host knows no charge occurred. Parent and child allocations debit
 one root ledger; nested request holds must not double-count their child allocation.
 
+`StorageTransaction.record_usage()` accepts a complete observation snapshot, not
+a sparse patch. While its reservation is reserved or uncertain, a persisted
+request attempt may receive previously unknown token, cost, timing, currency, or
+error observations. Existing known values cannot change or become null; request
+attribution, model, start time, and estimate fields and provenance remain fixed.
+The usage source may advance from unavailable to the matching provider or fake
+source, never the reverse. Replays and supplemental observations retain the first
+`usage_id` and one row per physical request attempt, even if a replayed or
+supplemental observation supplies another usage ID. Supplements remain
+accounting-only after an execution generation changes; they grant no permission
+to start or publish work. Once a reservation is settled or released, only an
+exact replay is accepted.
+
+Request settlement and parent-allocation settlement reconcile actual monetary
+amounts against their underlying observations or children. Complete amounts
+must sum exactly in one currency; missing amounts cannot be reported as a
+complete scalar total. Fully observed mixed-currency totals cannot be settled;
+no implicit currency conversion is performed. A reservation may settle known
+calls/tokens with unknown cost only when neither it nor any ancestor has a
+monetary hold. Otherwise, descendants with unknown costs must remain open for
+reconciliation. When no currency was known at reservation time, settlement may
+bind it to newly observed cost evidence; a known currency cannot later be
+changed. Zero is an actual amount and therefore requires evidence, not a
+default for missing contributors. An empty child allocation has zero calls and
+tokens, cannot claim a nonzero cost, and must record zero cost to release any
+monetary hold.
+
 ## Idempotency, generation fences, and deferred responsibilities
 
 Idempotency answers whether the same accepted command or delivery was seen before.
@@ -191,8 +228,9 @@ foreign-key and transition checks, immutable bindings, and replay behavior. Slow
 model/tool/network effects run only after commit. Outbox claims need conditional
 updates and lease checks; consumer receipts commit together with their state
 effect. Lease expiration requires reconciliation and confirmed cleanup, not an
-immediate competing writer. These are interface requirements awaiting runtime
-and storage implementations; the schemas do not provide those guarantees alone.
+immediate competing writer. The SQLite implementation enforces the local
+persistence boundary; runtime scheduling and external-effect reconciliation are
+separate responsibilities. The schemas alone do not provide these guarantees.
 
 ExecutorPort requires isolated execution and cleanup. ProviderPort represents one
 request attempt with no hidden retries, correction, tool execution, or provider

@@ -427,7 +427,11 @@ class StorageTransaction(Protocol):
         ...
 
     def record_usage(self, usage: Usage) -> None:
-        """Deduplicate actual request attempts; unavailable usage stays null."""
+        """Deduplicate full observations and supplement unknowns before settlement.
+
+        Known values and request attribution cannot change. Supplemental usage
+        retains the original identity and does not authorize execution effects.
+        """
         ...
 
     def record_turn(

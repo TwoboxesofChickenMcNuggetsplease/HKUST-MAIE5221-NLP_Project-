@@ -5,16 +5,18 @@ from __future__ import annotations
 import json
 import math
 from collections.abc import Callable, Mapping
+from copy import deepcopy
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from decimal import Decimal
 from enum import Enum
 from pathlib import Path
-from typing import Annotated, Literal, TypeAlias
+from typing import Annotated, Any, Literal, TypeAlias, TypeVar, cast
 
 from pydantic import (
     BaseModel,
     Field,
+    PrivateAttr,
     SerializeAsAny,
     TypeAdapter,
     ValidationError,
@@ -128,7 +130,74 @@ class WaitForArgs(ModelProposal):
         return self
 
 
-class CallToolArgs(ModelProposal):
+_ToolProposalT = TypeVar("_ToolProposalT", bound="_ContextualToolProposal")
+
+
+class _ContextualToolProposal(ModelProposal):
+    """Retain host validation state privately for checked immutable copies.
+
+    The context is neither serialized nor part of value equality. It is retained
+    by reference so copies consult the live host registries and authorization,
+    including deep copies. Structural-only storage contexts cannot authorize a
+    copy; they must be admitted again through a complete host DecisionContext.
+    """
+
+    _decision_context: DecisionContext | None = PrivateAttr(default=None)
+
+    @model_validator(mode="after")
+    def retain_host_context(self, info: ValidationInfo) -> _ContextualToolProposal:
+        if isinstance(info.context, DecisionContext):
+            self._decision_context = info.context
+        return self
+
+    def __eq__(self, other: object) -> bool:
+        if not isinstance(other, _ContextualToolProposal) or type(self) is not type(
+            other
+        ):
+            return NotImplemented
+        return self.__pydantic_extra__ == other.__pydantic_extra__ and all(
+            getattr(self, name) == getattr(other, name)
+            for name in type(self).model_fields
+        )
+
+    def __deepcopy__(  # noqa: PYI019 - Retain Python 3.10 compatibility without typing.Self.
+        self: _ToolProposalT, memo: dict[int, Any] | None = None
+    ) -> _ToolProposalT:
+        memo = {} if memo is None else memo
+        context = self._decision_context
+        if context is not None:
+            memo[id(context)] = context
+        return super().__deepcopy__(memo)
+
+    def model_copy(  # noqa: PYI019 - Retain Python 3.10 compatibility without typing.Self.
+        self: _ToolProposalT,
+        *,
+        update: Mapping[str, Any] | None = None,
+        deep: bool = False,
+    ) -> _ToolProposalT:
+        """Revalidate public values and repeat current policy/authority checks."""
+        context = _validate_decision_context(self._decision_context)
+        values = {name: getattr(self, name) for name in type(self).model_fields}
+        if update is not None:
+            values.update(update)
+        if deep:
+            values = deepcopy(values, memo={id(context): context})
+        if isinstance(self, CallToolArgs):
+            copied = CallToolDecision.model_validate(
+                {"kind": "call_tool", "args": values}, strict=True, context=context
+            )
+        else:
+            copied = CallToolDecision.model_validate(
+                values, strict=True, context=context
+            )
+        _validate_registries(copied, context)
+        _authorize_decision(copied, context)
+        return cast(
+            _ToolProposalT, copied.args if isinstance(self, CallToolArgs) else copied
+        )
+
+
+class CallToolArgs(_ContextualToolProposal):
     tool_name: NonEmptyText
     arguments: SerializeAsAny[ModelProposal]
 
@@ -142,18 +211,40 @@ class CallToolArgs(ModelProposal):
         argument_model = context.tool_argument_models.get(tool_name)
         if argument_model is None:
             raise ValueError("The tool name is not registered.")
-        if not isinstance(argument_model, type) or not issubclass(argument_model, ModelProposal):
-            raise ValueError("The tool argument schema must be a ModelProposal subclass.")  # noqa: TRY004 - Pydantic must wrap validation errors.
+        if not isinstance(argument_model, type) or not issubclass(
+            argument_model, ModelProposal
+        ):
+            raise ValueError(  # noqa: TRY004 - Pydantic must wrap validation errors.
+                "The tool argument schema must be a ModelProposal subclass."
+            )
         config = argument_model.model_config
-        if config.get("strict") is not True or config.get("extra") != "forbid":
-            raise ValueError("The tool argument schema must reject coercion and extra fields.")
+        if (
+            config.get("strict") is not True
+            or config.get("extra") != "forbid"
+            or config.get("frozen") is not True
+            or config.get("revalidate_instances") != "always"
+        ):
+            raise ValueError(
+                "Tool schemas must be strict, frozen, closed, and revalidated."
+            )
         _validate_tool_schema(argument_model.model_json_schema())
-        if not isinstance(value, dict):
-            raise ValueError("Tool arguments must be a JSON object.")  # noqa: TRY004 - Pydantic must wrap validation errors.
-        # Keep JSON-mode validation so arrays can represent immutable tuple fields.
-        arguments = argument_model.model_validate_json(
-            json.dumps(value, allow_nan=False), strict=True, context=context
-        )
+        if info.mode == "json":
+            if not isinstance(value, dict):
+                raise ValueError("Tool arguments must be a JSON object.")
+            # JSON arrays may represent tuples; Python copies must remain strict.
+            arguments = argument_model.model_validate_json(
+                json.dumps(value, allow_nan=False), strict=True, context=context
+            )
+        else:
+            if isinstance(value, BaseModel) and type(value) is not argument_model:
+                raise ValueError("Tool arguments must use the exact registered schema.")
+            if not isinstance(value, (dict, argument_model)):
+                raise ValueError(
+                    "Tool arguments must be typed values or a field mapping."
+                )
+            arguments = argument_model.model_validate(
+                value, strict=True, context=context
+            )
         validate_immutable_tool_arguments(arguments)
         validator = context.tool_reference_validators.get(tool_name)
         if not callable(validator):
@@ -161,7 +252,9 @@ class CallToolArgs(ModelProposal):
         try:
             references_valid = validator(arguments, context.known_reference_ids)
         except Exception as exc:
-            raise ValueError("Tool argument references could not be validated.") from exc
+            raise ValueError(
+                "Tool argument references could not be validated."
+            ) from exc
         if references_valid is not True:
             raise ValueError("Tool argument references are invalid or unknown.")
         return arguments
@@ -275,7 +368,7 @@ class WaitForDecision(ModelProposal):
     args: WaitForArgs
 
 
-class CallToolDecision(ModelProposal):
+class CallToolDecision(_ContextualToolProposal):
     kind: Literal["call_tool"]
     args: CallToolArgs
 
@@ -399,7 +492,9 @@ def validate_immutable_tool_arguments(arguments: ModelProposal) -> None:
                 or config.get("frozen") is not True
                 or config.get("revalidate_instances") != "always"
             ):
-                raise ValueError("Nested tool models must be strict, frozen, and closed.")
+                raise ValueError(
+                    "Nested tool models must be strict, frozen, and closed."
+                )
             for name in type(value).model_fields:
                 check(getattr(value, name))
         elif isinstance(value, tuple):
@@ -409,16 +504,16 @@ def validate_immutable_tool_arguments(arguments: ModelProposal) -> None:
             check(value.value)
         elif isinstance(value, datetime):
             if value.tzinfo is None or value.utcoffset() != timedelta(0):
-                raise ValueError("Tool argument datetimes must have an explicit UTC offset.")
+                raise ValueError(
+                    "Tool argument datetimes must have an explicit UTC offset."
+                )
         elif isinstance(value, Decimal):
             if not value.is_finite():
                 raise ValueError("Tool argument amounts must be finite.")
         elif isinstance(value, float):
             if not math.isfinite(value):
                 raise ValueError("Tool argument numbers must be finite.")
-        elif value is None or isinstance(
-            value, (str, bool, int)
-        ):
+        elif value is None or isinstance(value, (str, bool, int)):
             return
         else:
             raise ValueError("Tool arguments cannot contain mutable or untyped values.")
@@ -431,7 +526,10 @@ def _validate_tool_schema(schema: dict[str, object]) -> None:
     structural_keys = {"type", "$ref", "anyOf", "oneOf", "allOf", "const", "enum"}
     if not structural_keys.intersection(schema):
         raise ValueError("Every tool argument must have a declared type.")
-    if schema.get("type") == "object" and schema.get("additionalProperties") is not False:
+    if (
+        schema.get("type") == "object"
+        and schema.get("additionalProperties") is not False
+    ):
         raise ValueError("Every tool argument object must reject extra fields.")
     for key in ("properties", "$defs"):
         children = schema.get(key, {})
@@ -487,7 +585,9 @@ def load_operation_policy(path: str | Path) -> OperationPolicy:
         _check_json(raw_json)
         return OperationPolicy.model_validate_json(raw_json, strict=True)
     except (OSError, ValueError, ValidationError, RecursionError) as exc:
-        raise InvalidDecisionError("The operation policy is invalid or unavailable.") from exc
+        raise InvalidDecisionError(
+            "The operation policy is invalid or unavailable."
+        ) from exc
 
 
 def _task_references(spec: TaskSpec) -> tuple[str, ...]:
@@ -551,7 +651,10 @@ def _validate_registries(decision: TurnDecision, context: DecisionContext) -> No
             *args.check_operation_ids,
         )
     elif isinstance(decision, RequestApprovalDecision):
-        references = (args.pending_operation_id, *_scope_references(args.requested_scope))
+        references = (
+            args.pending_operation_id,
+            *_scope_references(args.requested_scope),
+        )
         capabilities = args.requested_scope.tool_capabilities
     elif isinstance(decision, ReportResultDecision):
         references = (*args.artifact_ids, *args.check_operation_ids)
@@ -560,17 +663,15 @@ def _validate_registries(decision: TurnDecision, context: DecisionContext) -> No
     if profile_id is not None and profile_id not in context.known_profile_ids:
         raise InvalidDecisionError("The requested profile is not registered.")
     if any(reference not in context.known_reference_ids for reference in references):
-        raise InvalidDecisionError("A referenced identity or baseline is not registered.")
+        raise InvalidDecisionError(
+            "A referenced identity or baseline is not registered."
+        )
     if any(capability not in context.known_capabilities for capability in capabilities):
         raise InvalidDecisionError("A requested capability is not registered.")
 
 
-def parse_decision(raw_json: str, *, context: DecisionContext) -> TurnDecision:
-    """Validate one proposal; never execute, repair, or change host records.
-
-    The caller persists an accepted proposal before effects and repeats current
-    grant, generation, deadline, resource, and cancellation checks at dispatch.
-    """
+def _validate_decision_context(context: object) -> DecisionContext:
+    """Require complete host prerequisites before parsing or copying proposals."""
     if not isinstance(context, DecisionContext) or not callable(context.authorize):
         raise InvalidDecisionError("Host validation and authorization are required.")
     if (
@@ -590,7 +691,35 @@ def parse_decision(raw_json: str, *, context: DecisionContext) -> TurnDecision:
     ):
         raise InvalidDecisionError("All host validation registries must be supplied.")
     if context.run_policy_version != context.policy.version:
-        raise InvalidDecisionError("The run and operation policy versions do not match.")
+        raise InvalidDecisionError(
+            "The run and operation policy versions do not match."
+        )
+    return context
+
+
+def _authorize_decision(decision: TurnDecision, context: DecisionContext) -> None:
+    """Check the pinned policy and current host authority without executing work."""
+    if decision.kind not in context.policy.enabled_operations:
+        raise UnsupportedOperationError("The operation is disabled by the run policy.")
+    try:
+        authorized = context.authorize(decision)
+    except Exception as exc:
+        raise UnauthorizedDecisionError(
+            "Host authorization could not be established."
+        ) from exc
+    if authorized is not True:
+        raise UnauthorizedDecisionError(
+            "The operation is outside the current authority."
+        )
+
+
+def parse_decision(raw_json: str, *, context: DecisionContext) -> TurnDecision:
+    """Validate one proposal; never execute, repair, or change host records.
+
+    The caller persists an accepted proposal before effects and repeats current
+    grant, generation, deadline, resource, and cancellation checks at dispatch.
+    """
+    _validate_decision_context(context)
     try:
         _check_json(raw_json)
         decision = TypeAdapter(TurnDecision).validate_json(
@@ -600,13 +729,8 @@ def parse_decision(raw_json: str, *, context: DecisionContext) -> TurnDecision:
     except (ValueError, ValidationError, TypeError, RecursionError) as exc:
         if isinstance(exc, DecisionError):
             raise
-        raise InvalidDecisionError("The decision does not match its strict contract.") from exc
-    if decision.kind not in context.policy.enabled_operations:
-        raise UnsupportedOperationError("The operation is disabled by the run policy.")
-    try:
-        authorized = context.authorize(decision)
-    except Exception as exc:
-        raise UnauthorizedDecisionError("Host authorization could not be established.") from exc
-    if authorized is not True:
-        raise UnauthorizedDecisionError("The operation is outside the current authority.")
+        raise InvalidDecisionError(
+            "The decision does not match its strict contract."
+        ) from exc
+    _authorize_decision(decision, context)
     return decision

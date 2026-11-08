@@ -63,11 +63,13 @@ The shell does not read credentials or make model requests. The settings in
 
 ## Verify the starter
 
-For the offline checks, install only the build and test tools in the shell
-environment; this does not require the backend's optional integrations:
+For the offline checks, install the build and test tools plus Pydantic 2 for
+contract validation in the shell environment. The earlier `--no-deps` installation
+does not install these dependencies. CLI help remains dependency-free; the checks
+do not require the backend's optional integrations:
 
 ```cmd
-python -m pip install "setuptools>=64" wheel pytest pytest-asyncio ruff
+python -m pip install "setuptools>=64" wheel pytest pytest-asyncio ruff "pydantic>=2.9,<3"
 python -m pytest -q
 python scripts/check_english.py
 python scripts/check_project_artifacts.py

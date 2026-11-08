@@ -189,3 +189,81 @@ results cover only the baseline and are not evidence for these new storage files
   does not claim the later full-platform peer-assignment capability.
 - Remote CI, commit, and push for this increment: not run; no new authorization
   was assumed. Remote history was not audited or rewritten.
+
+## November 8, 2026 follow-up: four P2 review fixes
+
+The earlier sections retain their historical 308/358-test evidence. This
+follow-up starts from `a78a6a2d50d0375aa45499e2bdfc044750a79082` in the detached
+`C:\Users\25965\.codex\worktrees\2fe4\Project` checkout. It covers only these
+review findings, not D integration or the complete team Week 1 gate:
+
+- Persisted unknown usage now accepts complete, monotonic observation snapshots
+  while its hold is reserved or uncertain. Known values, attribution, estimates,
+  and provenance cannot be rewritten. Replay retains the first usage identity;
+  supplementation after generation changes remains accounting-only.
+- Request and parent-allocation monetary totals must match their evidence and
+  currency. Unknown values are not zero, mixed-currency totals are not converted,
+  and unknown descendants cannot close under monetary holds. Empty allocations
+  cannot fabricate calls, tokens, or monetary charges.
+- Validated tool decisions and argument envelopes support checked copies using
+  their nonserialized live host context, with fresh schema, reference, policy,
+  and authorization validation. Storage-only contexts cannot authorize copies.
+- The README lightweight test setup includes Pydantic 2. Its current checksum
+  and reason were synchronized in the provenance ledger; original source hashes,
+  record counts, other entries, and verification rules were not changed.
+
+There are 114 new regression cases: 67 accounting, 45 contextual-copy, and two
+README setup/provenance cases. SQLite schema/migration version remains 1;
+`evoagentx/`, `pyproject.toml`, and `.github/` were not changed. Terminal usage
+remains immutable except for exact replay; this is not a post-settlement billing
+adjustment mechanism.
+
+### Reproduction environment and results
+
+A new isolated Python environment was created and the revised README's minimal
+build/test dependencies were installed, including `pydantic>=2.9,<3`. Package
+download required an approved retry after the initial sandbox network failure.
+Execution used Python 3.11.15, SQLite 3.51.2, Pydantic 2.14.3, pytest 9.2.0,
+pytest-asyncio 1.4.1.post1, Ruff 0.17.4, and setuptools 79.0.1 on Windows.
+
+The `python` command in this section resolves to
+`C:\Users\25965\AppData\Local\Temp\macp-p2-clean-5197dcc813d048ab8fa8e7c09d6bbfb7\venv\Scripts\python.exe`.
+Commands ran from the sibling `source` directory with empty `PYTHONPATH` and
+`PYTHONDONTWRITEBYTECODE=1`. That candidate was built with `git archive` of the
+baseline plus an explicit nine-file overlay, verified with SHA-256 comparisons.
+No local `.env` or unrelated untracked files were copied. The candidate was
+installed with `python -B -m pip install --no-index --no-deps --no-build-isolation -e .`
+(exit 0), so isolated packaging and CLI checks used this candidate, not an older
+editable installation. This follow-up record was appended after the test runs.
+
+The focused command was:
+
+```text
+python -B -m pytest -q -p no:cacheprovider tests/macp/unit/test_contracts.py tests/macp/unit/test_store.py tests/macp/unit/test_idempotency.py tests/macp/unit/test_accounting_reconciliation.py tests/macp/unit/test_tool_decision_copy.py tests/macp/unit/test_readme_setup.py
+```
+
+| Check | Exit | Observed result |
+| --- | --- | --- |
+| Focused command above | 0 | 422 passed, 0 skipped, 10.36 seconds |
+| `python -B -m pytest -q -p no:cacheprovider` | 0 | 472 passed, 0 skipped, 112.30 seconds; includes offline packaging checks |
+| `python -B -m ruff check --no-cache src/macp tests/macp scripts` | 0 | All checks passed |
+| `python -B -m ruff format --no-cache --check src/macp/contracts/decisions.py src/macp/storage/sqlite_store.py tests/macp/unit/test_tool_decision_copy.py tests/macp/unit/test_readme_setup.py tests/macp/unit/test_accounting_reconciliation.py` | 0 | Five Python files already formatted |
+| `python -B scripts/check_project_artifacts.py` | 0 | 538 baseline records and 473 English text files verified |
+| `python -B scripts/check_upstream_baseline.py` | 0 | 538 adaptation records verified |
+| `python -B -m macp --help` and installed `macp --help` | 0 each | CLI foundation help only |
+| `git diff --exit-code -- evoagentx pyproject.toml .github src/macp/storage/migrations.py` | 0 | Protected implementation/dependency/CI paths unchanged |
+| `git diff --cached --exit-code` and `git diff --check` | 0 each | Index unchanged; no tracked whitespace errors |
+
+Regression reproductions failed before their fixes. The initial integrated full
+run passed 471 tests, but the separate provenance check caught the stale README
+checksum; a second README regression and the ledger update addressed it. A
+formatter-induced lint suppression placement was corrected before the final
+checks. A broader formatting probe also flagged pre-existing layout in
+`ports.py`; its unrelated layout was retained, and the final format command is
+limited to the five files listed above.
+
+Independent cross-review confirmed that usage updates preserve transaction
+rollback and generation boundaries, checked tool copies do not inherit stale
+authorization, and the empty-allocation fix does not block observed model
+requests. These are local offline component results. No live provider calls,
+Docker execution, remote CI, branch creation, commit, push, or D merge was run.
