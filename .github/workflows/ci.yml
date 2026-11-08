@@ -33,5 +33,7 @@ jobs:
           python -m macp --help
           macp --help
           python -m pytest -q
+      - name: Verify deterministic evaluation fixtures
+        run: python -m pytest -q tests/macp/unit/test_fixture_registry.py tests/macp/unit/test_packaging.py
       - name: Lint project-owned Python
         run: python -m ruff check src/macp tests/macp scripts

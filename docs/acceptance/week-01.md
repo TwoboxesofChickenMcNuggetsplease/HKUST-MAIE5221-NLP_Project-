@@ -267,3 +267,115 @@ rollback and generation boundaries, checked tool copies do not inherit stale
 authorization, and the empty-allocation fix does not block observed model
 requests. These are local offline component results. No live provider calls,
 Docker execution, remote CI, branch creation, commit, push, or D merge was run.
+
+## Week 1 Member D: Evaluation, Observability, and CI
+
+Run ID: `week-01-member-d-20261107`  
+Environment: Windows, Python 3.11.7, local deterministic fixtures  
+CI workflow: [`.github/workflows/ci.yml`](../../.github/workflows/ci.yml)
+
+### Delivered contracts
+
+- `src/macp/evaluation/fixtures.py` loads two immutable Python repair fixtures and verifies every declared file with SHA-256 before use.
+- `src/macp/evaluation/scoring.py` accepts only schema-valid evidence with a successful public-test exit status, a measured elapsed duration, and an artifact hash. An agent completion claim cannot override a failed test.
+- `src/macp/telemetry/records.py` records outcome, elapsed time, attempts, observed tool exit status, and provider usage only when it was supplied by a provider.
+- Fixture manifest SHA-256: `72eca3ef433c6594e48732a525c61af5a3479e48d06df9de15e3333fc85b731f`.
+
+### Fixture registry
+
+| Fixture | Objective | Correct solution | Intentionally incorrect solution |
+| --- | --- | --- | --- |
+| `inclusive-sum` | Include every input number. | Passes public tests. | Fails the final-number assertion. |
+| `display-name` | Trim whitespace and preserve title case. | Passes public tests. | Fails the title-case assertion. |
+
+Each fixture includes an initial file, independently authored public tests, correct and intentionally incorrect repair candidates, and SHA-256 entries for all declared files.
+
+### Executed verification
+
+| Command | Exit code | Result |
+| --- | ---: | --- |
+| `.\\.venv311\\Scripts\\python.exe -m pytest -q tests/macp/unit/test_fixture_registry.py tests/macp/unit/test_packaging.py` | 0 | `14 passed in 3.93s` |
+| `.\\.venv311\\Scripts\\python.exe -m ruff check src/macp tests/macp scripts` | 0 | All checks passed. |
+| `.\\.venv311\\Scripts\\python.exe scripts/check_project_artifacts.py` | 0 | Passed after excluding ignored local IDE metadata from the repository-artifact scan. |
+| Incorrect `inclusive-sum` candidate public test | 1 | `1 failed, 1 passed`; the failed assertion observed `1 == 6`. |
+
+The raw incorrect-candidate output and exit code are retained locally at `.macp/runs/week-01-member-d-20261107/`. This ignored runtime directory contains no credentials or provider requests.
+
+### Environment note
+
+The required Member D command passed. A separate full-suite attempt stopped in the pre-existing distribution suite after two tests because this local Windows sandbox denied `setuptools` permission to rename an sdist from its sandboxed temporary directory (`WinError 5`). This environment failure is not counted as a fixture or scoring pass and should be rechecked by the existing GitHub Actions matrix.
+
+### Acceptance conclusion
+
+Accepted for Member D Week 1 deterministic scope. The fixtures, scoring rule, telemetry schema, unit checks, and Python 3.11 CI step are present and the deliberately incorrect candidate produced a real failing public-test result. These records do not claim live-provider, Docker-sandbox, or end-to-end runtime verification.
+
+### Member D shared-contract integration follow-up (2026-11-08)
+
+Member A's Week 1 changes were merged into the local D branch before this
+follow-up. The integration adds `score_handoff()` in
+`src/macp/evaluation/scoring.py`, consuming the shared `HandoffResult`,
+`CheckEvidence`, and `SnapshotRef` contracts. It compares submitted checks with
+host-resolved durable observations and the candidate snapshot, rejects failed or
+timed-out checks, and leaves missing observations inconclusive. Current scope,
+generation, artifact references, and required check coverage remain the host
+verifier's responsibility. The evaluator itself performs no task-state mutation.
+
+`export_observations()` in `src/macp/telemetry/records.py` exports shared tool and
+usage records while preserving nullable fields and provider/fake provenance.
+The original fixture scoring entry point remains available; production callers
+must explicitly integrate the host-verified handoff entry point.
+
+`tests/macp/unit/test_handoff_scoring.py` covers successful verification, failed
+checks despite a completion claim, timeout, missing durable results, candidate
+snapshot mismatch, denied host verification, and tool-observation export.
+
+#### Local verification supplied by the developer
+
+Evidence source: terminal output supplied by the developer in this chat on
+2026-11-08 (Asia/Taipei). These results were not independently rerun for this
+documentation update. The terminal showed the active `.venv311` environment and
+the repository root `E:\\HKUST-MAIE5221-NLP_Project-`. No separate run identifier,
+raw-output archive, or explicit shell exit-code printout was supplied for this
+follow-up; none is invented here.
+
+| Command | Observed result |
+| --- | --- |
+| `python -m pytest -q tests/macp` | 487 passed in 119.44 seconds; no failures or skips reported |
+| `python scripts/check_project_artifacts.py` | Verified 538 baseline records and 489 English text files; starter configuration checks passed |
+| `python -m ruff check src/macp tests/macp scripts` | All checks passed |
+
+The earlier local distribution temporary-directory permission failure did not
+recur in this reported full-suite run. The original failure record above remains
+part of the historical evidence.
+
+#### Integration status and remaining work
+
+The reported offline component suite passes after integration. Runtime wiring of
+the durable check resolver, current host verification, and consumption of the
+acceptance verdict still requires coordination with Member A. Remote CI status
+was not supplied for this follow-up. These observations establish no live-provider,
+Docker-isolation, or end-to-end runtime acceptance result.
+
+### Member D PR review corrections (2026-11-09)
+
+- Durable SQLite read and verification errors now produce an inconclusive verdict.
+  A regression test uses a temporary SQLiteStore with a renamed operations table
+  to exercise a real database read failure rather than only a mock exception.
+- Handoff scoring inspects every check. Verified failures take precedence over
+  missing, incomplete, or unreadable checks in either order; failure reasons are
+  sorted to keep the complete verdict independent of check ordering.
+- Legacy fixture scoring requires finite, non-negative elapsed time and at least
+  one canonical lowercase SHA-256 hash. Empty, malformed, or partially invalid
+  hash collections and non-finite durations are rejected.
+
+Focused verification:
+`python -m pytest -q tests/macp/unit/test_handoff_scoring.py tests/macp/unit/test_fixture_registry.py`
+completed with 37 passed in 3.61 seconds. Project-wide Ruff checks passed.
+
+The full offline suite completed outside the Windows execution sandbox with
+508 passed in 129.42 seconds. That run started before the final host-verifier
+database-error test was added; the subsequent 37-test focused run includes that
+additional regression. The isolated distribution rerun passed all five tests in
+37.81 seconds. Project artifact validation verified 538 baseline records and
+489 English text files, and `git diff --check` passed. The initial sandboxed full
+run encountered environment failures and is not reported as passing.
