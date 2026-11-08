@@ -1,5 +1,4 @@
 # Keep the retained local-baseline hashes stable across Windows and Linux.
-/AGENTS.md -text
 /LICENSE -text
 /requirements.txt -text
 /requirements-adapter.txt text eol=lf

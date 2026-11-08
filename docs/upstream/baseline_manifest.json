@@ -66,10 +66,8 @@
     {
       "original_path": "AGENTS.md",
       "original_sha256": "f8b55a28885213abb0cde9816c23639cc558205f984b9a548ce2aa15db616ccd",
-      "status": "replaced",
-      "retained_path": "AGENTS.md",
-      "sha256": "464b48c55106ab6f0c5a310834194ea71b4e7455a21d8711b3350c675d2b9339",
-      "reason": "Normalize GB18030/CRLF to UTF-8/LF so repository English checks include the constitution; add the team branch naming rule that excludes assistant and tool branding. Original bytes remain identified by the original hash and private backup."
+      "status": "removed",
+      "reason": "Repository engineering rules consolidated in CONTRIBUTING.md."
     },
     {
       "original_path": "assets/framework_en.jpg",
@@ -189,9 +187,8 @@
     {
       "original_path": "docs/attachment.html",
       "original_sha256": "a6ee11f02c21f85c5569feaca0d89c351cfed5019275eeefcad1381c1c1a831e",
-      "status": "retained",
-      "retained_path": "docs/attachment.html",
-      "sha256": "a6ee11f02c21f85c5569feaca0d89c351cfed5019275eeefcad1381c1c1a831e"
+      "status": "removed",
+      "reason": "Unused standalone HTML export; project requirements are maintained in the implementation plan."
     },
     {
       "original_path": "docs/ColabNotebook/tutorial_notebooks_zh/aflow_optimizer.ipynb",
@@ -408,9 +405,8 @@
     {
       "original_path": "docs/project-readme-before-evoagentx-import.md",
       "original_sha256": "5b8cd2ff70270f29a64eaf9cf428a4e9c12aa63400228457ad8cf025ed2f6fb6",
-      "status": "retained",
-      "retained_path": "docs/project-readme-before-evoagentx-import.md",
-      "sha256": "5b8cd2ff70270f29a64eaf9cf428a4e9c12aa63400228457ad8cf025ed2f6fb6"
+      "status": "removed",
+      "reason": "Obsolete one-line README placeholder superseded by the current project README."
     },
     {
       "original_path": "docs/Q&A--update at 2025-06-27.txt",
@@ -2882,9 +2878,8 @@
     {
       "original_path": "examples/output/a_shares/mcp_shares.config",
       "original_sha256": "1ec4c9d07adde3daa76927f2d4d8cfcb385d910039266c6b607dbef2df4b7040",
-      "status": "retained",
-      "retained_path": "examples/output/a_shares/mcp_shares.config",
-      "sha256": "1ec4c9d07adde3daa76927f2d4d8cfcb385d910039266c6b607dbef2df4b7040"
+      "status": "removed",
+      "reason": "Orphaned financial-demo configuration; the associated demo was already excluded and no retained file references this configuration."
     },
     {
       "original_path": "examples/output/direction/direction_demo_4o_mini.json",
