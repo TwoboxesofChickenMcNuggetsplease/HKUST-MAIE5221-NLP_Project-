@@ -1,12 +1,15 @@
 """Exercise D's evaluator against A's strict evidence contracts."""
 
+import sqlite3
+from pathlib import Path
 from uuid import uuid4
 
 import pytest
 
 from macp.contracts.domain import ArtifactRef, SnapshotRef
 from macp.contracts.handoff import CheckEvidence, HandoffResult
-from macp.evaluation.scoring import score_handoff
+from macp.evaluation.scoring import RepairEvidence, score_handoff, score_repair_evidence
+from macp.storage.sqlite_store import SQLiteStore
 from macp.telemetry.records import export_observations
 
 
@@ -61,3 +64,73 @@ def test_tool_export_preserves_observation(evidence):
     exported = export_observations((check,), ())
     assert exported["tools"][0]["operation_id"] == check.operation_id
     assert exported["usage"] == []
+
+
+def test_sqlite_read_failure_is_inconclusive(evidence, tmp_path: Path):
+    snapshot, check, handoff = evidence
+    store = SQLiteStore(tmp_path / "corrupted.sqlite")
+    try:
+        with sqlite3.connect(store.path) as connection:
+            connection.execute("ALTER TABLE operations RENAME TO unavailable_operations")
+        with pytest.raises(sqlite3.DatabaseError):
+            store.get_operation(check.operation_id)
+        result = score_handoff(
+            "repair", handoff, snapshot, store.get_operation, lambda *_: True,
+        )
+        assert result.outcome == "inconclusive"
+    finally:
+        store.close()
+
+
+def test_host_verification_database_failure_is_inconclusive(evidence):
+    snapshot, check, handoff = evidence
+
+    def verify(*_):
+        raise sqlite3.DatabaseError("Host references are unavailable")
+
+    result = score_handoff("repair", handoff, snapshot, lambda _: check, verify)
+    assert result.outcome == "inconclusive"
+
+
+@pytest.mark.parametrize("unknown", ["missing", "incomplete", "database_error"])
+@pytest.mark.parametrize("reverse", [False, True])
+def test_verified_failure_wins_over_unknown_checks(evidence, unknown, reverse):
+    snapshot, check, handoff = evidence
+    failed = check.model_copy(update={
+        "operation_id": "operation_" + "e" * 64, "ok": False, "exit_code": 1,
+    })
+    pending = check.model_copy(update={"duration_ms": None}) if unknown == "incomplete" else check
+    checks = (failed, pending) if reverse else (pending, failed)
+    handoff = handoff.model_copy(update={"checks": checks})
+    visited = []
+
+    def resolve(operation_id):
+        visited.append(operation_id)
+        if operation_id == failed.operation_id:
+            return failed
+        if unknown == "database_error":
+            raise sqlite3.DatabaseError("Unreadable operation record")
+        return pending if unknown == "incomplete" else None
+
+    result = score_handoff("repair", handoff, snapshot, resolve, lambda *_: True)
+    assert result.outcome == "rejected"
+    assert result.reason == "The trusted check failed or timed out."
+    assert set(visited) == {check.operation_id, failed.operation_id}
+
+
+@pytest.mark.parametrize("duration", [float("nan"), float("inf"), -float("inf"), -1.0, None, True])
+def test_legacy_scoring_rejects_invalid_duration(duration):
+    record = RepairEvidence("repair", 0, duration, "completed", True, ("a" * 64,))
+    assert score_repair_evidence(record).outcome == "rejected"
+
+
+@pytest.mark.parametrize("hashes", [(), ("",), ("abc",), ("g" * 64,), ("A" * 64,), ("a" * 64, "")])
+def test_legacy_scoring_rejects_invalid_hashes(hashes):
+    record = RepairEvidence("repair", 0, 0.0, "completed", True, hashes)
+    assert score_repair_evidence(record).outcome == "rejected"
+
+
+@pytest.mark.parametrize("duration", [0.0, 1.25])
+def test_legacy_scoring_accepts_finite_duration_and_sha256(duration):
+    record = RepairEvidence("repair", 0, duration, "completed", True, ("a" * 64,))
+    assert score_repair_evidence(record).outcome == "accepted"

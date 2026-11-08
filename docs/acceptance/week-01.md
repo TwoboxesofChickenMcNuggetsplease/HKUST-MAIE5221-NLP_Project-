@@ -355,3 +355,27 @@ the durable check resolver, current host verification, and consumption of the
 acceptance verdict still requires coordination with Member A. Remote CI status
 was not supplied for this follow-up. These observations establish no live-provider,
 Docker-isolation, or end-to-end runtime acceptance result.
+
+### Member D PR review corrections (2026-11-09)
+
+- Durable SQLite read and verification errors now produce an inconclusive verdict.
+  A regression test uses a temporary SQLiteStore with a renamed operations table
+  to exercise a real database read failure rather than only a mock exception.
+- Handoff scoring inspects every check. Verified failures take precedence over
+  missing, incomplete, or unreadable checks in either order; failure reasons are
+  sorted to keep the complete verdict independent of check ordering.
+- Legacy fixture scoring requires finite, non-negative elapsed time and at least
+  one canonical lowercase SHA-256 hash. Empty, malformed, or partially invalid
+  hash collections and non-finite durations are rejected.
+
+Focused verification:
+`python -m pytest -q tests/macp/unit/test_handoff_scoring.py tests/macp/unit/test_fixture_registry.py`
+completed with 37 passed in 3.61 seconds. Project-wide Ruff checks passed.
+
+The full offline suite completed outside the Windows execution sandbox with
+508 passed in 129.42 seconds. That run started before the final host-verifier
+database-error test was added; the subsequent 37-test focused run includes that
+additional regression. The isolated distribution rerun passed all five tests in
+37.81 seconds. Project artifact validation verified 538 baseline records and
+489 English text files, and `git diff --check` passed. The initial sandboxed full
+run encountered environment failures and is not reported as passing.

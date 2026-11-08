@@ -2,8 +2,11 @@
 
 from __future__ import annotations
 
+import re
 from collections.abc import Callable
 from dataclasses import dataclass
+from math import isfinite
+from sqlite3 import Error as SQLiteError
 from typing import Literal
 
 from macp.contracts.domain import SnapshotRef
@@ -41,10 +44,19 @@ def score_repair_evidence(evidence: RepairEvidence) -> AcceptanceVerdict:
         return AcceptanceVerdict("inconclusive", "No test exit status was recorded.", evidence.fixture_id)
     if evidence.test_exit_code != 0:
         return AcceptanceVerdict("rejected", "The public tests failed.", evidence.fixture_id)
-    if evidence.elapsed_seconds is None or evidence.elapsed_seconds < 0:
+    if (
+        type(evidence.elapsed_seconds) not in (int, float)
+        or not isfinite(evidence.elapsed_seconds)
+        or evidence.elapsed_seconds < 0
+    ):
         return AcceptanceVerdict("rejected", "A valid elapsed duration is required.", evidence.fixture_id)
     if not evidence.artifact_hashes:
         return AcceptanceVerdict("rejected", "No repair artifact hash was recorded.", evidence.fixture_id)
+    if any(
+        not isinstance(value, str) or re.fullmatch(r"[0-9a-f]{64}", value) is None
+        for value in evidence.artifact_hashes
+    ):
+        return AcceptanceVerdict("rejected", "A valid SHA-256 artifact hash is required.", evidence.fixture_id)
     return AcceptanceVerdict("accepted", "Public tests passed with recorded evidence.", evidence.fixture_id)
 
 
@@ -69,18 +81,32 @@ def score_handoff(
             return verdict("rejected", "Host reference and scope verification failed.")
         if not handoff.artifact_refs or not handoff.checks:
             return verdict("inconclusive", "Artifact and check evidence are required.")
-        for check in handoff.checks:
+    except (OSError, LookupError, ValueError, RuntimeError, SQLiteError):
+        return verdict("inconclusive", "Host evidence verification is unavailable.")
+
+    failures: set[str] = set()
+    incomplete = False
+    for check in handoff.checks:
+        try:
             observed = resolve_check(check.operation_id)
             if observed is None:
-                return verdict("inconclusive", "The durable check result is unavailable.")
+                incomplete = True
+                continue
             if observed != check or observed.checked_snapshot != candidate_snapshot:
-                return verdict("rejected", "The check evidence or candidate snapshot does not match.")
+                failures.add("The check evidence or candidate snapshot does not match.")
+                continue
             if observed.timed_out is True or not observed.ok or observed.error_code is not None:
-                return verdict("rejected", "The trusted check failed or timed out.")
+                failures.add("The trusted check failed or timed out.")
+                continue
+            if observed.exit_code is not None and observed.exit_code != 0:
+                failures.add("The public tests failed.")
+                continue
             if observed.exit_code is None or observed.timed_out is None or observed.duration_ms is None:
-                return verdict("inconclusive", "The check observation is incomplete.")
-            if observed.exit_code != 0:
-                return verdict("rejected", "The public tests failed.")
-    except (OSError, LookupError, ValueError, RuntimeError):
-        return verdict("inconclusive", "Host evidence verification is unavailable.")
+                incomplete = True
+        except (OSError, LookupError, ValueError, RuntimeError, SQLiteError):
+            incomplete = True
+    if failures:
+        return verdict("rejected", " ".join(sorted(failures)))
+    if incomplete:
+        return verdict("inconclusive", "Host check evidence is unavailable or incomplete.")
     return verdict("accepted", "Host-verified candidate checks passed.")
