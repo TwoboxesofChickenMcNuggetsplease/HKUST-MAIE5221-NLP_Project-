@@ -54,3 +54,33 @@ def test_incomplete_ledger_is_rejected(tmp_path: Path) -> None:
     manifest.write_text(json.dumps(data), encoding="utf-8")
     with pytest.raises(ValueError, match="file count"):
         CHECKER.verify_baseline(tmp_path, manifest)
+
+
+@pytest.mark.parametrize("has_local_file", [False, True])
+def test_local_only_instructions_are_optional(
+    tmp_path: Path, has_local_file: bool,
+) -> None:
+    """Verify both a fresh checkout and an ignored private instruction file."""
+    manifest = fixture_manifest(tmp_path)
+    data = json.loads(manifest.read_text(encoding="utf-8"))
+    data["files"].append({
+        "original_path": "AGENTS.md", "status": "local-only",
+        "reason": "Optional private agent configuration.",
+    })
+    data["source_file_count"] = 3
+    manifest.write_text(json.dumps(data), encoding="utf-8")
+    if has_local_file:
+        (tmp_path / "AGENTS.md").write_text(
+            "# Private local instructions\n", encoding="utf-8",
+        )
+    assert CHECKER.verify_baseline(tmp_path, manifest) == (3, [])
+
+
+def test_local_only_records_require_an_explanation(tmp_path: Path) -> None:
+    manifest = fixture_manifest(tmp_path)
+    data = json.loads(manifest.read_text(encoding="utf-8"))
+    data["files"][1] = {"original_path": "AGENTS.md", "status": "local-only"}
+    manifest.write_text(json.dumps(data), encoding="utf-8")
+    assert CHECKER.verify_baseline(tmp_path, manifest) == (
+        2, ["Missing local-only reason: AGENTS.md"],
+    )
