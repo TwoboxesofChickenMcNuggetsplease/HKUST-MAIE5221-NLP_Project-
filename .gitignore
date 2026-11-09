@@ -150,3 +150,6 @@ evoagentx/tools/assets/research_tools/*
 /workspaces/
 /memory_store/
 /evaluation_results/
+
+# Local agent instructions are not shared through version control.
+AGENTS.md

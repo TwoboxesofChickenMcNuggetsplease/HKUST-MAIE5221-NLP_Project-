@@ -60,16 +60,14 @@
       "original_sha256": "e02b0774ecd21817195471412f004604d1027fa8e5fb70feddd555e60be43797",
       "status": "replaced",
       "retained_path": ".gitignore",
-      "sha256": "9e5e9ee13f57ec1cd10b8ede37c83be2a9f4bc8877f52e5dd53d80a0a08d49e0",
-      "reason": "Preserve actual local agent configuration paths alongside generic local settings and existing credential, cache, build, and runtime exclusions."
+      "sha256": "f399f901318feaa54ccd3a25bcf56a090a1acc23ad781d5b729c5d7ff4515b93",
+      "reason": "Preserve actual local agent configuration paths alongside generic local settings and existing credential, cache, build, and runtime exclusions; keep optional AGENTS.md instructions local and ignored."
     },
     {
       "original_path": "AGENTS.md",
       "original_sha256": "f8b55a28885213abb0cde9816c23639cc558205f984b9a548ce2aa15db616ccd",
-      "status": "replaced",
-      "retained_path": "AGENTS.md",
-      "sha256": "fa46cd98745b7b3b15aa2cd9f52091e207c92506bc821e9fefcb111483b98845",
-      "reason": "Restore the English coding-agent instruction entrypoint with mandatory project rules and links to the contribution guide, contracts, implementation plan, and acceptance cards."
+      "status": "local-only",
+      "reason": "Optional local agent instructions are ignored and excluded from version control. A private local copy may remain; fresh checkouts do not require it. Original bytes remain identified by the original hash and private backup."
     },
     {
       "original_path": "assets/framework_en.jpg",
@@ -88,8 +86,8 @@
       "original_sha256": "2b7439191ccde7ed270aef9b6b34e92de520ee6667d69c176afcf091df3fa56f",
       "status": "replaced",
       "retained_path": "CONTRIBUTING.md",
-      "sha256": "e2922672a5112973982a4a6bea4994cf574d5031a8f7ffb0a9750cc0e95606a0",
-      "reason": "Consolidate engineering rules, source attribution requirements, offline checks, and team branch conventions in the contributor guide."
+      "sha256": "7d0fbe6a1a6c5ac08466baebb5ed859d5adf3d54047989d56a228c9a873daaf7",
+      "reason": "Consolidate engineering rules, source attribution requirements, offline checks, and team branch conventions in the contributor guide; keep shared rules published while AGENTS.md remains optional local configuration."
     },
     {
       "original_path": "docs/api/actions.md",
@@ -3195,8 +3193,8 @@
       "original_sha256": "f0830b0290bc06f17134375fa2ba76637774be5bd441406f74b3a98d08788851",
       "status": "replaced",
       "retained_path": "README.md",
-      "sha256": "3310443872327088a6b3088d4298aa23bb0c8d22d75435acb3d2170c4625f227",
-      "reason": "Document the integrated contracts, SQLite storage, worker, evaluation, telemetry, minimal offline environment, and verification commands; remove repeated setup narration."
+      "sha256": "a926398c0c03591963093bc07dd4916fcd0bd26a4f88482804c7a1354d1ecc14",
+      "reason": "Document the integrated contracts, SQLite storage, worker, evaluation, telemetry, minimal offline environment, and verification commands; link shared contribution rules and explain optional local AGENTS.md instructions."
     },
     {
       "original_path": "requirements.txt",

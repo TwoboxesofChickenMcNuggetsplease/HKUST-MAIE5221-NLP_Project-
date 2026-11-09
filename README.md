@@ -95,6 +95,10 @@ Live-provider, Docker, and complete task execution have separate acceptance gate
 - [Hermes design references](docs/research/hermes_agent_reuse_en.md)
 - [Contribution guide](CONTRIBUTING.md)
 
+`AGENTS.md` is optional local agent configuration, ignored by Git and excluded
+from new checkouts. Shared project requirements remain in the contribution guide
+and implementation plan.
+
 ## Optional source references
 
 The reference helper manages seven pinned repositories for source reading.

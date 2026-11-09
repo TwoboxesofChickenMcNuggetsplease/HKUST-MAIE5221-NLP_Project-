@@ -5,6 +5,9 @@ Read the [runtime contracts](docs/contracts_v1.md),
 and [team responsibilities](docs/team_execution_and_acceptance.md) before
 changing shared interfaces.
 
+`AGENTS.md` is optional local agent configuration and is ignored by Git. Keep
+shared contribution rules in this guide and the project documentation.
+
 ## Development
 
 Use Python 3.11 and the minimal offline environment described in

@@ -8,13 +8,18 @@ contains project edits.
 
 The [adaptation ledger](upstream/baseline_manifest.json) retains 538 original
 source paths and SHA-256 hashes, plus a supplementary team-plan translation.
-Each record identifies a retained, translated, replaced, or removed file.
+Each record identifies a retained, translated, replaced, removed, or local-only file.
 Changes to retained files require a current hash and a reason. Original hashes
 remain unchanged.
 
 ```cmd
 python scripts/check_upstream_baseline.py
 ```
+
+Local-only records preserve source provenance without requiring a file to exist
+or match a published hash. `AGENTS.md` is local-only: it may remain as ignored
+agent configuration, but is not distributed in new checkouts. Removed records
+still require the original path to be absent.
 
 ## Pinned references
 
