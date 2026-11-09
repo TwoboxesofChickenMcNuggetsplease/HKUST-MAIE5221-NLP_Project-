@@ -60,16 +60,14 @@
       "original_sha256": "e02b0774ecd21817195471412f004604d1027fa8e5fb70feddd555e60be43797",
       "status": "replaced",
       "retained_path": ".gitignore",
-      "sha256": "86731d304c97725f7b3418dd7673871bfc7b828d7596eea25b0138b190b0e195",
-      "reason": "Project runtime/credential exclusions, including the starter Ruff cache; original available in verified private backup."
+      "sha256": "afd4f4456f934ec79100fd85a69705835c1458caf927b06083ad0dd73aecb026",
+      "reason": "Project runtime/credential exclusions, including the starter Ruff cache and local-only AGENTS.md instructions; original available in verified private backup."
     },
     {
       "original_path": "AGENTS.md",
       "original_sha256": "f8b55a28885213abb0cde9816c23639cc558205f984b9a548ce2aa15db616ccd",
-      "status": "replaced",
-      "retained_path": "AGENTS.md",
-      "sha256": "17817b05ffa34443c4994b4de02d0266dc0309c6325fb87220576bae18608379",
-      "reason": "Normalize GB18030/CRLF to UTF-8/LF so repository English checks include the constitution; decoded instructions and rendered text are unchanged. Original bytes remain identified by the original hash and private backup."
+      "status": "local-only",
+      "reason": "Optional local agent instructions are ignored and excluded from version control. A private local copy may remain; fresh checkouts do not require it. Original bytes remain identified by the original hash and private backup."
     },
     {
       "original_path": "assets/framework_en.jpg",
@@ -88,8 +86,8 @@
       "original_sha256": "2b7439191ccde7ed270aef9b6b34e92de520ee6667d69c176afcf091df3fa56f",
       "status": "replaced",
       "retained_path": "CONTRIBUTING.md",
-      "sha256": "d387a4fe6b7e27b32f8ad7a3d8e6a38cd96486d0e655d16427f15b2ccdd93b21",
-      "reason": "MACP contribution workflow with offline distribution/artifact checks and live/sandbox opt-in; align v1.2 team ownership and pinned Hermes references, with Windows CMD commands using python. Original available in verified private backup."
+      "sha256": "add0f35e6f3bd44e97cd0e0db9ef80554d355d034198924fe709d1bbd2d810bc",
+      "reason": "MACP contribution workflow with offline distribution/artifact checks and live/sandbox opt-in; align v1.2 team ownership and pinned Hermes references, with Windows CMD commands using python. Treat AGENTS.md as optional local configuration and keep shared rules in published documentation. Original available in verified private backup."
     },
     {
       "original_path": "docs/api/actions.md",
@@ -3193,8 +3191,8 @@
       "original_sha256": "f0830b0290bc06f17134375fa2ba76637774be5bd441406f74b3a98d08788851",
       "status": "replaced",
       "retained_path": "README.md",
-      "sha256": "68239fc695ff6b79f097b503790a889976500ca9333c7921e3864aa9587c0c75",
-      "reason": "MACP starter setup, offline self-tests, optional seven-reference bootstrap, and honest implementation boundaries; add the Hermes research and v1.2 cards, with Windows CMD/python setup. Include Pydantic 2 in the lightweight offline verification setup, aligned with CI. Original available in verified private backup."
+      "sha256": "fc670ff643e8072f3fd85a290022f79f39afb6b78f18484a2e95223425c7d8a7",
+      "reason": "MACP starter setup, offline self-tests, optional seven-reference bootstrap, and honest implementation boundaries; add the Hermes research and v1.2 cards, with Windows CMD/python setup. Include Pydantic 2 in the lightweight offline verification setup, aligned with CI. Link published contribution rules instead of optional local AGENTS.md instructions. Original available in verified private backup."
     },
     {
       "original_path": "requirements.txt",

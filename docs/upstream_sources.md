@@ -23,12 +23,17 @@ python scripts/check_upstream_baseline.py
 ```
 
 The version 2 manifest records each source path and original hash, its retained,
-translated, replaced, or removed status, current hash where applicable, and
+translated, replaced, removed, or local-only status, current hash where applicable, and
 the reason for changes. Original non-English archives are private recovery
 material and are not committed. `.gitattributes` preserves source bytes across
 Windows and Linux checkouts. A passing check proves consistency with the
 declared adaptations, not upstream authenticity or runtime integration.
 Intentional later source changes must update the ledger with an explanation.
+
+Local-only records preserve source provenance without requiring a file to exist
+or match a published hash. `AGENTS.md` is local-only: it may remain as ignored
+agent configuration, but is not distributed in new checkouts. Removed records
+still require the original path to be absent.
 
 The first preparation commit is an adapted English source import reconstructed
 now from retained records. It does not pretend that an unmodified import or

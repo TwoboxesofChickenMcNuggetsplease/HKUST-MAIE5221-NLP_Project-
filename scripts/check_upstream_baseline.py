@@ -10,7 +10,7 @@ from pathlib import Path, PurePosixPath
 
 
 def verify_baseline(root: Path, manifest_path: Path) -> tuple[int, list[str]]:
-    """Verify retained/translated files and explicitly recorded removals."""
+    """Verify distributed files, removals, and optional local-only records."""
     manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
     if manifest.get("schema_version") != 2:
         raise ValueError("Unsupported baseline manifest schema.")
@@ -23,8 +23,12 @@ def verify_baseline(root: Path, manifest_path: Path) -> tuple[int, list[str]]:
     seen: set[str] = set()
     for record in records + manifest.get("supplementary_sources", []):
         status = record["status"]
-        if status not in {"retained", "translated", "replaced", "removed"}:
+        if status not in {"retained", "translated", "replaced", "removed", "local-only"}:
             errors.append(f"Invalid baseline status: {status}")
+            continue
+        if status == "local-only":
+            if not record.get("reason"):
+                errors.append(f"Missing local-only reason: {record['original_path']}")
             continue
         if status == "removed":
             if not record.get("reason"):
