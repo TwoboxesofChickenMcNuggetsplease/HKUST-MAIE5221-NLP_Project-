@@ -20,7 +20,7 @@ jobs:
         with:
           python-version: "3.11"
       - name: Install packaging and check tools
-        run: python -m pip install 'setuptools>=64' wheel pytest pytest-asyncio ruff 'pydantic>=2.9,<3'
+        run: python -m pip install -r requirements-adapter.txt 'setuptools>=64' wheel pytest pytest-asyncio ruff 'pydantic>=2.9,<3'
       - name: Install repository shell without optional runtime dependencies
         run: python -m pip install --no-deps --no-build-isolation -e .
       - name: Verify retained upstream source

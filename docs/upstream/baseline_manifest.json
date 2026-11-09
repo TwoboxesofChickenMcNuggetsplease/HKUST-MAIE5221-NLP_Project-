@@ -60,8 +60,8 @@
       "original_sha256": "e02b0774ecd21817195471412f004604d1027fa8e5fb70feddd555e60be43797",
       "status": "replaced",
       "retained_path": ".gitignore",
-      "sha256": "afd4f4456f934ec79100fd85a69705835c1458caf927b06083ad0dd73aecb026",
-      "reason": "Project runtime/credential exclusions, including the starter Ruff cache and local-only AGENTS.md instructions; original available in verified private backup."
+      "sha256": "f399f901318feaa54ccd3a25bcf56a090a1acc23ad781d5b729c5d7ff4515b93",
+      "reason": "Preserve actual local agent configuration paths alongside generic local settings and existing credential, cache, build, and runtime exclusions; keep optional AGENTS.md instructions local and ignored."
     },
     {
       "original_path": "AGENTS.md",
@@ -86,8 +86,8 @@
       "original_sha256": "2b7439191ccde7ed270aef9b6b34e92de520ee6667d69c176afcf091df3fa56f",
       "status": "replaced",
       "retained_path": "CONTRIBUTING.md",
-      "sha256": "add0f35e6f3bd44e97cd0e0db9ef80554d355d034198924fe709d1bbd2d810bc",
-      "reason": "MACP contribution workflow with offline distribution/artifact checks and live/sandbox opt-in; align v1.2 team ownership and pinned Hermes references, with Windows CMD commands using python. Treat AGENTS.md as optional local configuration and keep shared rules in published documentation. Original available in verified private backup."
+      "sha256": "7d0fbe6a1a6c5ac08466baebb5ed859d5adf3d54047989d56a228c9a873daaf7",
+      "reason": "Consolidate engineering rules, source attribution requirements, offline checks, and team branch conventions in the contributor guide; keep shared rules published while AGENTS.md remains optional local configuration."
     },
     {
       "original_path": "docs/api/actions.md",
@@ -187,9 +187,8 @@
     {
       "original_path": "docs/attachment.html",
       "original_sha256": "a6ee11f02c21f85c5569feaca0d89c351cfed5019275eeefcad1381c1c1a831e",
-      "status": "retained",
-      "retained_path": "docs/attachment.html",
-      "sha256": "a6ee11f02c21f85c5569feaca0d89c351cfed5019275eeefcad1381c1c1a831e"
+      "status": "removed",
+      "reason": "Unused standalone HTML export; project requirements are maintained in the implementation plan."
     },
     {
       "original_path": "docs/ColabNotebook/tutorial_notebooks_zh/aflow_optimizer.ipynb",
@@ -280,8 +279,8 @@
       "original_sha256": "57fcacff80b3dceffffa7da036fd34377ab0810a3ec4318456716f9cb211746e",
       "status": "replaced",
       "retained_path": "docs/index.md",
-      "sha256": "42963ea09595c4cb6f3569584aeaec3c32d65636c84872d23bd5707ed1de15ed",
-      "reason": "MACP documentation entry point with starter alignment, the current v1.2 cards, and the pinned Hermes static review. Original available in verified private backup."
+      "sha256": "a81f0ccc1799d102299afff5e40c129a875c93275876932104cb4acfd217ac5a",
+      "reason": "Update project navigation and implementation status after Week 1 integration; remove duplicate setup and audit narration."
     },
     {
       "original_path": "docs/installation.md",
@@ -382,8 +381,8 @@
       "original_sha256": "863e9e66ce66e035adbc5c6b2f3879bafd0e55978b4a0093fba1c252ed53191b",
       "status": "replaced",
       "retained_path": "docs/multi_agent_collaborative_platform_implementation_plan_v1.1.md",
-      "sha256": "04e519920817aa32af90b2230e8319cf7ab337fe9073c075e6e0e7b6f5b73427",
-      "reason": "Retain the v1.1 architecture and three-week scope with a 2026-11-06 Hermes documentation addendum: canonical module mapping, strict decision correction, completion delivery, evidence-based acceptance, post-MVP skills/memory, current starter status, corrected package discovery, and Windows setup. Original source hash and private backup are preserved."
+      "sha256": "1ca3713b3876ced336c0a838b8db1752f897610a725abc96d304a89a7df6583e",
+      "reason": "Update current implementation status and contributor references; preserve the root AGENTS.md instruction entrypoint and point packaging guidance to the consolidated repository overview."
     },
     {
       "original_path": "docs/multi_agent_collaborative_platform_implementation_plan_zh-CN.md",
@@ -406,9 +405,8 @@
     {
       "original_path": "docs/project-readme-before-evoagentx-import.md",
       "original_sha256": "5b8cd2ff70270f29a64eaf9cf428a4e9c12aa63400228457ad8cf025ed2f6fb6",
-      "status": "retained",
-      "retained_path": "docs/project-readme-before-evoagentx-import.md",
-      "sha256": "5b8cd2ff70270f29a64eaf9cf428a4e9c12aa63400228457ad8cf025ed2f6fb6"
+      "status": "removed",
+      "reason": "Obsolete one-line README placeholder superseded by the current project README."
     },
     {
       "original_path": "docs/Q&A--update at 2025-06-27.txt",
@@ -824,9 +822,10 @@
     {
       "original_path": "evoagentx/agents/__init__.py",
       "original_sha256": "7e95fd0309d5d8145afad6ab8e2d13e4dd600ab684440875071cdd7abf618369",
-      "status": "retained",
+      "status": "replaced",
       "retained_path": "evoagentx/agents/__init__.py",
-      "sha256": "7e95fd0309d5d8145afad6ab8e2d13e4dd600ab684440875071cdd7abf618369"
+      "sha256": "609ef65ff9090f6172c4e083852601e35f8709eac1d1e2fd8af8f5aab129e41b",
+      "reason": "Member B Week 1: preserve public names with lazy exports so core Agent does not import optional AgentManager/storage integrations. See ADR 0001."
     },
     {
       "original_path": "evoagentx/agents/action_agent.py",
@@ -852,9 +851,10 @@
     {
       "original_path": "evoagentx/agents/agent.py",
       "original_sha256": "a1e43e7d6193b6b92b521cabdbcf88a825d1093a3d55b902c1c5d7b7661c05ca",
-      "status": "retained",
+      "status": "replaced",
       "retained_path": "evoagentx/agents/agent.py",
-      "sha256": "a1e43e7d6193b6b92b521cabdbcf88a825d1093a3d55b902c1c5d7b7661c05ca"
+      "sha256": "7fd4f9db23fada7aa4cefbd1f96198a29a5210d78436d5468621bc2ab135a2c1",
+      "reason": "Member B Week 1: defer StorageHandler imports and retain concrete field and serialized-class validation only when storage is supplied; permit isolated offline Agent construction. See ADR 0001."
     },
     {
       "original_path": "evoagentx/agents/customize_agent.py",
@@ -1070,10 +1070,10 @@
     {
       "original_path": "evoagentx/core/logging.py",
       "original_sha256": "a9b74c990eb02391efa007f0e1558089bc684bdd2eab9dc195596e2e3a1a47a5",
-      "status": "translated",
+      "status": "replaced",
       "retained_path": "evoagentx/core/logging.py",
-      "sha256": "7ea8367bcbd3a734cfac926bc2c059616e0ce766dd31aa2254a059d3a1380c69",
-      "reason": "Translate necessary comments, docstrings, descriptions, or display/error text into English; preserve executable structure and identifiers."
+      "sha256": "e27edf33a8296019ea7cededeef6045df31fb5cf4bcb2c8875181b8a641510f2",
+      "reason": "Translate necessary comments, docstrings, descriptions, or display/error text into English; preserve executable structure and identifiers. Subsequent adaptation: Member B Week 1: reconfigure the actual console without wrapping/closing pytest capture streams during real Agent integration. See ADR 0001."
     },
     {
       "original_path": "evoagentx/core/message.py",
@@ -1114,9 +1114,10 @@
     {
       "original_path": "evoagentx/core/registry.py",
       "original_sha256": "0b8345824c7476db1157f43288eeab8e9e26207c25e0f21a470dc56e0be5551e",
-      "status": "retained",
+      "status": "replaced",
       "retained_path": "evoagentx/core/registry.py",
-      "sha256": "0b8345824c7476db1157f43288eeab8e9e26207c25e0f21a470dc56e0be5551e"
+      "sha256": "0f21fe3228fd9164990cc9dc6f937694125308c254c3344611ec9c45c52a78a8",
+      "reason": "Member B Week 1: preserve configuration-based provider lookup, aliases and advertised names with on-demand imports. See ADR 0001."
     },
     {
       "original_path": "evoagentx/evaluators/__init__.py",
@@ -1249,9 +1250,10 @@
     {
       "original_path": "evoagentx/models/__init__.py",
       "original_sha256": "8719138dd6991d17637ae1e975c58edc07d9846d8930307e9d11a9765d1d9ac2",
-      "status": "retained",
+      "status": "replaced",
       "retained_path": "evoagentx/models/__init__.py",
-      "sha256": "8719138dd6991d17637ae1e975c58edc07d9846d8930307e9d11a9765d1d9ac2"
+      "sha256": "01bf7ba74de03017449fc64f5290543cfe25e54a05b36f09c08782aa00a5be96",
+      "reason": "Member B Week 1: lazily export provider classes and maintain alias loading so BaseLLM imports do not load live SDK integrations. See ADR 0001."
     },
     {
       "original_path": "evoagentx/models/aliyun_model.py",
@@ -1944,9 +1946,10 @@
     {
       "original_path": "evoagentx/tools/__init__.py",
       "original_sha256": "5f85be9ab8cd2dfcf09f38685e23dc9ae962fd04c831e4aeba0fc9b4fd287c6e",
-      "status": "retained",
+      "status": "replaced",
       "retained_path": "evoagentx/tools/__init__.py",
-      "sha256": "5f85be9ab8cd2dfcf09f38685e23dc9ae962fd04c831e4aeba0fc9b4fd287c6e"
+      "sha256": "b575c760eb79e7488f8f508e99705c77d90002761ba2e6b084d68940b16a320d",
+      "reason": "Member B Week 1: preserve declared tool exports with lazy loading so Action and prompts import no Docker/browser/RAG dependencies. See ADR 0001."
     },
     {
       "original_path": "evoagentx/tools/alita_agent.py",
@@ -2875,9 +2878,8 @@
     {
       "original_path": "examples/output/a_shares/mcp_shares.config",
       "original_sha256": "1ec4c9d07adde3daa76927f2d4d8cfcb385d910039266c6b607dbef2df4b7040",
-      "status": "retained",
-      "retained_path": "examples/output/a_shares/mcp_shares.config",
-      "sha256": "1ec4c9d07adde3daa76927f2d4d8cfcb385d910039266c6b607dbef2df4b7040"
+      "status": "removed",
+      "reason": "Orphaned financial-demo configuration; the associated demo was already excluded and no retained file references this configuration."
     },
     {
       "original_path": "examples/output/direction/direction_demo_4o_mini.json",
@@ -3167,8 +3169,8 @@
       "original_sha256": "7f00d821386309e9012735409d50dd44f193a7d50f8a4739f6f03a95a4d0db11",
       "status": "replaced",
       "retained_path": "mkdocs.yml",
-      "sha256": "924608c0f78c7c725f3a277b6532f6daa66926de29a8c5d64def8083df09c4a4",
-      "reason": "Project documentation navigation including starter alignment and the English Hermes research report; no deployment workflow added. Original available in verified private backup."
+      "sha256": "ab7b5d71672de383c0705b53af6bd5cc77792800538815dc43a8d9f7409ea48e",
+      "reason": "Add runtime contracts, Week 1 results, and the worker decision; remove the merged starter-review navigation entry."
     },
     {
       "original_path": "pyproject.toml",
@@ -3191,8 +3193,8 @@
       "original_sha256": "f0830b0290bc06f17134375fa2ba76637774be5bd441406f74b3a98d08788851",
       "status": "replaced",
       "retained_path": "README.md",
-      "sha256": "fc670ff643e8072f3fd85a290022f79f39afb6b78f18484a2e95223425c7d8a7",
-      "reason": "MACP starter setup, offline self-tests, optional seven-reference bootstrap, and honest implementation boundaries; add the Hermes research and v1.2 cards, with Windows CMD/python setup. Include Pydantic 2 in the lightweight offline verification setup, aligned with CI. Link published contribution rules instead of optional local AGENTS.md instructions. Original available in verified private backup."
+      "sha256": "a926398c0c03591963093bc07dd4916fcd0bd26a4f88482804c7a1354d1ecc14",
+      "reason": "Document the integrated contracts, SQLite storage, worker, evaluation, telemetry, minimal offline environment, and verification commands; link shared contribution rules and explain optional local AGENTS.md instructions."
     },
     {
       "original_path": "requirements.txt",

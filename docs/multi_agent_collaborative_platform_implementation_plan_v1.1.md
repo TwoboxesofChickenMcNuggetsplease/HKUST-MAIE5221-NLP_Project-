@@ -47,17 +47,17 @@ The initial end-to-end workload is a small Python repository development or repa
 - Human-facing document artifacts are Markdown or plain text. Python code and internal JSON/SQL/configuration records remain necessary implementation data. Do not add Office/PDF parsing or generation dependencies.
 - All retained source text, comments, prompts, tests, configuration, and documentation are English. Preserve identifiers, executable behavior, licenses, and attribution when translating source text. Original hashes and private backups record provenance; non-English originals stay outside the repository.
 - Deliver a CLI first. A small text interface can be added after the backend acceptance gates pass.
-- Keep the user's existing `.git`, `AGENTS.md`, and research documents. Do not replace the repository, delete imported files, reset the user's worktree, or push anything as part of writing this plan.
+- Preserve repository history, imported source attribution, unrelated working-tree changes, and the root [AGENTS.md](../AGENTS.md) instruction entrypoint for coding agents. Follow [the contribution guide](../CONTRIBUTING.md) for engineering and review rules.
 
-### 2.2 Current starter status (2026-11-06)
+### 2.2 Current implementation status (2026-11-08)
 
 - The target repository contains the imported EvoAgentX source, examples, tests, and original license.
 - The imported upstream snapshot is EvoAgentX commit `e3df900662443e94dd92141be5633b040a69a70a`.
 - The current adaptation ledger accounts for 538 original local-snapshot records plus the supplementary duty-plan translation, now maintained as the v1.2 acceptance cards. The original plan's 567-file count described an earlier snapshot; neither count proves an exact unmodified upstream import or runtime acceptance.
-- The `macp` package, help/version CLI, packaging tests, English/provenance checks, and optional seven-reference bootstrap are present. The [repository baseline](repository_baseline.md) records their narrower verification scope.
+- The `macp` package includes version 1 runtime contracts, SQLite storage, a fake-provider worker adapter, repair fixtures, scoring, and telemetry. The [repository overview](repository_baseline.md) describes module ownership and packaging; [Week 1 results](acceptance/week-01.md) records the offline verification.
 - Hermes was inspected in a separate source-reading clone outside MACP. Reference clones are reading material, not installed runtime dependencies; the [source ledger](upstream_sources.md) records their pins and roles.
 - DeepSeek's source was inspected remotely at the pinned commit below. Its application has not been installed or deployed for this project.
-- Task commands, durable schemas/state, worker adapters, tool execution, Docker images, memory, and application acceptance tests specified below remain **to be implemented**. No platform acceptance result is claimed by this document.
+- The main CLI exposes help and version. Task scheduling, durable tool dispatch, Docker execution, live-provider integration, and memory remain separate implementation and acceptance gates.
 
 ## 3. Pinned sources and reproducibility
 
@@ -225,7 +225,7 @@ Retain the imported `evoagentx/`, original tests, and examples. Add the followin
 
 ```text
 Project/
-  AGENTS.md
+  CONTRIBUTING.md
   pyproject.toml
   .env.example
   evoagentx/                         # Existing imported starting framework
@@ -697,7 +697,7 @@ Model-generated patches cannot edit acceptance tests and then use those edits to
 
 ### 12.5 Git safety and external writes
 
-Git is managed by the host broker in a dedicated trusted integration repository/worktree. A Git worktree is useful for versioning, but is not a filesystem or process sandbox. Start experiment branches with `codex/`.
+Git is managed by the host broker in a dedicated trusted integration repository/worktree. A Git worktree is useful for versioning, but is not a filesystem or process sandbox. Use member branches `A`, `B`, `C`, and `D`, or descriptive topic branches such as `experiment/describe-the-change`.
 
 Use typed argv, repository allowlists, a trusted Git configuration, disabled untrusted hooks/external diff/filter behavior, and a clean baseline snapshot. Do not execute repository-controlled hooks or copy incoming `.git/config` from an agent artifact. Preserve the user's dirty working tree; integration happens separately and returns a reviewable diff.
 
@@ -878,7 +878,7 @@ Retain the upstream base dependencies initially. Add a small `platform` extra fo
 
 The starter already defines the entry point/extra and package discovery below.
 Section 15.1 originally used `namespaces = false`, which omitted 37 importable
-backend modules; the [starter alignment record](starter_plan_alignment.md)
+backend modules; the [packaging notes](repository_baseline.md#packaging)
 documents the verified correction. Preserve these existing TOML tables rather
 than appending duplicates.
 
