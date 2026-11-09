@@ -16,7 +16,8 @@ import pytest
 
 ROOT = Path(__file__).resolve().parents[3]
 LOCAL_DIRECTORIES = {
-    ".git", ".local-settings", ".macp", ".local-upstreams", "venv",
+    ".git", ".codex", ".agents", ".claude", ".local-settings", ".macp",
+    ".local-upstreams", "venv",
     "__pycache__", ".pytest_cache", ".ruff_cache", ".mypy_cache", "build", "dist",
 }
 SYMBOL_DATA = "evoagentx/tools/financial_materials/stock_symbols.json"
@@ -56,14 +57,35 @@ def run_command(
     return result
 
 
-def ignore_local_files(_directory: str, names: list[str]) -> set[str]:
+def ignore_local_files(directory: str, names: list[str]) -> set[str]:
     """Keep build copies independent of local environments and generated output."""
     return {
         name for name in names
         if name in LOCAL_DIRECTORIES or name.startswith(".venv")
         or name.endswith((".egg-info", ".pyc"))
         or name == ".env" or (name.startswith(".env.") and name != ".env.example")
+        or (Path(directory) == ROOT and name == "CLAUDE.md")
     }
+
+
+def test_tool_configuration_paths_remain_ignored() -> None:
+    """Keep each supported local tool configuration outside Git tracking."""
+    for relative in (
+        ".codex/settings.json", ".agents/settings.json",
+        ".claude/settings.json", ".local-settings/settings.json", "CLAUDE.md",
+    ):
+        result = subprocess.run(
+            ["git", "check-ignore", "--no-index", "--quiet", relative],
+            cwd=ROOT,
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=10,
+        )
+        assert result.returncode == 0, (
+            f"Expected {relative} to be ignored, got {result.returncode}: "
+            f"{result.stderr}"
+        )
 
 
 @pytest.fixture(scope="module")
@@ -83,7 +105,9 @@ def built_distributions(tmp_path_factory: pytest.TempPathFactory) -> Distributio
     # Synthetic local files must not enter either artifact. Similar root names
     # must also stay outside the explicitly selected package namespaces.
     for relative in (
-        ".env", ".macp/private-note.txt", ".local-settings/settings.json",
+        ".env", ".macp/private-note.txt", ".codex/local-settings.json",
+        ".agents/local-settings.json", ".claude/settings.local.json", "CLAUDE.md",
+        ".local-settings/settings.json",
         ".local-upstreams/reference.py", "evoagentx/.env",
         "macp_private/__init__.py", "evoagentx_private/__init__.py",
     ):
@@ -112,6 +136,7 @@ def assert_no_private_paths(names: set[str]) -> None:
     """Reject local credentials, generated caches, and accidental namespace peers."""
     for name in names:
         parts = PurePosixPath(name).parts
+        assert name != "CLAUDE.md", name
         assert not set(parts).intersection(LOCAL_DIRECTORIES), name
         assert not any(part.startswith(".venv") for part in parts), name
         assert not any(

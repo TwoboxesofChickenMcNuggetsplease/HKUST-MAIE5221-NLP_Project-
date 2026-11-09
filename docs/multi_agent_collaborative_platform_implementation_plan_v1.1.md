@@ -47,7 +47,7 @@ The initial end-to-end workload is a small Python repository development or repa
 - Human-facing document artifacts are Markdown or plain text. Python code and internal JSON/SQL/configuration records remain necessary implementation data. Do not add Office/PDF parsing or generation dependencies.
 - All retained source text, comments, prompts, tests, configuration, and documentation are English. Preserve identifiers, executable behavior, licenses, and attribution when translating source text. Original hashes and private backups record provenance; non-English originals stay outside the repository.
 - Deliver a CLI first. A small text interface can be added after the backend acceptance gates pass.
-- Preserve repository history, imported source attribution, and unrelated working-tree changes. Follow [the contribution guide](../CONTRIBUTING.md) for engineering and review rules.
+- Preserve repository history, imported source attribution, unrelated working-tree changes, and the root [AGENTS.md](../AGENTS.md) instruction entrypoint for coding agents. Follow [the contribution guide](../CONTRIBUTING.md) for engineering and review rules.
 
 ### 2.2 Current implementation status (2026-11-08)
 

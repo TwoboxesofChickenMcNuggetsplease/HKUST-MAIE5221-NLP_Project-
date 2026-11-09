@@ -60,14 +60,16 @@
       "original_sha256": "e02b0774ecd21817195471412f004604d1027fa8e5fb70feddd555e60be43797",
       "status": "replaced",
       "retained_path": ".gitignore",
-      "sha256": "ea65e01c8238b235e147ede79b9dfd3a6e85fe0aab742c47e132c6e4fc3cfcf7",
-      "reason": "Remove obsolete tool-specific entries and use a generic local-settings directory; retain credential, cache, build, and runtime exclusions."
+      "sha256": "9e5e9ee13f57ec1cd10b8ede37c83be2a9f4bc8877f52e5dd53d80a0a08d49e0",
+      "reason": "Preserve actual local agent configuration paths alongside generic local settings and existing credential, cache, build, and runtime exclusions."
     },
     {
       "original_path": "AGENTS.md",
       "original_sha256": "f8b55a28885213abb0cde9816c23639cc558205f984b9a548ce2aa15db616ccd",
-      "status": "removed",
-      "reason": "Repository engineering rules consolidated in CONTRIBUTING.md."
+      "status": "replaced",
+      "retained_path": "AGENTS.md",
+      "sha256": "fa46cd98745b7b3b15aa2cd9f52091e207c92506bc821e9fefcb111483b98845",
+      "reason": "Restore the English coding-agent instruction entrypoint with mandatory project rules and links to the contribution guide, contracts, implementation plan, and acceptance cards."
     },
     {
       "original_path": "assets/framework_en.jpg",
@@ -381,8 +383,8 @@
       "original_sha256": "863e9e66ce66e035adbc5c6b2f3879bafd0e55978b4a0093fba1c252ed53191b",
       "status": "replaced",
       "retained_path": "docs/multi_agent_collaborative_platform_implementation_plan_v1.1.md",
-      "sha256": "f1b90f3ac82600303f8ad9f2981920b0a2c1ee874c48173cdf14ee5aaea5160f",
-      "reason": "Update current implementation status and contributor references; point packaging guidance to the consolidated repository overview."
+      "sha256": "1ca3713b3876ced336c0a838b8db1752f897610a725abc96d304a89a7df6583e",
+      "reason": "Update current implementation status and contributor references; preserve the root AGENTS.md instruction entrypoint and point packaging guidance to the consolidated repository overview."
     },
     {
       "original_path": "docs/multi_agent_collaborative_platform_implementation_plan_zh-CN.md",

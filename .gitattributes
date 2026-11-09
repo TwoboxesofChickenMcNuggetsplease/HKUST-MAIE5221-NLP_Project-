@@ -19,6 +19,7 @@
 /.gitignore text eol=lf
 /.env.example text eol=lf
 /README.md text eol=lf
+/AGENTS.md text eol=lf
 /CONTRIBUTING.md text eol=lf
 /pyproject.toml text eol=lf
 /pytest.ini text eol=lf
