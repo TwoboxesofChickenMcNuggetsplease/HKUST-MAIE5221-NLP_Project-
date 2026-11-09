@@ -1,9 +1,12 @@
 # Contributing to MACP
 
 This repository is the HKUST MAIE5221 Multi-Agent Collaborative Platform project.
-Read [AGENTS.md](AGENTS.md), the [repository baseline](docs/repository_baseline.md),
+Read the [repository baseline](docs/repository_baseline.md)
 and [implementation plan v1.1](docs/multi_agent_collaborative_platform_implementation_plan_v1.1.md)
 before changing shared interfaces.
+
+`AGENTS.md` is optional local agent configuration and is ignored by Git. Keep
+shared contribution rules in this guide and the project documentation.
 
 Use [team execution and acceptance v1.2](docs/team_execution_and_acceptance.md)
 for module ownership and weekly evidence gates. The

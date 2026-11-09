@@ -126,9 +126,13 @@ helper or installed into the project environment.
 Repository text, including retained source comments and documentation, is English.
 Duplicate language copies and unrelated demos/assets have been excluded. Live model requests must use configured
 DeepSeek or HKGAI endpoints. Human-facing document artifacts are Markdown or
-plain text. Follow [AGENTS.md](AGENTS.md) and the implementation plan when adding
+plain text. Follow [the contribution guide](CONTRIBUTING.md) and the implementation plan when adding
 runtime behavior. Imported tutorials and provider integrations are reference
 material; their presence does not establish approved project behavior.
+
+`AGENTS.md` is optional local agent configuration, ignored by Git and excluded
+from new checkouts. Shared project requirements remain in the contribution guide
+and implementation plan.
 
 ## Attribution and license
 
