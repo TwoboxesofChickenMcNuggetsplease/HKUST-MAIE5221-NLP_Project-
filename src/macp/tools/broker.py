@@ -1,0 +1,425 @@
+"""Tool broker: the only authorised path from a decision to executable code.
+
+A registered tool is not an authorised tool. The registry answers "does this
+tool exist?"; the broker answers "may *this* grant call it, right now, with
+these arguments?" Only when both answers are yes does the handler run.
+
+Design rules enforced here:
+
+* **Fail closed.** A missing, malformed, revoked, or expired grant denies the
+  call. An unrecognised grant shape denies the call. There is no default
+  allow-list and no host fallback.
+* **Never raise for request-level failures.** Unknown tools, unauthorised
+  tools, bad parameters, and handler exceptions all become a failed
+  :class:`~macp.tools.result.ToolResult`. A model cannot crash the host by
+  asking for something it is not allowed to do.
+* **Check before execute.** Authorisation and parameter validation happen
+  before the handler is fetched, so a side-effecting tool cannot run and then
+  be reported as denied.
+* **Keep output bounded.** ``ToolResult`` truncates both streams; the broker
+  never concatenates unbounded text into ``safe_summary``.
+
+Out of scope for week 1: process isolation, wall-clock interruption, and
+container lifecycle. Those arrive with the Docker launcher in week 2. The
+broker already accepts a :class:`~macp.sandbox.policy.SandboxLimits` so the
+resource envelope has one owner, but it does not start a container.
+"""
+
+from __future__ import annotations
+
+import time
+from collections.abc import Mapping, Sequence
+from datetime import datetime, timedelta, timezone
+from typing import Any
+
+from macp.sandbox.policy import SandboxLimits
+from macp.tools.registry import ToolDefinition, ToolRegistry
+from macp.tools.result import ToolResult
+
+__all__ = ["ToolBroker", "ToolErrorCode"]
+
+#: Stable, machine-readable failure classes. The evaluator keys on these; do
+#: not rename them without updating the scoring contract.
+class ToolErrorCode:
+    """Namespace of broker error codes (string constants, not an enum)."""
+
+    UNKNOWN_TOOL = "UNKNOWN_TOOL"
+    UNAUTHORIZED = "UNAUTHORIZED"
+    INVALID_PARAMS = "INVALID_PARAMS"
+    INVALID_OPERATION = "INVALID_OPERATION"
+    TOOL_UNAVAILABLE = "TOOL_UNAVAILABLE"
+    SCHEMA_UNAVAILABLE = "SCHEMA_UNAVAILABLE"
+    HANDLER_ERROR = "HANDLER_ERROR"
+
+
+#: Used only when the caller supplied no usable operation id. The result still
+#: has to be constructible, but the placeholder makes the defect visible to the
+#: evaluator instead of silently minting a plausible identifier.
+_PLACEHOLDER_OPERATION_ID = "operation_unassigned"
+
+
+def _read_field(source: Any, name: str, default: Any = None) -> Any:
+    """Read ``name`` from a mapping or an attribute-style grant.
+
+    Supports both ``Grant`` (a Pydantic model) and the ``DummyGrant`` dataclass
+    used by tests, without importing either. Anything else is treated as
+    opaque and will fail closed at the caller.
+    """
+
+    if isinstance(source, Mapping):
+        return source.get(name, default)
+    return getattr(source, name, default)
+
+
+def _as_name_set(value: Any) -> frozenset[str] | None:
+    """Coerce a grant field into a set of names, or ``None`` if unusable.
+
+    ``None`` means "this field carries no usable authority information", which
+    the caller must treat as a denial. A bare string is accepted as a
+    single-element set because several grant shapes store one scope.
+    """
+
+    if value is None:
+        return None
+    if isinstance(value, str):
+        return frozenset({value})
+    if isinstance(value, (bytes, bytearray)):
+        return None
+    if not isinstance(value, Sequence) and not isinstance(value, (set, frozenset)):
+        return None
+    try:
+        names = frozenset(str(item) for item in value if isinstance(item, str))
+    except TypeError:
+        return None
+    return names
+
+
+def _grant_tool_scope(grant: Any) -> frozenset[str] | None:
+    """Extract the set of tool names or capability tags a grant authorises.
+
+    Checked in priority order. The first field that exists and is usable wins;
+    later aliases exist only for compatibility with other members' in-flight
+    contract drafts. If no field is usable the result is ``None`` (deny).
+    """
+
+    for field_name in ("allowed_tools", "tool_capabilities", "tools", "capabilities"):
+        value = _read_field(grant, field_name, None)
+        names = _as_name_set(value)
+        if names is not None:
+            return names
+    return None
+
+
+def _grant_is_revoked(grant: Any) -> bool:
+    """Whether the grant has been explicitly revoked."""
+
+    return _read_field(grant, "revocation_state", None) == "revoked"
+
+
+def _grant_is_expired(grant: Any) -> bool:
+    """Whether the grant's validity window has closed.
+
+    Ambiguity is treated as expiry: a non-datetime value, or a datetime without
+    an explicit UTC offset, cannot be compared safely, so the grant is refused.
+    This mirrors the strictness of ``macp.contracts.domain.Grant``, which
+    requires ``expires_at`` to be an explicit UTC timestamp.
+    """
+
+    expires_at = _read_field(grant, "expires_at", None)
+    if expires_at is None:
+        return False
+    if not isinstance(expires_at, datetime):
+        return True
+    if expires_at.tzinfo is None or expires_at.utcoffset() != timedelta(0):
+        return True
+    # ``timezone.utc`` rather than ``datetime.UTC``: the latter is 3.11+ only
+    # and the distribution still declares support for 3.10.
+    return datetime.now(timezone.utc) >= expires_at  # noqa: UP017
+
+
+def _grant_permits(grant: Any, definition: ToolDefinition) -> bool:
+    """Decide whether ``grant`` authorises calling ``definition``.
+
+    Authorisation is granted when the tool's exact name appears in the grant's
+    tool scope, or when the tool's capability tag appears there. There is no
+    prefix matching, no wildcard expansion, and no implicit inheritance: a
+    grant that says ``file.read`` does not authorise ``file.write``.
+    """
+
+    if grant is None or _grant_is_revoked(grant) or _grant_is_expired(grant):
+        return False
+    scope = _grant_tool_scope(grant)
+    if not scope:
+        return False
+    if definition.name in scope:
+        return True
+    return definition.capability is not None and definition.capability in scope
+
+
+class ToolBroker:
+    """Authorisation and invocation gateway for registered tools.
+
+    Args:
+        registry: The catalogue to dispatch against. Held by reference; the
+            broker never mutates it.
+        limits: The resource envelope planned for sandboxed execution. Stored
+            for the week-2 launcher and for introspection by the threat model.
+            It does not change dispatch behaviour in week 1, and in particular
+            does not impose a timeout: interrupting a running handler requires
+            process isolation, which is not implemented yet.
+    """
+
+    def __init__(
+        self,
+        registry: ToolRegistry,
+        *,
+        limits: SandboxLimits | None = None,
+    ) -> None:
+        self._registry = registry
+        self._limits = limits if limits is not None else SandboxLimits()
+
+    @property
+    def limits(self) -> SandboxLimits:
+        """The resource envelope associated with this broker."""
+
+        return self._limits
+
+    def dispatch(
+        self,
+        operation_id: str,
+        tool_name: str,
+        params: Mapping[str, Any] | None,
+        grant: Any,
+    ) -> ToolResult:
+        """Authorise and execute one tool call.
+
+        Args:
+            operation_id: Host-minted identifier used to join this result with
+                evidence records. Required for evaluator traceability.
+            tool_name: Exact registered tool name. No fuzzy matching.
+            params: Keyword arguments for the handler. ``None`` means "no
+                arguments". Must be a mapping otherwise.
+            grant: Current effective authority. Accepts
+                :class:`macp.contracts.domain.Grant`, any object exposing
+                ``allowed_tools``/``tool_capabilities``, a mapping with the
+                same keys, or ``None`` (always denied).
+
+        Returns:
+            A :class:`ToolResult`. Failures are represented in-band; this
+            method does not raise for bad input, missing authority, or a
+            handler exception.
+
+        Ordering is security-relevant and must not be rearranged:
+
+        1. validate the operation id (needed to build any result);
+        2. resolve the tool (unknown is a denial, not a lookup miss);
+        3. check authority (before touching the handler);
+        4. validate parameters (before executing);
+        5. execute and normalise.
+        """
+
+        started = time.perf_counter()
+
+        if not isinstance(operation_id, str) or not operation_id.strip():
+            return ToolResult(
+                operation_id=_PLACEHOLDER_OPERATION_ID,
+                ok=False,
+                error_code=ToolErrorCode.INVALID_OPERATION,
+                timed_out=False,
+                duration_ms=self._elapsed_ms(started),
+                safe_summary="The operation identifier is missing or malformed.",
+            )
+
+        if not isinstance(tool_name, str) or not tool_name:
+            return self._refuse(
+                operation_id,
+                ToolErrorCode.UNKNOWN_TOOL,
+                "A tool name is required.",
+                started,
+            )
+
+        definition = self._registry.get_definition(tool_name)
+        if definition is None:
+            # Do not reveal which tools exist beyond the fact that this one
+            # does not; the model already has the advertised schema list.
+            return self._refuse(
+                operation_id,
+                ToolErrorCode.UNKNOWN_TOOL,
+                f"Tool {tool_name!r} is not registered.",
+                started,
+            )
+
+        if not _grant_permits(grant, definition):
+            return self._refuse(
+                operation_id,
+                ToolErrorCode.UNAUTHORIZED,
+                f"The current grant does not authorise {tool_name!r}.",
+                started,
+            )
+
+        if not self._registry.is_available(tool_name):
+            # Availability is checked after authority so an unauthorised caller
+            # cannot probe which runtime prerequisites are installed.
+            return self._refuse(
+                operation_id,
+                ToolErrorCode.TOOL_UNAVAILABLE,
+                f"Tool {tool_name!r} is not available in this environment.",
+                started,
+            )
+
+        normalised_params, param_error = self._check_params(definition, params)
+        if param_error is not None:
+            error_code, message = param_error
+            return self._refuse(operation_id, error_code, message, started)
+
+        handler = self._registry.get_handler(tool_name)
+        if handler is None:
+            # Unreachable while definition and handler are stored together, but
+            # the check keeps the invariant explicit if storage is refactored.
+            return self._refuse(
+                operation_id,
+                ToolErrorCode.UNKNOWN_TOOL,
+                f"Tool {tool_name!r} has no handler.",
+                started,
+            )
+
+        try:
+            value = handler(**normalised_params)
+        except Exception as exc:  # noqa: BLE001 - a tool must not crash the host
+            return ToolResult(
+                operation_id=operation_id,
+                ok=False,
+                error_code=ToolErrorCode.HANDLER_ERROR,
+                stderr=f"{type(exc).__name__}: {exc}",
+                timed_out=False,
+                duration_ms=self._elapsed_ms(started),
+                safe_summary=f"Tool {tool_name!r} raised inside its handler.",
+            )
+
+        return self._normalise(
+            operation_id=operation_id,
+            tool_name=tool_name,
+            value=value,
+            duration_ms=self._elapsed_ms(started),
+        )
+
+    def _check_params(
+        self,
+        definition: ToolDefinition,
+        params: Mapping[str, Any] | None,
+    ) -> tuple[dict[str, Any], tuple[str, str] | None]:
+        """Validate ``params`` against the tool's JSON Schema.
+
+        Returns ``(normalised_params, None)`` on success, or ``({}, (code,
+        message))`` on failure. Schema validation uses ``jsonschema`` when it
+        is importable; if it is missing the broker refuses to execute rather
+        than running unvalidated arguments, because "we could not check" is
+        not "the check passed".
+        """
+
+        if params is None:
+            candidate: dict[str, Any] = {}
+        elif isinstance(params, Mapping):
+            candidate = dict(params)
+        else:
+            return {}, (
+                ToolErrorCode.INVALID_PARAMS,
+                "Tool parameters must be a mapping.",
+            )
+
+        schema = dict(definition.parameters) or {
+            "type": "object",
+            "properties": {},
+        }
+        try:
+            import jsonschema
+        except ImportError:
+            return {}, (
+                ToolErrorCode.SCHEMA_UNAVAILABLE,
+                "JSON Schema validation is unavailable; refusing to execute.",
+            )
+
+        try:
+            jsonschema.validate(instance=candidate, schema=schema)
+        except jsonschema.ValidationError as exc:
+            # Report the failing JSON pointer only: the message can echo
+            # caller-supplied values, and the caller already has them.
+            location = "/".join(str(part) for part in exc.absolute_path) or "<root>"
+            return {}, (
+                ToolErrorCode.INVALID_PARAMS,
+                f"Parameters do not match the schema at {location!r}.",
+            )
+        except jsonschema.SchemaError:
+            # A broken schema is a deployment defect, not a caller error. Fail
+            # closed and keep the reason out of the model-facing summary.
+            return {}, (
+                ToolErrorCode.SCHEMA_UNAVAILABLE,
+                "The tool's parameter schema is invalid; refusing to execute.",
+            )
+
+        return candidate, None
+
+    def _normalise(
+        self,
+        *,
+        operation_id: str,
+        tool_name: str,
+        value: Any,
+        duration_ms: int,
+    ) -> ToolResult:
+        """Wrap a handler return value in a ``ToolResult``.
+
+        A handler may return a fully formed ``ToolResult`` (preferred for tools
+        that need to report artifacts or a non-zero exit code) or any other
+        value, which is treated as successful stdout. The operation id is
+        always taken from the broker so a handler cannot forge one.
+        """
+
+        if isinstance(value, ToolResult):
+            return value.model_copy(
+                update={
+                    "operation_id": operation_id,
+                    "duration_ms": duration_ms,
+                }
+            )
+        if value is None:
+            return ToolResult(
+                operation_id=operation_id,
+                ok=True,
+                exit_code=0,
+                duration_ms=duration_ms,
+                safe_summary=f"Tool {tool_name!r} completed without output.",
+            )
+        text = value if isinstance(value, str) else repr(value)
+        return ToolResult(
+            operation_id=operation_id,
+            ok=True,
+            stdout=text,
+            exit_code=0,
+            duration_ms=duration_ms,
+            safe_summary=f"Tool {tool_name!r} completed.",
+        )
+
+    def _refuse(
+        self,
+        operation_id: str,
+        error_code: str,
+        summary: str,
+        started: float,
+    ) -> ToolResult:
+        """Build a uniform, non-executed failure result."""
+
+        return ToolResult(
+            operation_id=operation_id,
+            ok=False,
+            error_code=error_code,
+            timed_out=False,
+            duration_ms=self._elapsed_ms(started),
+            safe_summary=summary,
+        )
+
+    @staticmethod
+    def _elapsed_ms(started: float) -> int:
+        """Monotonic elapsed milliseconds, floored at zero."""
+
+        return max(0, int((time.perf_counter() - started) * 1000))

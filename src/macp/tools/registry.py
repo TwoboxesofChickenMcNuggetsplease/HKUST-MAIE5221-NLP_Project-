@@ -1,0 +1,273 @@
+"""Tool registry: declarative schemas, separated from executable handlers.
+
+The registry owns *what a tool looks like* and *whether it is installed*. It
+does not own authority and it does not execute anything. That separation is
+the whole point: a model may be shown every registered tool, while the broker
+independently decides whether the current :class:`~macp.contracts.domain.Grant`
+permits a call.
+
+Registration stores two independent objects per tool:
+
+* a :class:`ToolDefinition` — name, description, JSON Schema, capability tag.
+  This is the only part that is ever projected into a prompt.
+* a handler :class:`~collections.abc.Callable` — never serialised, never shown
+  to a model, and only reachable through :meth:`ToolRegistry.get_handler`,
+  which is intended for :class:`macp.tools.broker.ToolBroker`.
+
+Availability is a third, optional axis. A tool can be registered, advertised
+to a model, and still be unavailable because its runtime prerequisite (Docker,
+a fixture, a credential-free local interpreter) is missing. Availability must
+never be confused with permission.
+"""
+
+from __future__ import annotations
+
+import re
+from collections.abc import Callable, Mapping
+from dataclasses import dataclass, field
+from types import MappingProxyType
+from typing import Any
+
+__all__ = [
+    "AvailabilityProbe",
+    "RegisteredTool",
+    "ToolDefinition",
+    "ToolHandler",
+    "ToolRegistry",
+    "ToolRegistryError",
+]
+
+#: A handler receives keyword arguments that have already been schema-checked
+#: and returns either a raw value or a pre-built ``ToolResult``. The broker
+#: normalises whatever comes back.
+ToolHandler = Callable[..., Any]
+
+#: A cheap predicate: ``True`` means the tool can run in this environment.
+AvailabilityProbe = Callable[[], bool]
+
+_NAME_PATTERN = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,127}")
+
+
+class ToolRegistryError(ValueError):
+    """Raised for programmer errors in tool registration, never for requests.
+
+    A duplicate name or a malformed schema is a deployment defect, so it
+    surfaces loudly at import time. Request-time rejections are reported as a
+    failed ``ToolResult`` by the broker instead.
+    """
+
+
+@dataclass(frozen=True, slots=True)
+class ToolDefinition:
+    """The declarative, model-safe half of a tool.
+
+    Attributes:
+        name: Stable tool name; the key used by grants and by model output.
+        description: One-paragraph, model-facing explanation of what the tool
+            does and when to use it. Keep it free of host paths.
+        parameters: A JSON Schema object describing the accepted arguments.
+            It is copied into an immutable mapping at construction so a caller
+            cannot mutate the registry through a shared reference.
+        capability: Optional capability tag used by policy when a grant is
+            expressed in capability terms rather than tool names.
+        requires: Human-readable prerequisites, e.g. ``("docker",)``. Purely
+            documentary; enforcement belongs to the availability probe.
+    """
+
+    name: str
+    description: str
+    parameters: Mapping[str, Any] = field(default_factory=dict)
+    capability: str | None = None
+    requires: tuple[str, ...] = ()
+
+    def __post_init__(self) -> None:
+        if _NAME_PATTERN.fullmatch(self.name) is None:
+            raise ToolRegistryError(
+                f"Invalid tool name {self.name!r}: expected at most 128 characters "
+                "from [A-Za-z0-9_.-], starting with an alphanumeric."
+            )
+        if not self.description.strip():
+            raise ToolRegistryError(f"Tool {self.name!r} requires a description.")
+        if not isinstance(self.parameters, Mapping):
+            raise ToolRegistryError(
+                f"Tool {self.name!r} parameters must be a JSON Schema mapping."
+            )
+        schema = dict(self.parameters)
+        if schema and schema.get("type", "object") != "object":
+            raise ToolRegistryError(
+                f"Tool {self.name!r} parameters must describe a JSON object."
+            )
+        object.__setattr__(self, "parameters", MappingProxyType(schema))
+
+    def as_tool_schema(self) -> dict[str, Any]:
+        """Return the provider-facing function schema.
+
+        The returned dict is a fresh copy; mutating it does not affect the
+        registry. This is the shape expected by OpenAI-style ``tools=[...]``
+        payloads and by ``macp.contracts.decisions`` when validating tool
+        arguments.
+        """
+
+        return {
+            "name": self.name,
+            "description": self.description,
+            "parameters": dict(self.parameters) or {"type": "object", "properties": {}},
+        }
+
+    def to_json_schema(self) -> dict[str, Any]:
+        """Alias for :meth:`as_tool_schema`, kept for contract tests."""
+
+        return self.as_tool_schema()
+
+
+@dataclass(frozen=True, slots=True)
+class RegisteredTool:
+    """A definition paired with its handler and optional availability probe.
+
+    The handler is intentionally excluded from ``repr`` so that a traceback or
+    a log line does not dump a closure.
+    """
+
+    definition: ToolDefinition
+    handler: ToolHandler = field(repr=False)
+    availability_probe: AvailabilityProbe | None = field(default=None, repr=False)
+
+    @property
+    def name(self) -> str:
+        return self.definition.name
+
+    def is_available(self) -> bool:
+        """Return the probe result, treating any probe failure as unavailable.
+
+        A probe that raises is a broken prerequisite, not a licence to run.
+        Failing closed here prevents a half-installed runtime from executing
+        model-generated code on the host.
+        """
+
+        if self.availability_probe is None:
+            return True
+        try:
+            return bool(self.availability_probe())
+        except Exception:  # noqa: BLE001 - probes are third-party and untrusted
+            return False
+
+
+class ToolRegistry:
+    """An in-memory, insertion-ordered catalogue of tools.
+
+    The registry is deliberately not thread-safe and holds no locks: it is
+    populated once during process start-up and then read concurrently. Mutation
+    after start-up is a programming error, not a supported workflow.
+    """
+
+    def __init__(self) -> None:
+        self._tools: dict[str, RegisteredTool] = {}
+
+    def register(
+        self,
+        definition: ToolDefinition,
+        handler: ToolHandler,
+        *,
+        availability_probe: AvailabilityProbe | None = None,
+        replace: bool = False,
+    ) -> RegisteredTool:
+        """Register a definition and its handler as separate arguments.
+
+        Args:
+            definition: The declarative schema. Stored verbatim.
+            handler: The callable the broker will invoke. Never executed here.
+            availability_probe: Optional zero-argument predicate.
+            replace: Allow overwriting an existing name. Intended for tests
+                that deliberately re-register a tool; production wiring should
+                leave it ``False`` so a shadowed tool cannot happen silently.
+
+        Returns:
+            The stored :class:`RegisteredTool`.
+
+        Raises:
+            ToolRegistryError: On a duplicate name when ``replace`` is false,
+                or when ``handler`` is not callable.
+        """
+
+        if not callable(handler):
+            raise ToolRegistryError(
+                f"Handler for tool {definition.name!r} must be callable."
+            )
+        if definition.name in self._tools and not replace:
+            raise ToolRegistryError(
+                f"Tool {definition.name!r} is already registered; "
+                "pass replace=True only in tests."
+            )
+        registered = RegisteredTool(
+            definition=definition,
+            handler=handler,
+            availability_probe=availability_probe,
+        )
+        self._tools[definition.name] = registered
+        return registered
+
+    def get_definition(self, name: str) -> ToolDefinition | None:
+        """Return the definition for ``name``, or ``None`` if unregistered."""
+
+        registered = self._tools.get(name)
+        return registered.definition if registered is not None else None
+
+    def get_handler(self, name: str) -> ToolHandler | None:
+        """Return the handler for ``name``.
+
+        This method is the only way to reach executable code, and it exists
+        solely for :class:`macp.tools.broker.ToolBroker`. Callers must have
+        already established authority; obtaining a handler is not permission
+        to invoke it.
+        """
+
+        registered = self._tools.get(name)
+        return registered.handler if registered is not None else None
+
+    def is_registered(self, name: str) -> bool:
+        """Whether a tool with this exact name exists in the catalogue."""
+
+        return name in self._tools
+
+    def is_available(self, name: str) -> bool:
+        """Whether a registered tool's runtime prerequisite is satisfied.
+
+        Unregistered tools are unavailable by definition.
+        """
+
+        registered = self._tools.get(name)
+        return registered is not None and registered.is_available()
+
+    def names(self) -> tuple[str, ...]:
+        """All registered names, in registration order."""
+
+        return tuple(self._tools)
+
+    def available_names(self) -> tuple[str, ...]:
+        """Registered names whose availability probe currently passes."""
+
+        return tuple(
+            name for name, tool in self._tools.items() if tool.is_available()
+        )
+
+    def get_definitions(self, *, only_available: bool = False) -> tuple[dict[str, Any], ...]:
+        """Return provider-facing schemas for every (or every available) tool.
+
+        Handlers cannot leak through this call: only the declarative half of
+        each registration is projected.
+        """
+
+        return tuple(
+            tool.definition.as_tool_schema()
+            for tool in self._tools.values()
+            if not only_available or tool.is_available()
+        )
+
+    def __len__(self) -> int:
+        return len(self._tools)
+
+    def __contains__(self, name: object) -> bool:
+        return isinstance(name, str) and name in self._tools
+
+    def __iter__(self):
+        return iter(self._tools.values())
