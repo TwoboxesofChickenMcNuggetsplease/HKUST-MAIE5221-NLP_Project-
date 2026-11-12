@@ -333,6 +333,11 @@ Model-generated code is treated as **untrusted and potentially adversarial**. It
 3. Authorisation runs **before** the handler is fetched, so a denied call has no side effect.
 4. Denials return `ToolResult(ok=False, error_code='UNAUTHORIZED')`; nothing is raised, so the host cannot be crashed by a denied request.
 5. Unknown tools return `UNKNOWN_TOOL`; invalid arguments return `INVALID_PARAMS` before execution.
+6. A tool that declares a resource parameter is checked a second time against
+   `grant.readable_resources` or `grant.writable_resources`. Read and write
+   authority are independent; a batch must have every id authorised; an empty
+   list is denied. A broad tool grant therefore cannot be widened into
+   arbitrary resource access.
 
 #### T8 — Leak host paths through error messages
 
@@ -348,6 +353,7 @@ Model-generated code is treated as **untrusted and potentially adversarial**. It
 | Symlink escape rejection | Path policy | Implemented | `test_path_policy.py` (5 symlink cases) |
 | Prefix-collision rejection | Path policy | Implemented | `test_path_policy.py::test_prefix_collision_with_sibling_directory_is_rejected` |
 | Grant enforcement | Broker | Implemented | `test_tool_registry.py` (UNAUTHORIZED, revoked, expired, wildcard) |
+| Resource-scope enforcement | Broker | Implemented | `test_tool_registry.py` (read/write direction, batch, empty list, real `Grant`) |
 | Fail-closed unknown tool | Broker | Implemented | `test_tool_registry.py::test_unknown_tool_is_reported_without_running_anything` |
 | Handler exception containment | Broker | Implemented | `test_tool_registry.py::test_handler_exception_becomes_a_failed_result_and_host_survives` |
 | Output truncation | Result contract | Implemented | `test_tool_result.py` (12 cases) |
@@ -382,7 +388,7 @@ python -m pytest tests/macp/unit/ -q
 Result:
 
 ```text
-657 passed, 26 skipped in 14.49s
+670 passed, 26 skipped in 14.69s
 ```
 
 The 26 skips are all `test_reference_bootstrap.py` PowerShell cases on a host without `pwsh`; none relate to the sandbox or tool layer.
@@ -391,7 +397,7 @@ Targeted suites:
 
 ```text
 tests/macp/unit/test_path_policy.py     50 passed
-tests/macp/unit/test_tool_registry.py   29 passed
+tests/macp/unit/test_tool_registry.py   42 passed
 tests/macp/unit/test_tool_result.py     12 passed
 ```
 

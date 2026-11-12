@@ -1,0 +1,289 @@
+# Tool Layer Interfaces for Members B and D
+
+**Owner:** C — Tools and Isolation
+**Status:** Week-1 contract, implemented and unit-tested. No container execution.
+**Code:** `src/macp/tools/registry.py`, `src/macp/tools/broker.py`, `src/macp/tools/result.py`
+**Audience:** B (worker adapter, handoff assembly) and D (evaluator, telemetry)
+
+This note is the "schema and result examples" deliverable from the week-1 C
+card. Every JSON block below was produced by running the implementation, not
+written by hand. Regenerate with the snippet in section 7 if the code changes.
+
+---
+
+## 1. What B may read
+
+B needs tool schemas for the model prompt and nothing else. The registry
+exposes exactly that, and deliberately cannot leak handlers:
+
+```python
+from macp.tools import ToolRegistry
+
+registry: ToolRegistry = ...          # composed by the runtime, not by B
+schemas = registry.get_definitions(only_available=True)
+# -> tuple[dict, ...], safe to serialise into tools=[...]
+```
+
+Rules for B:
+
+* Treat the returned tuple as **read-only**. It is a fresh copy; mutating it
+  does not affect the registry, but the registry will not see the change.
+* Never call a handler directly. There is no public execution API on the
+  registry other than `get_handler`, which exists for the broker. Any tool
+  call must go through `ToolBroker.dispatch`.
+* `only_available=True` filters tools whose runtime prerequisite is missing.
+  Availability is **not** permission: a tool can be available and still be
+  denied by the grant at dispatch time.
+* The schema is provider-neutral JSON Schema. B is responsible for wrapping it
+  in whatever envelope EvoAgentX expects; C does not emit provider-specific
+  payloads.
+
+## 2. What B must call
+
+```python
+from macp.tools import ToolBroker
+
+result = broker.dispatch(
+    operation_id=decision.operation_id,   # host-minted, stable
+    tool_name=decision.tool_name,         # exact name, no fuzzy matching
+    params=decision.arguments,            # mapping or None
+    grant=current_grant,                  # A's Grant or a compatible object
+)
+```
+
+`dispatch` is synchronous and **never raises** for request-level problems. It
+returns a `ToolResult` in every case, including an unknown tool, a denied
+grant, malformed arguments, or a handler exception. B must branch on
+`result.ok`, not on the absence of an exception.
+
+Ordering inside the broker (fixed, do not assume otherwise):
+
+1. operation id validation;
+2. exact-name tool lookup;
+3. tool-level authority;
+4. JSON Schema validation;
+5. resource-level authority;
+6. runtime availability;
+7. handler invocation.
+
+## 3. What D may score
+
+`ToolResult` is the only evidence C emits. It is a frozen Pydantic model with
+`extra="forbid"`, so an unknown field is a construction error rather than
+silently ignored data.
+
+| Field | Type | Meaning for scoring |
+| --- | --- | --- |
+| `operation_id` | `str` | Join key with the decision and with A's persisted attempt records. |
+| `ok` | `bool` | The call completed as requested. **Not** a claim that the task succeeded. |
+| `error_code` | `str \| None` | Typed failure class; see section 4. |
+| `stdout` | `str \| None` | Captured output, truncated at 4000 characters. `None` means nothing was captured, not an empty string. |
+| `stderr` | `str \| None` | Captured error stream, truncated at 4000 characters. |
+| `exit_code` | `int \| None` | Process status when a process ran; `None` when the call was refused before execution. |
+| `timed_out` | `bool` | Wall-clock budget exhausted. Week 1 never sets this; the week-2 launcher will. |
+| `duration_ms` | `int` | Measured monotonic duration, `>= 0`. Zero is a real measurement for a refused call, not "unknown". |
+| `artifact_ids` | `list[str]` | Immutable artifacts produced, de-duplicated, creation order preserved. |
+| `safe_summary` | `str` | Short reviewer-facing text, capped at 1000 characters. Safe to place in a prompt. |
+
+Scoring guidance:
+
+* A refused call has `ok=False`, `exit_code=None`, no streams. Do not count it
+  as a failed test execution — it never ran. Count it as a policy denial.
+* `timed_out=True` is a failure for acceptance purposes even if `ok` were
+  carelessly set; treat the timeout flag as authoritative.
+* Missing evidence (`exit_code=None`, `stdout=None`) must stay "unknown". Do
+  not coerce it to zero or to empty success.
+* `safe_summary` is for humans. Do not parse it. Use `error_code`.
+
+## 4. Error codes
+
+Stable constants in `macp.tools.broker.ToolErrorCode`:
+
+| Code | When | Handler ran? | `exit_code` |
+| --- | --- | --- | --- |
+| `UNKNOWN_TOOL` | Name not in the registry | No | `None` |
+| `UNAUTHORIZED` | Tool or resource outside the grant | No | `None` |
+| `INVALID_PARAMS` | Arguments fail the JSON Schema | No | `None` |
+| `INVALID_OPERATION` | Missing or blank operation id | No | `None` |
+| `TOOL_UNAVAILABLE` | Runtime prerequisite missing | No | `None` |
+| `SCHEMA_UNAVAILABLE` | Schema validator missing or schema invalid | No | `None` |
+| `HANDLER_ERROR` | Handler raised | Yes (partially) | `None` |
+
+`HANDLER_ERROR` is the only code where a side effect may have occurred before
+the failure. D should treat such an operation as indeterminate for artifact
+purposes.
+
+## 5. Real payloads
+
+### 5.1 Registry output
+
+```json
+[
+  {
+    "name": "file.read",
+    "description": "Read a UTF-8 text file inside the private workspace.",
+    "parameters": {
+      "type": "object",
+      "properties": {
+        "path": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "path"
+      ],
+      "additionalProperties": false
+    }
+  }
+]
+```
+
+### 5.2 Authorised call
+
+```json
+{
+  "operation_id": "operation_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+  "ok": true,
+  "error_code": null,
+  "stdout": "print('hello')\n",
+  "stderr": null,
+  "exit_code": 0,
+  "timed_out": false,
+  "duration_ms": 71,
+  "artifact_ids": [],
+  "safe_summary": "Tool 'file.read' completed."
+}
+```
+
+### 5.3 Denied by grant
+
+```json
+{
+  "operation_id": "operation_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+  "ok": false,
+  "error_code": "UNAUTHORIZED",
+  "stdout": null,
+  "stderr": null,
+  "exit_code": null,
+  "timed_out": false,
+  "duration_ms": 0,
+  "artifact_ids": [],
+  "safe_summary": "The current grant does not authorise 'file.read'."
+}
+```
+
+### 5.4 Rejected arguments
+
+```json
+{
+  "operation_id": "operation_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+  "ok": false,
+  "error_code": "INVALID_PARAMS",
+  "stdout": null,
+  "stderr": null,
+  "exit_code": null,
+  "timed_out": false,
+  "duration_ms": 0,
+  "artifact_ids": [],
+  "safe_summary": "Parameters do not match the schema at 'path'."
+}
+```
+
+### 5.5 Unknown tool
+
+```json
+{
+  "operation_id": "operation_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+  "ok": false,
+  "error_code": "UNKNOWN_TOOL",
+  "stdout": null,
+  "stderr": null,
+  "exit_code": null,
+  "timed_out": false,
+  "duration_ms": 0,
+  "artifact_ids": [],
+  "safe_summary": "Tool 'shell.exec' is not registered."
+}
+```
+
+## 6. Resource-scoped tools
+
+A tool that touches a resource declares which argument carries the resource
+identifier(s):
+
+```python
+ToolDefinition(
+    name="doc.read",
+    description="Read one document resource.",
+    parameters={
+        "type": "object",
+        "properties": {"resource_id": {"type": "string"}},
+        "required": ["resource_id"],
+        "additionalProperties": False,
+    },
+    resource_parameter="resource_id",
+    resource_access="read",     # consults grant.readable_resources
+)
+```
+
+Registration fails unless the parameter is present in `properties` and listed
+in `required`, because the broker cannot enforce a scope it cannot read.
+
+At dispatch time:
+
+* every named resource must appear in `grant.readable_resources` (for
+  `resource_access="read"`) or `grant.writable_resources` (for `"write"`);
+* read and write authority are independent — neither implies the other;
+* a batch call must have **all** ids authorised, not just one;
+* an empty list is a denial, not a vacuous pass;
+* a tool with `resource_parameter=None` (for example a schema formatter) is
+  checked at tool level only.
+
+## 7. Reproducing the examples
+
+```python
+import json
+from macp.tools import ToolBroker, ToolDefinition, ToolRegistry
+
+registry = ToolRegistry()
+registry.register(
+    ToolDefinition(
+        name="file.read",
+        description="Read a UTF-8 text file inside the private workspace.",
+        parameters={
+            "type": "object",
+            "properties": {"path": {"type": "string"}},
+            "required": ["path"],
+            "additionalProperties": False,
+        },
+        capability="filesystem",
+    ),
+    lambda path: "print('hello')\n",
+)
+print(json.dumps(registry.get_definitions(), indent=2))
+```
+
+## 8. Output containment
+
+`stdout` and `stderr` are capped at 4000 characters **per field**, applied by
+a Pydantic field validator before the object exists. The marker is appended
+after the cut:
+
+```text
+...[truncated: showing 4000 of 5000 characters]
+```
+
+Consequences D must account for:
+
+* the stored length can exceed 4000 by the marker's length;
+* truncation is by Unicode code point, so no character is split;
+* a truncated stream must not be treated as the complete program output when
+  comparing against expected text.
+
+## 9. Not in this contract yet
+
+* No timeout enforcement in `dispatch`; `timed_out` is always `false` in week 1.
+* No container launch, snapshot export, or cleanup.
+* No streaming; handlers return once.
+* No artifact persistence; `artifact_ids` are strings supplied by the handler
+  or by the future export step, not verified by C in week 1.

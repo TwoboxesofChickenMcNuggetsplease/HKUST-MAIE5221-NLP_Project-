@@ -26,7 +26,7 @@ import re
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from types import MappingProxyType
-from typing import Any
+from typing import Any, Literal
 
 __all__ = [
     "AvailabilityProbe",
@@ -72,6 +72,17 @@ class ToolDefinition:
             expressed in capability terms rather than tool names.
         requires: Human-readable prerequisites, e.g. ``("docker",)``. Purely
             documentary; enforcement belongs to the availability probe.
+        resource_parameter: Name of the argument that carries the resource
+            identifier(s) this call touches, e.g. ``"path"``. When set, the
+            broker additionally requires every named resource to appear in the
+            grant's ``readable_resources`` or ``writable_resources``. When
+            ``None`` the tool is treated as resource-free (for example a
+            schema-formatting helper) and only tool-level authority is checked.
+        resource_access: Whether the declared resources are read or written.
+            Selects which grant set is consulted. A tool that both reads and
+            writes must declare two handles or split into two tools; a single
+            ``"write"`` declaration does not imply read authority, and vice
+            versa.
     """
 
     name: str
@@ -79,6 +90,8 @@ class ToolDefinition:
     parameters: Mapping[str, Any] = field(default_factory=dict)
     capability: str | None = None
     requires: tuple[str, ...] = ()
+    resource_parameter: str | None = None
+    resource_access: Literal["read", "write"] = "read"
 
     def __post_init__(self) -> None:
         if _NAME_PATTERN.fullmatch(self.name) is None:
@@ -97,7 +110,41 @@ class ToolDefinition:
             raise ToolRegistryError(
                 f"Tool {self.name!r} parameters must describe a JSON object."
             )
+        self._check_resource_declaration(schema)
         object.__setattr__(self, "parameters", MappingProxyType(schema))
+
+    def _check_resource_declaration(self, schema: dict[str, Any]) -> None:
+        """Reject a resource declaration the broker could not enforce.
+
+        Enforcing a resource scope requires the identifier to be present in
+        ``params``. The broker cannot invent it, so the schema must both
+        describe the property and list it in ``required``. Catching this at
+        registration time turns a silently unauthorised tool into a start-up
+        failure.
+        """
+
+        if self.resource_access not in {"read", "write"}:
+            raise ToolRegistryError(
+                f"Tool {self.name!r} resource_access must be 'read' or 'write'."
+            )
+        if self.resource_parameter is None:
+            return
+        if not self.resource_parameter:
+            raise ToolRegistryError(
+                f"Tool {self.name!r} resource_parameter cannot be empty."
+            )
+        properties = schema.get("properties", {})
+        if self.resource_parameter not in properties:
+            raise ToolRegistryError(
+                f"Tool {self.name!r} declares resource parameter "
+                f"{self.resource_parameter!r} that is absent from its schema."
+            )
+        required = schema.get("required", ())
+        if self.resource_parameter not in required:
+            raise ToolRegistryError(
+                f"Tool {self.name!r} must mark {self.resource_parameter!r} as "
+                "required so the broker can enforce its resource scope."
+            )
 
     def as_tool_schema(self) -> dict[str, Any]:
         """Return the provider-facing function schema.

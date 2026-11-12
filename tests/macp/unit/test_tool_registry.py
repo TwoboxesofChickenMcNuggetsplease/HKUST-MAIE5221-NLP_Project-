@@ -55,6 +55,8 @@ class DummyGrant:
     allowed_tools: tuple[str, ...] = ()
     revocation_state: str = "active"
     expires_at: datetime | None = None
+    readable_resources: tuple[str, ...] = ()
+    writable_resources: tuple[str, ...] = ()
 
 
 def _identity(prefix: str) -> str:
@@ -560,4 +562,284 @@ def test_non_callable_handler_is_rejected(registry: ToolRegistry) -> None:
         registry.register(
             ToolDefinition(name="bad.handler", description="No handler."),
             "not callable",  # type: ignore[arg-type]
+        )
+
+
+# ---------------------------------------------------------------------------
+# Resource-scope authority: a tool grant must not become a resource grant.
+# ---------------------------------------------------------------------------
+
+RESOURCE_SCHEMA: dict[str, Any] = {
+    "type": "object",
+    "properties": {"resource_id": {"type": "string"}},
+    "required": ["resource_id"],
+    "additionalProperties": False,
+}
+
+BATCH_SCHEMA: dict[str, Any] = {
+    "type": "object",
+    "properties": {
+        "resource_ids": {"type": "array", "items": {"type": "string"}}
+    },
+    "required": ["resource_ids"],
+    "additionalProperties": False,
+}
+
+
+@pytest.fixture
+def resource_broker(
+    reads: list[dict[str, Any]],
+) -> ToolBroker:
+    """A broker whose tools declare the resource each call touches."""
+
+    scope = ToolRegistry()
+
+    def read_doc(**params: Any) -> str:
+        reads.append(params)
+        return "document body"
+
+    def write_doc(**params: Any) -> str:
+        reads.append(params)
+        return "written"
+
+    def read_many(**params: Any) -> str:
+        reads.append(params)
+        return "batch"
+
+    scope.register(
+        ToolDefinition(
+            name="doc.read",
+            description="Read one document resource.",
+            parameters=RESOURCE_SCHEMA,
+            resource_parameter="resource_id",
+            resource_access="read",
+        ),
+        read_doc,
+    )
+    scope.register(
+        ToolDefinition(
+            name="doc.write",
+            description="Write one document resource.",
+            parameters=RESOURCE_SCHEMA,
+            resource_parameter="resource_id",
+            resource_access="write",
+        ),
+        write_doc,
+    )
+    scope.register(
+        ToolDefinition(
+            name="doc.read_many",
+            description="Read several document resources.",
+            parameters=BATCH_SCHEMA,
+            resource_parameter="resource_ids",
+            resource_access="read",
+        ),
+        read_many,
+    )
+    return ToolBroker(scope)
+
+
+def test_resource_inside_readable_scope_is_allowed(
+    resource_broker: ToolBroker, reads: list[dict[str, Any]]
+) -> None:
+    grant = DummyGrant(allowed_tools=("doc.read",), readable_resources=("res_a",))
+
+    result = resource_broker.dispatch(
+        OPERATION_ID, "doc.read", {"resource_id": "res_a"}, grant
+    )
+
+    assert result.ok is True
+    assert reads == [{"resource_id": "res_a"}]
+
+
+def test_resource_outside_readable_scope_is_denied(
+    resource_broker: ToolBroker, reads: list[dict[str, Any]]
+) -> None:
+    """Tool authority alone is not enough: the specific resource must be granted."""
+
+    grant = DummyGrant(allowed_tools=("doc.read",), readable_resources=("res_a",))
+
+    result = resource_broker.dispatch(
+        OPERATION_ID, "doc.read", {"resource_id": "res_b"}, grant
+    )
+
+    assert result.ok is False
+    assert result.error_code == ToolErrorCode.UNAUTHORIZED
+    assert reads == []
+
+
+def test_tool_grant_without_any_resource_scope_is_denied(
+    resource_broker: ToolBroker, reads: list[dict[str, Any]]
+) -> None:
+    grant = DummyGrant(allowed_tools=("doc.read",))
+
+    result = resource_broker.dispatch(
+        OPERATION_ID, "doc.read", {"resource_id": "res_a"}, grant
+    )
+
+    assert result.ok is False
+    assert result.error_code == ToolErrorCode.UNAUTHORIZED
+    assert reads == []
+
+
+def test_read_authority_does_not_imply_write_authority(
+    resource_broker: ToolBroker, reads: list[dict[str, Any]]
+) -> None:
+    grant = DummyGrant(allowed_tools=("doc.write",), readable_resources=("res_a",))
+
+    result = resource_broker.dispatch(
+        OPERATION_ID, "doc.write", {"resource_id": "res_a"}, grant
+    )
+
+    assert result.ok is False
+    assert result.error_code == ToolErrorCode.UNAUTHORIZED
+    assert reads == []
+
+
+def test_write_authority_does_not_imply_read_authority(
+    resource_broker: ToolBroker, reads: list[dict[str, Any]]
+) -> None:
+    grant = DummyGrant(allowed_tools=("doc.read",), writable_resources=("res_a",))
+
+    result = resource_broker.dispatch(
+        OPERATION_ID, "doc.read", {"resource_id": "res_a"}, grant
+    )
+
+    assert result.ok is False
+    assert result.error_code == ToolErrorCode.UNAUTHORIZED
+    assert reads == []
+
+
+def test_write_scope_is_checked_against_writable_resources(
+    resource_broker: ToolBroker, reads: list[dict[str, Any]]
+) -> None:
+    grant = DummyGrant(allowed_tools=("doc.write",), writable_resources=("res_a",))
+
+    result = resource_broker.dispatch(
+        OPERATION_ID, "doc.write", {"resource_id": "res_a"}, grant
+    )
+
+    assert result.ok is True
+    assert reads == [{"resource_id": "res_a"}]
+
+
+def test_every_resource_in_a_batch_must_be_authorised(
+    resource_broker: ToolBroker, reads: list[dict[str, Any]]
+) -> None:
+    partial = DummyGrant(
+        allowed_tools=("doc.read_many",), readable_resources=("res_a",)
+    )
+    complete = DummyGrant(
+        allowed_tools=("doc.read_many",), readable_resources=("res_a", "res_b")
+    )
+
+    denied = resource_broker.dispatch(
+        OPERATION_ID, "doc.read_many", {"resource_ids": ["res_a", "res_b"]}, partial
+    )
+    allowed = resource_broker.dispatch(
+        OPERATION_ID, "doc.read_many", {"resource_ids": ["res_a", "res_b"]}, complete
+    )
+
+    assert denied.ok is False
+    assert denied.error_code == ToolErrorCode.UNAUTHORIZED
+    assert allowed.ok is True
+    # Only the authorised call reached the handler.
+    assert reads == [{"resource_ids": ["res_a", "res_b"]}]
+
+
+def test_empty_resource_list_is_denied(
+    resource_broker: ToolBroker, reads: list[dict[str, Any]]
+) -> None:
+    grant = DummyGrant(
+        allowed_tools=("doc.read_many",), readable_resources=("res_a",)
+    )
+
+    result = resource_broker.dispatch(
+        OPERATION_ID, "doc.read_many", {"resource_ids": []}, grant
+    )
+
+    assert result.ok is False
+    assert result.error_code == ToolErrorCode.UNAUTHORIZED
+    assert reads == []
+
+
+def test_missing_resource_parameter_fails_schema_validation(
+    resource_broker: ToolBroker, reads: list[dict[str, Any]]
+) -> None:
+    grant = DummyGrant(allowed_tools=("doc.read",), readable_resources=("res_a",))
+
+    result = resource_broker.dispatch(OPERATION_ID, "doc.read", {}, grant)
+
+    assert result.ok is False
+    assert result.error_code == ToolErrorCode.INVALID_PARAMS
+    assert reads == []
+
+
+def test_real_grant_resource_scope_is_enforced(resource_broker: ToolBroker) -> None:
+    allowed_resource = _identity("resource")
+    denied_resource = _identity("resource")
+    grant = Grant(
+        grant_id=_identity("grant"),
+        issuer_id=_identity("user"),
+        subject_id=_identity("agent"),
+        project_id=_identity("project"),
+        run_id=_identity("run"),
+        tool_capabilities=("doc.read",),
+        readable_resources=(allowed_resource,),
+        delegable_subset=ScopeRequest(
+            tool_capabilities=("doc.read",),
+            readable_resources=(allowed_resource,),
+        ),
+        expires_at=_utc_now() + timedelta(hours=1),
+        policy_version="policy_v1",
+    )
+
+    allowed = resource_broker.dispatch(
+        OPERATION_ID, "doc.read", {"resource_id": allowed_resource}, grant
+    )
+    denied = resource_broker.dispatch(
+        OPERATION_ID, "doc.read", {"resource_id": denied_resource}, grant
+    )
+
+    assert allowed.ok is True
+    assert denied.ok is False
+    assert denied.error_code == ToolErrorCode.UNAUTHORIZED
+
+
+def test_resource_parameter_must_exist_in_the_schema() -> None:
+    with pytest.raises(ToolRegistryError):
+        ToolDefinition(
+            name="bad.resource",
+            description="Declares a parameter it never describes.",
+            parameters={"type": "object", "properties": {}, "required": []},
+            resource_parameter="resource_id",
+        )
+
+
+def test_resource_parameter_must_be_required() -> None:
+    with pytest.raises(ToolRegistryError):
+        ToolDefinition(
+            name="bad.required",
+            description="Resource parameter is optional.",
+            parameters={
+                "type": "object",
+                "properties": {"resource_id": {"type": "string"}},
+                "required": [],
+            },
+            resource_parameter="resource_id",
+        )
+
+
+def test_invalid_resource_access_direction_is_rejected() -> None:
+    with pytest.raises(ToolRegistryError):
+        ToolDefinition(
+            name="bad.access",
+            description="Unknown direction.",
+            parameters={
+                "type": "object",
+                "properties": {"resource_id": {"type": "string"}},
+                "required": ["resource_id"],
+            },
+            resource_parameter="resource_id",
+            resource_access="delete",  # type: ignore[arg-type]
         )

@@ -14,10 +14,13 @@ scoring, and telemetry.
 | Evaluation | Two repair fixtures and scoring against recorded check evidence |
 | Telemetry | Tool observations and nullable provider usage |
 | CLI | Package help/version and a separate offline worker demo |
+| Tools | Declarative registry, authorising broker, bounded results, path policy |
 
-The scheduler, tool broker, Docker executor, and live-provider integration are
-still in development. The demo returns a decision to the host; it does not
-execute tools or accept a repair task.
+The scheduler, Docker executor, and live-provider integration are still in
+development. The tool registry, broker, and workspace path policy are
+implemented and unit-tested, but no container is started: `ToolResult.timed_out`
+is always false and sandbox checks are not run. The demo returns a decision to
+the host; it does not execute tools or accept a repair task.
 
 ## Development setup
 
@@ -53,6 +56,32 @@ forged authority field and exits with code 2. Both make one fake request,
 dispatch zero tools, and leave task acceptance unevaluated. Unknown token usage
 and cost remain null.
 
+## Tools and sandbox
+
+`src/macp/tools/` holds the contract the worker calls and the evaluator scores:
+
+- `registry.py` separates JSON Schema definitions from handlers; handlers are
+  never projected into a prompt.
+- `broker.py` checks tool authority and resource scope against the current grant
+  before execution, and returns a typed `ToolResult` on refusal instead of
+  raising.
+- `result.py` truncates `stdout` and `stderr` at 4000 characters per stream and
+  `safe_summary` at 1000.
+
+`src/macp/sandbox/policy.py` admits only canonical workspace-relative paths that
+resolve to a proper descendant of the workspace root. Traversal, absolute paths,
+symlink escapes, and a root workspace raise `SandboxSecurityError`; there is no
+host fallback.
+
+The Docker image, `tmpfs` workspace, read-only root filesystem, and resource
+limits are planned but not executed this week. See the
+[threat model](docs/acceptance/sandbox_threat_model.md) and the
+[interface examples](docs/acceptance/tool_layer_interfaces.md).
+
+```cmd
+python -m pytest -q tests/macp/unit/test_path_policy.py tests/macp/unit/test_tool_registry.py
+```
+
 ## Verification
 
 ```cmd
@@ -67,8 +96,10 @@ markers. Distribution checks build a wheel and source archive offline and test
 an installed wheel outside the checkout. Run imported tests through explicit
 paths when changing the backend.
 
-[Week 1 results](docs/acceptance/week-01.md) record the integrated offline checks.
-Live-provider, Docker, and complete task execution have separate acceptance gates.
+[Week 1 results](docs/acceptance/week-01.md) and the
+[Member C record](docs/acceptance/week-01-member-c.md) record the integrated
+offline checks. Live-provider, Docker, and complete task execution have
+separate acceptance gates.
 
 ## Repository layout
 
@@ -78,6 +109,8 @@ Live-provider, Docker, and complete task execution have separate acceptance gate
 | `src/macp/storage/` | SQLite persistence and migrations |
 | `src/macp/agents/`, `src/macp/adapters/` | Worker integration and fake provider |
 | `src/macp/messaging/` | Bounded context projection |
+| `src/macp/tools/` | Tool registry, authorising broker, bounded results |
+| `src/macp/sandbox/` | Workspace path policy and resource envelope |
 | `src/macp/evaluation/`, `src/macp/telemetry/` | Scoring and observed execution data |
 | `tests/macp/` | Project tests |
 | `evoagentx/` | Imported backend |

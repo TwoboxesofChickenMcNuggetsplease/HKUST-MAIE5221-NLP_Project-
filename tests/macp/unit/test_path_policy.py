@@ -68,10 +68,12 @@ def test_deep_new_directory_chain_is_accepted(workspace: Path) -> None:
 
 
 def test_spaces_and_unicode_in_names_are_accepted(workspace: Path) -> None:
-    result = validate_workspace_path(str(workspace), "notes/会议 记录.txt")
+    # Non-ASCII but not Han: the repository's English-artifact check rejects
+    # CJK text, and this case only needs a multi-byte filename.
+    result = validate_workspace_path(str(workspace), "notes/café notes.txt")
 
     assert result.parent == (workspace / "notes").resolve()
-    assert result.name == "会议 记录.txt"
+    assert result.name == "café notes.txt"
 
 
 def test_symlink_that_stays_inside_workspace_is_accepted(workspace: Path) -> None:

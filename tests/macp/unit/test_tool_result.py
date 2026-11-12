@@ -69,7 +69,9 @@ def test_oversized_stderr_is_truncated_independently() -> None:
 
 
 def test_truncation_never_splits_a_unicode_code_point() -> None:
-    text = "a" * (MAX_STREAM_CHARS - 1) + "中文中文"
+    # "é" is two UTF-8 bytes but one code point; the cap is counted in code
+    # points, so the retained prefix must end on a complete character.
+    text = "a" * (MAX_STREAM_CHARS - 1) + "éééé"
 
     result = _result(stdout=text)
 
@@ -78,7 +80,7 @@ def test_truncation_never_splits_a_unicode_code_point() -> None:
     assert len(head) == MAX_STREAM_CHARS
     # The retained prefix must still be valid, complete text.
     assert head.isprintable()
-    assert head.endswith("中")
+    assert head.endswith("é")
 
 
 def test_oversized_safe_summary_is_capped() -> None:
