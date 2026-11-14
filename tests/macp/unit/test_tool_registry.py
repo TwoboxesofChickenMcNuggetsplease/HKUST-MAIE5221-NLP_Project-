@@ -294,7 +294,7 @@ def test_handler_supplied_tool_result_keeps_broker_operation_id(
 
     assert result.ok is True
     assert result.operation_id == OPERATION_ID  # not "handler-supplied"
-    assert result.artifact_ids == ["artifact_1"]
+    assert result.artifact_ids == ("artifact_1",)
     assert result.safe_summary == "wrote the file"
 
 

@@ -24,6 +24,16 @@ Design rules enforced here:
   resource access.
 * **Keep output bounded.** ``ToolResult`` truncates both streams; the broker
   never concatenates unbounded text into ``safe_summary``.
+* **Authorise a snapshot, not the caller's object.** The whole argument tree is
+  copied before schema validation. The copy used for authorisation is the copy
+  passed to the handler, so a concurrent caller cannot append an unauthorised
+  resource after the check.
+* **Never trust a returned result's shape.** A handler that returns a
+  ``ToolResult`` has it rebuilt through validation, because ``model_copy``
+  could otherwise smuggle an oversized stream past the truncation validators.
+* **Contain schema resolution failures.** An unresolvable ``$ref`` or a broken
+  schema returns ``SCHEMA_UNAVAILABLE``; nothing raised by the validator
+  escapes ``dispatch``.
 
 Out of scope for week 1: process isolation, wall-clock interruption, and
 container lifecycle. Those arrive with the Docker launcher in week 2. The
@@ -63,6 +73,67 @@ class ToolErrorCode:
 #: evaluator instead of silently minting a plausible identifier.
 _PLACEHOLDER_OPERATION_ID = "operation_unassigned"
 
+#: Bounds for the argument snapshot. They stop a hostile or broken caller from
+#: turning a recursive copy into a denial of service.
+_MAX_PARAM_DEPTH = 32
+_MAX_PARAM_NODES = 10_000
+
+
+class _ParamSnapshotError(ValueError):
+    """Raised when arguments are not a finite JSON-shaped tree."""
+
+
+def _snapshot_params(
+    value: Any,
+    *,
+    depth: int = 0,
+    counter: list[int] | None = None,
+) -> Any:
+    """Recursively copy an argument tree into caller-independent storage.
+
+    ``dict(params)`` copies only the outermost mapping; a nested
+    ``resource_ids`` list would still be owned by the caller, who could append
+    an unauthorised id between authorisation and execution. This function
+    copies every mapping and sequence, so the schema check, the resource check,
+    and the handler all observe one stable snapshot.
+
+    Only JSON-shaped values are accepted. Rejecting arbitrary objects also
+    avoids invoking a caller-supplied ``__deepcopy__`` or ``__iter__`` at a
+    trust boundary.
+
+    Raises:
+        _ParamSnapshotError: On a non-string key, a non-JSON value, excessive
+            nesting, or an excessive node count.
+    """
+
+    if counter is None:
+        counter = [0]
+    counter[0] += 1
+    if counter[0] > _MAX_PARAM_NODES:
+        raise _ParamSnapshotError("The argument tree has too many nodes.")
+    if depth > _MAX_PARAM_DEPTH:
+        raise _ParamSnapshotError("The argument tree is nested too deeply.")
+
+    if value is None or isinstance(value, (str, bool, int, float)):
+        return value
+    if isinstance(value, Mapping):
+        snapshot: dict[str, Any] = {}
+        for key, item in value.items():
+            if not isinstance(key, str):
+                raise _ParamSnapshotError("Argument keys must be strings.")
+            snapshot[key] = _snapshot_params(
+                item, depth=depth + 1, counter=counter
+            )
+        return snapshot
+    if isinstance(value, (list, tuple)):
+        return [
+            _snapshot_params(item, depth=depth + 1, counter=counter)
+            for item in value
+        ]
+    raise _ParamSnapshotError(
+        f"Unsupported argument type {type(value).__name__}."
+    )
+
 
 def _read_field(source: Any, name: str, default: Any = None) -> Any:
     """Read ``name`` from a mapping or an attribute-style grant.
@@ -70,11 +141,18 @@ def _read_field(source: Any, name: str, default: Any = None) -> Any:
     Supports both ``Grant`` (a Pydantic model) and the ``DummyGrant`` dataclass
     used by tests, without importing either. Anything else is treated as
     opaque and will fail closed at the caller.
+
+    A property or mapping implementation that raises is treated as "no value",
+    not as a reason to interrupt the host: the grant checks already fail closed
+    on a missing field.
     """
 
-    if isinstance(source, Mapping):
-        return source.get(name, default)
-    return getattr(source, name, default)
+    try:
+        if isinstance(source, Mapping):
+            return source.get(name, default)
+        return getattr(source, name, default)
+    except Exception:  # noqa: BLE001 - a broken grant must not crash dispatch
+        return default
 
 
 def _as_name_set(value: Any) -> frozenset[str] | None:
@@ -404,14 +482,33 @@ class ToolBroker:
         if params is None:
             candidate: dict[str, Any] = {}
         elif isinstance(params, Mapping):
-            candidate = dict(params)
+            try:
+                snapshot = _snapshot_params(params)
+            except _ParamSnapshotError:
+                return {}, (
+                    ToolErrorCode.INVALID_PARAMS,
+                    "Tool parameters must be a finite JSON object.",
+                )
+            except Exception:  # noqa: BLE001 - a broken mapping must not escape
+                return {}, (
+                    ToolErrorCode.INVALID_PARAMS,
+                    "Tool parameters could not be read.",
+                )
+            if not isinstance(snapshot, dict):
+                return {}, (
+                    ToolErrorCode.INVALID_PARAMS,
+                    "Tool parameters must be a mapping.",
+                )
+            candidate = snapshot
         else:
             return {}, (
                 ToolErrorCode.INVALID_PARAMS,
                 "Tool parameters must be a mapping.",
             )
 
-        schema = dict(definition.parameters) or {
+        # A fresh copy of the registry's immutable schema: adapting it here
+        # cannot write back into the registry's validation rules.
+        schema = definition.parameter_schema() or {
             "type": "object",
             "properties": {},
         }
@@ -433,12 +530,14 @@ class ToolBroker:
                 ToolErrorCode.INVALID_PARAMS,
                 f"Parameters do not match the schema at {location!r}.",
             )
-        except jsonschema.SchemaError:
-            # A broken schema is a deployment defect, not a caller error. Fail
-            # closed and keep the reason out of the model-facing summary.
+        except Exception:  # noqa: BLE001 - must never escape dispatch
+            # Covers SchemaError, unresolved $ref errors
+            # (``_WrappedReferencingError``), and any resolver/backend failure.
+            # A defective schema is a deployment defect, so fail closed with a
+            # generic reason that does not echo host details.
             return {}, (
                 ToolErrorCode.SCHEMA_UNAVAILABLE,
-                "The tool's parameter schema is invalid; refusing to execute.",
+                "The tool's parameter schema cannot be resolved; refusing to execute.",
             )
 
         return candidate, None
@@ -460,12 +559,26 @@ class ToolBroker:
         """
 
         if isinstance(value, ToolResult):
-            return value.model_copy(
-                update={
-                    "operation_id": operation_id,
-                    "duration_ms": duration_ms,
-                }
-            )
+            # Rebuild through validation. ``isinstance`` proves the type, not
+            # that its fields still satisfy the 4000/1000 bounds; an unchecked
+            # copy here would let an oversized stream reach the runtime.
+            try:
+                return value.validated_copy(
+                    update={
+                        "operation_id": operation_id,
+                        "duration_ms": duration_ms,
+                    }
+                )
+            except Exception:  # noqa: BLE001 - any invalid shape is a handler defect
+                return ToolResult(
+                    operation_id=operation_id,
+                    ok=False,
+                    error_code=ToolErrorCode.HANDLER_ERROR,
+                    duration_ms=duration_ms,
+                    safe_summary=(
+                        f"Tool {tool_name!r} returned an invalid result."
+                    ),
+                )
         if value is None:
             return ToolResult(
                 operation_id=operation_id,

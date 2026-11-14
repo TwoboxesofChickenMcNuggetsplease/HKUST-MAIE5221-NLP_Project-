@@ -14,6 +14,9 @@ can tell "no output" from "output suppressed".
 
 from __future__ import annotations
 
+from collections.abc import Mapping
+from typing import Any
+
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 __all__ = ["MAX_SAFE_SUMMARY_CHARS", "MAX_STREAM_CHARS", "ToolResult"]
@@ -69,7 +72,10 @@ class ToolResult(BaseModel):
         timed_out: Whether the wall-clock budget was exhausted.
         duration_ms: Measured wall-clock duration in milliseconds.
         artifact_ids: Identifiers of immutable artifacts produced by the
-            operation, in creation order.
+            operation, in creation order. Stored as a tuple: ``frozen=True``
+            freezes the model's fields, not a contained list, so a mutable
+            list would let a handler mutate evidence after dispatch. Pydantic
+            accepts a list on input and converts it.
         safe_summary: Short, reviewer-facing summary that is safe to place in
             a prompt. It must not contain host paths, credentials, or raw
             model output.
@@ -87,7 +93,7 @@ class ToolResult(BaseModel):
     exit_code: int | None = None
     timed_out: bool = False
     duration_ms: int = Field(default=0, ge=0)
-    artifact_ids: list[str] = Field(default_factory=list)
+    artifact_ids: tuple[str, ...] = ()
     safe_summary: str = ""
 
     @field_validator("stdout", "stderr", mode="after")
@@ -118,12 +124,13 @@ class ToolResult(BaseModel):
 
     @field_validator("artifact_ids", mode="after")
     @classmethod
-    def _dedupe_artifacts(cls, value: list[str]) -> list[str]:
+    def _dedupe_artifacts(cls, value: tuple[str, ...]) -> tuple[str, ...]:
         """Drop duplicate artifact identifiers while preserving order.
 
         Duplicates would double-count an artifact in scoring and in handoff
         reporting; stable de-duplication keeps the result comparable across
-        retries.
+        retries. The return value is a tuple so the result cannot be mutated
+        through a shared list after it has been recorded.
         """
 
         seen: set[str] = set()
@@ -132,7 +139,41 @@ class ToolResult(BaseModel):
             if artifact_id and artifact_id not in seen:
                 seen.add(artifact_id)
                 unique.append(artifact_id)
-        return unique
+        return tuple(unique)
+
+    def validated_copy(self, update: Mapping[str, Any] | None = None) -> ToolResult:
+        """Rebuild this result through full validation.
+
+        ``BaseModel.model_copy(update=...)`` deliberately skips validators, so
+        a 100,000-character ``stdout`` can be injected into an otherwise valid
+        result. Any code that changes a result — especially at a trust
+        boundary such as the broker — must use this method instead.
+
+        Returns:
+            A new, fully validated ``ToolResult``.
+        """
+
+        payload = self.model_dump()
+        if update is not None:
+            payload.update(dict(update))
+        return type(self).model_validate(payload)
+
+    def model_copy(
+        self,
+        *,
+        update: Mapping[str, Any] | None = None,
+        deep: bool = False,
+    ) -> ToolResult:
+        """Validated ``model_copy``.
+
+        Overrides Pydantic's unchecked implementation so that even a caller
+        that reaches for the familiar API cannot bypass the output bounds. A
+        copy without updates still copies the model as usual.
+        """
+
+        if update is None:
+            return super().model_copy(deep=deep)
+        return self.validated_copy(update)
 
     @property
     def is_failure(self) -> bool:

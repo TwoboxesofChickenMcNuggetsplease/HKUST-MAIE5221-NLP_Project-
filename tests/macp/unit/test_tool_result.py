@@ -34,7 +34,7 @@ def test_defaults_for_unavailable_fields_are_none_or_empty() -> None:
     assert result.stderr is None
     assert result.timed_out is False
     assert result.duration_ms == 0
-    assert result.artifact_ids == []
+    assert result.artifact_ids == ()
     assert result.safe_summary == ""
     assert result.is_failure is False
 
@@ -110,7 +110,7 @@ def test_negative_duration_is_rejected() -> None:
 def test_artifact_ids_are_deduplicated_in_order() -> None:
     result = _result(artifact_ids=["artifact_b", "artifact_a", "artifact_b", ""])
 
-    assert result.artifact_ids == ["artifact_b", "artifact_a"]
+    assert result.artifact_ids == ("artifact_b", "artifact_a")
 
 
 def test_empty_operation_id_is_rejected() -> None:

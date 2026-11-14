@@ -43,6 +43,37 @@ MAX_WORKSPACE_PATH_LENGTH = 4096
 
 _FORBIDDEN_SEPARATORS = ("\\",)
 
+#: Windows resolves these stems as devices even when an extension or trailing
+#: dot is present (``NUL``, ``NUL.txt``, ``CON.tar.gz``, ``NUL.``). Opening such
+#: a path succeeds without creating a workspace file, so lexical containment
+#: would admit a host device. The check is applied on every platform to keep
+#: behaviour identical between CI and the Windows acceptance host.
+_WINDOWS_RESERVED_STEMS = frozenset(
+    {"CON", "PRN", "AUX", "NUL", "CONIN$", "CONOUT$"}
+    | {f"COM{index}" for index in range(1, 10)}
+    | {f"LPT{index}" for index in range(1, 10)}
+)
+
+#: Windows also treats the superscript digits as the corresponding device
+#: numbers (``COM¹`` == ``COM1``).
+_SUPERSCRIPT_DIGITS = {"¹": "1", "²": "2", "³": "3"}
+
+
+def _is_windows_reserved_component(segment: str) -> bool:
+    """Whether a path component names a Windows device rather than a file.
+
+    Windows strips trailing spaces and dots before resolving a name, and only
+    the stem before the first dot participates in the device check. A component
+    is therefore reduced the same way before comparison.
+    """
+
+    stem = segment.rstrip(" .")
+    if not stem:
+        return False
+    stem = stem.split(".", 1)[0]
+    normalised = "".join(_SUPERSCRIPT_DIGITS.get(char, char) for char in stem)
+    return normalised.upper() in _WINDOWS_RESERVED_STEMS
+
 
 class SandboxSecurityError(Exception):
     """Raised when a requested path would leave the private workspace.
@@ -260,6 +291,11 @@ def _split_requested_path(requested_path: str) -> tuple[str, ...]:
         if segment in {"", ".", ".."}:
             raise SandboxSecurityError(
                 "The requested path must be canonical and cannot traverse parents.",
+                requested_path=requested_path,
+            )
+        if _is_windows_reserved_component(segment):
+            raise SandboxSecurityError(
+                "Windows device names are not valid workspace files.",
                 requested_path=requested_path,
             )
     return tuple(segments)

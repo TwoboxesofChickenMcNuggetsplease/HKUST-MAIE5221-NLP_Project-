@@ -82,7 +82,7 @@ silently ignored data.
 | `exit_code` | `int \| None` | Process status when a process ran; `None` when the call was refused before execution. |
 | `timed_out` | `bool` | Wall-clock budget exhausted. Week 1 never sets this; the week-2 launcher will. |
 | `duration_ms` | `int` | Measured monotonic duration, `>= 0`. Zero is a real measurement for a refused call, not "unknown". |
-| `artifact_ids` | `list[str]` | Immutable artifacts produced, de-duplicated, creation order preserved. |
+| `artifact_ids` | `tuple[str, ...]` | Immutable artifact references, de-duplicated, creation order preserved. Serialises to a JSON array; stored as a tuple so a handler cannot mutate evidence after dispatch. |
 | `safe_summary` | `str` | Short reviewer-facing text, capped at 1000 characters. Safe to place in a prompt. |
 
 Scoring guidance:
@@ -106,7 +106,7 @@ Stable constants in `macp.tools.broker.ToolErrorCode`:
 | `INVALID_PARAMS` | Arguments fail the JSON Schema | No | `None` |
 | `INVALID_OPERATION` | Missing or blank operation id | No | `None` |
 | `TOOL_UNAVAILABLE` | Runtime prerequisite missing | No | `None` |
-| `SCHEMA_UNAVAILABLE` | Schema validator missing or schema invalid | No | `None` |
+| `SCHEMA_UNAVAILABLE` | Validator missing, schema malformed, or `$ref` unresolvable | No | `None` |
 | `HANDLER_ERROR` | Handler raised | Yes (partially) | `None` |
 
 `HANDLER_ERROR` is the only code where a side effect may have occurred before
@@ -279,6 +279,26 @@ Consequences D must account for:
 * truncation is by Unicode code point, so no character is split;
 * a truncated stream must not be treated as the complete program output when
   comparing against expected text.
+
+### 8.1 Argument snapshots
+
+`dispatch` deep-copies the whole argument tree before schema validation, so the
+object it authorises is the object the handler receives. A caller that mutates
+its own list or dict while the call is in flight cannot change what was
+authorised.
+
+Only JSON-shaped values are accepted. A non-string key, a non-JSON object,
+more than 32 levels of nesting, or more than 10,000 nodes is rejected with
+`INVALID_PARAMS`. This also avoids invoking a caller-supplied `__deepcopy__` at
+a trust boundary.
+
+### 8.2 Validated copies
+
+`ToolResult.model_copy(update=...)` is overridden to run full validation;
+`validated_copy(update=...)` is the explicit equivalent. Both re-apply the
+4000/1000 bounds. The broker rebuilds any handler-supplied result through
+validation, so a result whose fields were tampered with becomes
+`HANDLER_ERROR` rather than trusted evidence.
 
 ## 9. Not in this contract yet
 

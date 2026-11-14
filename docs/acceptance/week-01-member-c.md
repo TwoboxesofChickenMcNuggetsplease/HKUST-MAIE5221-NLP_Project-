@@ -42,6 +42,7 @@ Not delivered, by design (week-2 work):
 | `src/macp/tools/registry.py` | `ToolDefinition`, `RegisteredTool`, `ToolRegistry` | `test_tool_registry.py` |
 | `src/macp/tools/broker.py` | `ToolBroker.dispatch`, `ToolErrorCode` | `test_tool_registry.py` |
 | `src/macp/tools/__init__.py` | Package exports | — |
+| `tests/macp/unit/test_review_regressions.py` | Regression coverage for the six review findings | itself |
 | `docs/acceptance/sandbox_threat_model.md` | Feasibility, image plan, isolation policy, threat analysis | — |
 | `docs/acceptance/tool_layer_interfaces.md` | Schema and result examples for B and D | — |
 
@@ -57,11 +58,11 @@ Environment: macOS 14 (darwin/arm64), Python 3.11 via conda env `macp311`,
 python -m pytest tests/macp/unit/ -q
 ```
 
-Result: **670 passed, 26 skipped**, exit code 0.
+Result: **703 passed, 29 skipped**, exit code 0.
 
-The 26 skips are `test_reference_bootstrap.py` cases that require PowerShell,
-which is unavailable on this host. They are unrelated to C and are not counted
-as passes.
+The skips are 26 `test_reference_bootstrap.py` cases that require PowerShell,
+which is unavailable on this host, plus 3 Windows-only device-semantics cases.
+None is a passing isolation check.
 
 ### 3.2 C-specific suites
 
@@ -69,16 +70,18 @@ as passes.
 python -m pytest -q \
   tests/macp/unit/test_path_policy.py \
   tests/macp/unit/test_tool_registry.py \
-  tests/macp/unit/test_tool_result.py
+  tests/macp/unit/test_tool_result.py \
+  tests/macp/unit/test_review_regressions.py
 ```
 
-Result: **104 passed**, exit code 0.
+Result: **137 passed, 3 skipped**, exit code 0.
 
 | Module | Collected | Passed | Failed | Skipped |
 | --- | --- | --- | --- | --- |
 | `test_path_policy.py` | 50 | 50 | 0 | 0 |
 | `test_tool_registry.py` | 42 | 42 | 0 | 0 |
 | `test_tool_result.py` | 12 | 12 | 0 | 0 |
+| `test_review_regressions.py` | 36 | 33 | 0 | 3 |
 
 ### 3.3 Lint
 
@@ -131,6 +134,7 @@ recorded as **not run**. No host fallback exists: `ToolBroker` returns
 | Record client/server availability and missing controls | Met | Threat model §1.3, §5.5 |
 | Docker version recorded with the prescribed command | Met | §3.4 above |
 | Schemas and results retained for B and D | Met | `tool_layer_interfaces.md` |
+| Review findings hardened with regression coverage | Met | `test_review_regressions.py` (33 passed, 3 Windows-only skips) |
 
 ## 5. Not run and known gaps
 
@@ -158,8 +162,16 @@ recorded as **not run**. No host fallback exists: `ToolBroker` returns
 3. A tool grant is **not** a resource grant; resource authority is directional
    and checked per call.
 4. Request-level failures never raise; they become typed `ToolResult` values.
-5. Output is bounded before the result object exists.
+5. Output is bounded before the result object exists, and re-bounded whenever
+   a result is copied or rebuilt.
 6. Missing isolation is a refusal, never a host fallback.
+7. Windows device names (including extension and trailing-dot aliases) are
+   never admitted as workspace files.
+8. Authorisation and execution observe the same private argument snapshot.
+9. Artifact references are an immutable tuple, and a tampered result becomes
+   `HANDLER_ERROR`.
+10. An unresolvable `$ref` fails closed as `SCHEMA_UNAVAILABLE` instead of
+    interrupting the host.
 
 ## 7. Files added
 
@@ -176,6 +188,7 @@ src/macp/tools/result.py
 tests/macp/unit/test_path_policy.py
 tests/macp/unit/test_tool_registry.py
 tests/macp/unit/test_tool_result.py
+tests/macp/unit/test_review_regressions.py
 ```
 
 No file owned by A, B, or D was modified.

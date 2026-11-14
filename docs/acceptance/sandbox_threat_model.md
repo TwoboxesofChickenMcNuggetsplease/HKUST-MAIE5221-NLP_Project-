@@ -303,7 +303,7 @@ Model-generated code is treated as **untrusted and potentially adversarial**. It
 *Attack:* `../../etc/shadow`, `sub/../../outside`, a symlink `link -> /`, or a symlink to the parent directory.
 
 *Defences (implemented and tested in week 1):*
-1. Lexical rejection of `..`, `.`, empty segments, absolute paths, backslashes, drive/stream separators, NUL, and control characters — before any filesystem call.
+1. Lexical rejection of `..`, `.`, empty segments, absolute paths, backslashes, drive/stream separators, NUL, control characters, and Windows device stems (`NUL`, `CON`, `AUX`, `PRN`, `COM1`–`COM9`, `LPT1`–`LPT9`) including their extension, trailing-dot, and superscript aliases — before any filesystem call. A device name would open successfully without creating a workspace file, so containment alone would not prove the target is private.
 2. `Path.resolve(strict=False)` resolves every existing prefix, so a symlinked intermediate directory yields an outside path.
 3. `relative_to` (not `str.startswith`) prevents the `/srv/ws-evil` prefix-collision bypass.
 4. A second pass walks each existing ancestor and re-checks containment, so the failure is explicit and auditable.
@@ -338,6 +338,15 @@ Model-generated code is treated as **untrusted and potentially adversarial**. It
    authority are independent; a batch must have every id authorised; an empty
    list is denied. A broad tool grant therefore cannot be widened into
    arbitrary resource access.
+7. The argument tree is deep-copied before validation. Authorisation and
+   invocation use the same private snapshot, so a concurrent caller cannot
+   append an unauthorised resource between the check and the handler.
+8. A handler-supplied `ToolResult` is rebuilt through validation. Pydantic's
+   `model_copy(update=...)` skips validators, so an oversized stream could
+   otherwise bypass the 4000/1000 bounds; `ToolResult.model_copy` is overridden
+   to validate, and the broker never trusts `isinstance` as proof of shape.
+9. An unresolvable `$ref` or malformed schema returns `SCHEMA_UNAVAILABLE`
+   instead of escaping `dispatch` as an exception.
 
 #### T8 — Leak host paths through error messages
 
@@ -350,10 +359,15 @@ Model-generated code is treated as **untrusted and potentially adversarial**. It
 | Control | Layer | Week-1 status | Evidence |
 | --- | --- | --- | --- |
 | Traversal rejection | Path policy | Implemented | `test_path_policy.py` (22 parametrised negative cases) |
+| Windows device-name rejection | Path policy | Implemented | `test_review_regressions.py` (16 names) |
 | Symlink escape rejection | Path policy | Implemented | `test_path_policy.py` (5 symlink cases) |
 | Prefix-collision rejection | Path policy | Implemented | `test_path_policy.py::test_prefix_collision_with_sibling_directory_is_rejected` |
 | Grant enforcement | Broker | Implemented | `test_tool_registry.py` (UNAUTHORIZED, revoked, expired, wildcard) |
 | Resource-scope enforcement | Broker | Implemented | `test_tool_registry.py` (read/write direction, batch, empty list, real `Grant`) |
+| Argument snapshot | Broker | Implemented | `test_review_regressions.py::test_nested_arguments_cannot_change_after_authorization` |
+| Immutable schema tree | Registry | Implemented | `test_review_regressions.py` (export, constructor, stored tree) |
+| Result revalidation | Broker / result | Implemented | `test_review_regressions.py` (validated copy, tampered result) |
+| Unresolved `$ref` containment | Broker | Implemented | `test_review_regressions.py::test_unresolved_reference_returns_schema_unavailable` |
 | Fail-closed unknown tool | Broker | Implemented | `test_tool_registry.py::test_unknown_tool_is_reported_without_running_anything` |
 | Handler exception containment | Broker | Implemented | `test_tool_registry.py::test_handler_exception_becomes_a_failed_result_and_host_survives` |
 | Output truncation | Result contract | Implemented | `test_tool_result.py` (12 cases) |
@@ -388,17 +402,19 @@ python -m pytest tests/macp/unit/ -q
 Result:
 
 ```text
-670 passed, 26 skipped in 14.69s
+703 passed, 29 skipped in 16.97s
 ```
 
-The 26 skips are all `test_reference_bootstrap.py` PowerShell cases on a host without `pwsh`; none relate to the sandbox or tool layer.
+The skips are 26 PowerShell-only `test_reference_bootstrap.py` cases plus 3
+Windows-only device-semantics cases; none is a passing isolation check.
 
 Targeted suites:
 
 ```text
-tests/macp/unit/test_path_policy.py     50 passed
-tests/macp/unit/test_tool_registry.py   42 passed
-tests/macp/unit/test_tool_result.py     12 passed
+tests/macp/unit/test_path_policy.py         50 passed
+tests/macp/unit/test_tool_registry.py       42 passed
+tests/macp/unit/test_tool_result.py         12 passed
+tests/macp/unit/test_review_regressions.py  33 passed, 3 skipped (Windows only)
 ```
 
 Docker feasibility:

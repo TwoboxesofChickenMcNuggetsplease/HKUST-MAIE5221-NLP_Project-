@@ -47,6 +47,54 @@ AvailabilityProbe = Callable[[], bool]
 
 _NAME_PATTERN = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,127}")
 
+#: Guards against a pathological schema tree exhausting the stack or memory
+#: during registration. JSON Schema documents are shallow in practice.
+_MAX_SCHEMA_DEPTH = 64
+
+
+def _freeze_json(value: Any, *, depth: int = 0) -> Any:
+    """Recursively copy a JSON value into an immutable structure.
+
+    ``MappingProxyType`` alone would protect only the outer object; a caller
+    could still mutate ``parameters["properties"]["path"]["enum"]``. Every
+    mapping becomes a proxy and every sequence becomes a tuple, so the stored
+    schema is read-only at every level.
+
+    Raises:
+        ToolRegistryError: If the value contains a non-JSON object or exceeds
+            the depth budget.
+    """
+
+    if depth > _MAX_SCHEMA_DEPTH:
+        raise ToolRegistryError("The parameter schema is nested too deeply.")
+    if isinstance(value, Mapping):
+        return MappingProxyType(
+            {str(key): _freeze_json(item, depth=depth + 1) for key, item in value.items()}
+        )
+    if isinstance(value, (list, tuple)):
+        return tuple(_freeze_json(item, depth=depth + 1) for item in value)
+    if value is None or isinstance(value, (str, int, float, bool)):
+        return value
+    raise ToolRegistryError(
+        "The parameter schema must contain only JSON values, "
+        f"not {type(value).__name__}."
+    )
+
+
+def _thaw_json(value: Any) -> Any:
+    """Return a fresh, mutable JSON copy of a frozen schema tree.
+
+    Consumers such as ``jsonschema`` and provider adapters expect ordinary
+    ``dict``/``list`` values. Handing them a fresh copy means adapting a schema
+    for a provider cannot write back into the registry.
+    """
+
+    if isinstance(value, Mapping):
+        return {key: _thaw_json(item) for key, item in value.items()}
+    if isinstance(value, tuple):
+        return [_thaw_json(item) for item in value]
+    return value
+
 
 class ToolRegistryError(ValueError):
     """Raised for programmer errors in tool registration, never for requests.
@@ -105,13 +153,40 @@ class ToolDefinition:
             raise ToolRegistryError(
                 f"Tool {self.name!r} parameters must be a JSON Schema mapping."
             )
-        schema = dict(self.parameters)
+        # Work on a private, mutable copy, then store an immutable tree. The
+        # caller's mapping is never retained, so later edits to it cannot alter
+        # validation or the exported schema.
+        schema = _thaw_json(self.parameters)
         if schema and schema.get("type", "object") != "object":
             raise ToolRegistryError(
                 f"Tool {self.name!r} parameters must describe a JSON object."
             )
+        self._check_schema_is_well_formed(schema)
         self._check_resource_declaration(schema)
-        object.__setattr__(self, "parameters", MappingProxyType(schema))
+        object.__setattr__(self, "parameters", _freeze_json(schema))
+
+    def _check_schema_is_well_formed(self, schema: dict[str, Any]) -> None:
+        """Reject a schema that a JSON Schema implementation cannot load.
+
+        Only the metalanguage is checked here. An unresolvable ``$ref`` is not
+        detected until validation, so the broker additionally contains every
+        reference failure at dispatch time. If ``jsonschema`` is not installed,
+        registration proceeds and dispatch fails closed with
+        ``SCHEMA_UNAVAILABLE``.
+        """
+
+        if not schema:
+            return
+        try:
+            import jsonschema
+        except ImportError:
+            return
+        try:
+            jsonschema.validators.validator_for(schema).check_schema(schema)
+        except Exception as exc:  # any load failure is a schema defect
+            raise ToolRegistryError(
+                f"Tool {self.name!r} has an invalid parameter schema: {exc}"
+            ) from exc
 
     def _check_resource_declaration(self, schema: dict[str, Any]) -> None:
         """Reject a resource declaration the broker could not enforce.
@@ -146,19 +221,30 @@ class ToolDefinition:
                 "required so the broker can enforce its resource scope."
             )
 
+    def parameter_schema(self) -> dict[str, Any]:
+        """Return a fresh, mutable copy of the stored parameter schema.
+
+        The registry keeps an immutable tree, so every consumer that needs a
+        plain ``dict`` (the broker's validator, a provider adapter) gets its
+        own copy. Mutating the result cannot affect validation.
+        """
+
+        return _thaw_json(self.parameters)
+
     def as_tool_schema(self) -> dict[str, Any]:
         """Return the provider-facing function schema.
 
-        The returned dict is a fresh copy; mutating it does not affect the
+        The returned dict is a deep copy; mutating it does not affect the
         registry. This is the shape expected by OpenAI-style ``tools=[...]``
         payloads and by ``macp.contracts.decisions`` when validating tool
         arguments.
         """
 
+        parameters = self.parameter_schema()
         return {
             "name": self.name,
             "description": self.description,
-            "parameters": dict(self.parameters) or {"type": "object", "properties": {}},
+            "parameters": parameters or {"type": "object", "properties": {}},
         }
 
     def to_json_schema(self) -> dict[str, Any]:
