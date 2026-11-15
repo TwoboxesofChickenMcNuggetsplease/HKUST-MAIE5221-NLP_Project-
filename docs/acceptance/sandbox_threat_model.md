@@ -370,6 +370,14 @@ Model-generated code is treated as **untrusted and potentially adversarial**. It
 | Grant enforcement | Broker | Implemented | `test_tool_registry.py` (UNAUTHORIZED, revoked, expired, wildcard) |
 | Resource-scope enforcement | Broker | Implemented | `test_tool_registry.py` (read/write direction, batch, empty list, real `Grant`) |
 | Authority read-failure denial | Broker | Implemented | `test_review_regressions.py` (mapping/object × revocation/expiry) |
+| Authority evaluation containment | Broker | Implemented | `test_authority_hardening.py` (descriptor, vocabulary, iteration, offset) |
+| Mixed resource batch refused | Broker | Implemented | `test_authority_hardening.py` (object/number/null/array members) |
+| Rendering failure containment | Broker | Implemented | `test_authority_hardening.py` (`repr`, exception `str`) |
+| Truncation evidence preserved | Result | Implemented | `test_authority_hardening.py` (copy and broker routes) |
+| Expiry recheck before effects | Broker | Implemented | `test_authority_hardening.py` (grant lapses during probe) |
+| Async callables rejected | Registry / broker | Implemented | `test_authority_hardening.py` (registration and runtime) |
+| Operation-id length precheck | Broker | Implemented | `test_authority_hardening.py` (257 before effects) |
+| Non-finite number rejection | Broker | Implemented | `test_authority_hardening.py` (NaN/±Inf, nested) |
 | Argument snapshot | Broker | Implemented | `test_review_regressions.py::test_nested_arguments_cannot_change_after_authorization` |
 | Immutable schema tree | Registry | Implemented | `test_review_regressions.py` (export, constructor, stored tree) |
 | Result revalidation | Broker / result | Implemented | `test_review_regressions.py` (validated copy, tampered result) |
@@ -408,7 +416,7 @@ python -m pytest tests/macp/unit/ -q
 Result:
 
 ```text
-708 passed, 29 skipped in 17.08s
+754 passed, 29 skipped in 18.02s
 ```
 
 The skips are 26 PowerShell-only `test_reference_bootstrap.py` cases plus 3
@@ -421,6 +429,7 @@ tests/macp/unit/test_path_policy.py         50 passed
 tests/macp/unit/test_tool_registry.py       42 passed
 tests/macp/unit/test_tool_result.py         12 passed
 tests/macp/unit/test_review_regressions.py  38 passed, 3 skipped (Windows only)
+tests/macp/unit/test_authority_hardening.py 46 passed
 ```
 
 Docker feasibility:

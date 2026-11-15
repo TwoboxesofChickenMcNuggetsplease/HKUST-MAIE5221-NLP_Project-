@@ -44,12 +44,18 @@ Rules for B:
 from macp.tools import ToolBroker
 
 result = broker.dispatch(
-    operation_id=decision.operation_id,   # host-minted, stable
-    tool_name=decision.tool_name,         # exact name, no fuzzy matching
-    params=decision.arguments,            # mapping or None
-    grant=current_grant,                  # A's Grant or a compatible object
+    operation_id=host_operation_id,                          # host-minted, not model-supplied
+    tool_name=decision.args.tool_name,                       # exact name, no fuzzy matching
+    params=decision.args.arguments.model_dump(mode="json"),  # frozen proposal -> plain dict
+    grant=current_grant,                                     # A's Grant or compatible object
 )
 ```
+
+`CallToolDecision` has no top-level `operation_id`, `tool_name`, or
+`arguments`. The tool fields live under `args`, and `args.arguments` is a
+frozen `ModelProposal`, which the broker rejects as a non-`Mapping` if passed
+directly. Project it with `model_dump(mode="json")` as shown; the operation id
+is minted by the host and is not part of the model proposal.
 
 `dispatch` is synchronous and **never raises** for request-level problems. It
 returns a `ToolResult` in every case, including an unknown tool, a denied
@@ -313,6 +319,18 @@ metadata. The broker distinguishes three cases:
 
 This applies to both mapping-style and attribute-style grants. A failing grant
 adapter therefore cannot silently become an active grant.
+
+### 8.4 Argument and lifecycle rules B must expect
+
+| Rule | Result |
+| --- | --- |
+| Non-finite float anywhere in `params` (NaN, ±Infinity) | `INVALID_PARAMS`, before the handler |
+| Resource batch containing a non-string member | `UNAUTHORIZED` for the whole call; the array is never narrowed |
+| Async handler or availability probe registered | `ToolRegistryError` at registration |
+| Handler returns an awaitable | `HANDLER_ERROR`; the coroutine is closed |
+| Probe returns an awaitable | Tool reported unavailable |
+| `operation_id` longer than 256 characters | `INVALID_OPERATION`, before any lookup or effect |
+| Grant expires during the availability probe | `UNAUTHORIZED`, handler not started |
 
 ## 9. Not in this contract yet
 

@@ -14,10 +14,17 @@ can tell "no output" from "output suppressed".
 
 from __future__ import annotations
 
+import re
 from collections.abc import Mapping
 from typing import Any
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    field_validator,
+    model_validator,
+)
 
 __all__ = ["MAX_SAFE_SUMMARY_CHARS", "MAX_STREAM_CHARS", "ToolResult"]
 
@@ -32,17 +39,53 @@ MAX_SAFE_SUMMARY_CHARS = 1000
 
 TRUNCATION_TEMPLATE = "\n...[truncated: showing {shown} of {total} characters]"
 
+#: Recognises a marker this module produced. Used to keep revalidation
+#: idempotent: a 4,000-character prefix that already carries "showing 4000 of
+#: 100000" must not be re-truncated into "showing 4000 of 4050", which would
+#: destroy the original-size evidence.
+_TRUNCATION_PATTERN = re.compile(
+    r"\n\.\.\.\[truncated: showing (\d+) of (\d+) characters\]$"
+)
 
-def _truncate(value: str, limit: int) -> str:
-    """Return ``value`` capped at ``limit`` characters plus a marker.
+#: ``len(marker)`` for the largest possible total. Bounds the accepted
+#: already-truncated shape so a marker cannot be used to smuggle extra bytes.
+_MARKER_HEADROOM = len(
+    TRUNCATION_TEMPLATE.format(shown=10**9, total=10**9)
+) + 64
 
-    Truncation is by Unicode code point rather than byte, so a multi-byte
-    character is never split. The marker is appended after the cut and is not
-    counted against ``limit``; callers that need a hard byte ceiling must
-    enforce it at the collector.
+
+def _is_already_truncated(value: str, limit: int) -> bool:
+    """Whether ``value`` has exactly the shape this module emits.
+
+    Accepts only a marker with the expected ``shown`` value, a ``total`` at
+    least as large as ``shown``, and a total length of ``limit`` plus the
+    marker itself. Anything else is treated as fresh oversized text and is
+    truncated again, so a forged marker cannot carry more than the cap.
+    """
+
+    match = _TRUNCATION_PATTERN.search(value)
+    if match is None:
+        return False
+    shown, total = int(match.group(1)), int(match.group(2))
+    if shown != limit or total < shown:
+        return False
+    marker = match.group(0)
+    if len(marker) > _MARKER_HEADROOM:
+        return False
+    return len(value) == limit + len(marker)
+
+
+def _apply_bounds(value: str, limit: int) -> str:
+    """Cap ``value`` at ``limit`` characters, idempotently.
+
+    A value that already carries a valid marker is returned unchanged, which
+    preserves the original total across copies. Truncation is by Unicode code
+    point, so a multi-byte character is never split.
     """
 
     if len(value) <= limit:
+        return value
+    if _is_already_truncated(value, limit):
         return value
     marker = TRUNCATION_TEMPLATE.format(shown=limit, total=len(value))
     return value[:limit] + marker
@@ -96,31 +139,28 @@ class ToolResult(BaseModel):
     artifact_ids: tuple[str, ...] = ()
     safe_summary: str = ""
 
-    @field_validator("stdout", "stderr", mode="after")
-    @classmethod
-    def _cap_stream(cls, value: str | None) -> str | None:
-        """Truncate captured output before it can be stored or prompted.
+    @model_validator(mode="after")
+    def _apply_output_bounds(self) -> ToolResult:
+        """Cap every prompt-facing text field before the object is used.
 
-        Runs after type validation, so ``value`` is always ``str`` or ``None``.
-        The cap applies per field, not to their sum, because each stream is
-        rendered in its own prompt section.
+        Runs as a model validator rather than a field validator so the three
+        fields share one rule and so revalidation of an already-truncated value
+        is idempotent. ``object.__setattr__`` is required because the model is
+        frozen; this is the only place the validator mutates it.
         """
 
-        if value is None:
-            return None
-        return _truncate(value, MAX_STREAM_CHARS)
-
-    @field_validator("safe_summary", mode="after")
-    @classmethod
-    def _cap_summary(cls, value: str) -> str:
-        """Keep the prompt-facing summary short.
-
-        A summary longer than :data:`MAX_SAFE_SUMMARY_CHARS` is almost always
-        pasted model output, which belongs in ``stdout`` where it is already
-        capped and clearly labelled as untrusted.
-        """
-
-        return _truncate(value, MAX_SAFE_SUMMARY_CHARS)
+        for field_name, limit in (
+            ("stdout", MAX_STREAM_CHARS),
+            ("stderr", MAX_STREAM_CHARS),
+            ("safe_summary", MAX_SAFE_SUMMARY_CHARS),
+        ):
+            value = getattr(self, field_name)
+            if value is None:
+                continue
+            bounded = _apply_bounds(value, limit)
+            if bounded != value:
+                object.__setattr__(self, field_name, bounded)
+        return self
 
     @field_validator("artifact_ids", mode="after")
     @classmethod

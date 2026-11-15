@@ -43,6 +43,8 @@ resource envelope has one owner, but it does not start a container.
 
 from __future__ import annotations
 
+import inspect
+import math
 import time
 from collections.abc import Mapping, Sequence
 from datetime import datetime, timedelta, timezone
@@ -72,6 +74,10 @@ class ToolErrorCode:
 #: has to be constructible, but the placeholder makes the defect visible to the
 #: evaluator instead of silently minting a plausible identifier.
 _PLACEHOLDER_OPERATION_ID = "operation_unassigned"
+
+#: ``ToolResult.operation_id`` caps at 256 characters. Validating here avoids
+#: running a handler and only then failing to build the result.
+_MAX_OPERATION_ID_LENGTH = 256
 
 #: Bounds for the argument snapshot. They stop a hostile or broken caller from
 #: turning a recursive copy into a denial of service.
@@ -114,7 +120,17 @@ def _snapshot_params(
     if depth > _MAX_PARAM_DEPTH:
         raise _ParamSnapshotError("The argument tree is nested too deeply.")
 
-    if value is None or isinstance(value, (str, bool, int, float)):
+    if isinstance(value, float):
+        # JSON has no NaN or Infinity, and jsonschema accepts NaN against
+        # numeric bounds because both ordered comparisons are false. Rejecting
+        # here keeps a direct mapping caller from bypassing declared bounds or
+        # poisoning downstream arithmetic and serialisation.
+        if not math.isfinite(value):
+            raise _ParamSnapshotError(
+                "Non-finite numbers are not valid JSON arguments."
+            )
+        return value
+    if value is None or isinstance(value, (str, bool, int)):
         return value
     if isinstance(value, Mapping):
         snapshot: dict[str, Any] = {}
@@ -135,44 +151,74 @@ def _snapshot_params(
     )
 
 
-def _read_optional_field(source: Any, name: str) -> tuple[Any, bool]:
-    """Read an optional grant field, distinguishing absent from unreadable.
+class _AuthorityError(Exception):
+    """An authority value exists but cannot be read or evaluated.
 
-    Returns ``(value, readable)``:
-
-    * ``(None, True)`` — the field is genuinely absent, which is legitimate for
-      optional fields such as ``expires_at`` on a test double;
-    * ``(value, True)`` — the field is present and readable;
-    * ``(None, False)`` — the field is present but its mapping or property
-      raised. Authority cannot be established, so every caller must deny. This
-      is deliberately different from "absent": treating an unreadable
-      revocation or expiry state as ``None`` would silently fail open.
-
-    Supports both ``Grant`` (a Pydantic model) and mapping-style grants, without
-    importing either. ``KeyError`` and ``AttributeError`` mean "absent"; any
-    other exception means "unreadable".
+    Every caller translates this into a denial. It never escapes ``dispatch``.
     """
 
-    try:
-        if isinstance(source, Mapping):
-            try:
-                return source[name], True
-            except KeyError:
-                return None, True
+
+_ABSENT = object()
+
+
+def _read_optional_field(source: Any, name: str) -> Any:
+    """Read an optional grant field, distinguishing absent from unreadable.
+
+    Returns the value, or the ``_ABSENT`` sentinel when the field is genuinely
+    not provided. Raises :class:`_AuthorityError` when the field exists but
+    cannot be read, so a failing adapter denies instead of failing open.
+
+    ``getattr`` alone cannot make that distinction: it raises ``AttributeError``
+    both when an attribute is missing and when a declared ``@property`` raises
+    one internally. ``inspect.getattr_static`` checks for the attribute's
+    existence *without invoking its getter*, so a present descriptor that
+    raises is classified as unreadable. Objects that synthesise fields through
+    ``__getattr__`` are invisible to ``getattr_static``; for those the getter
+    result is authoritative, and an ``AttributeError`` from it means absent.
+
+    A mapping ``KeyError`` means absent; any other exception means unreadable.
+    """
+
+    if isinstance(source, Mapping):
         try:
-            return getattr(source, name), True
-        except AttributeError:
-            return None, True
-    except Exception:  # noqa: BLE001 - an accessor failure must not crash dispatch
-        return None, False
+            return source[name]
+        except KeyError:
+            return _ABSENT
+        except Exception as exc:  # unreadable, not absent
+            raise _AuthorityError(f"{name} is unreadable") from exc
+
+    try:
+        inspect.getattr_static(source, name)
+        declared = True
+    except AttributeError:
+        declared = False
+    except Exception as exc:  # cannot classify, so deny
+        raise _AuthorityError(f"{name} cannot be inspected") from exc
+
+    try:
+        return getattr(source, name)
+    except AttributeError as exc:
+        if declared:
+            # A declared property raised AttributeError inside its getter. The
+            # field exists; its value is unknown, which is a denial.
+            raise _AuthorityError(f"{name} is unreadable") from exc
+        return _ABSENT
+    except Exception as exc:  # unreadable, not absent
+        raise _AuthorityError(f"{name} is unreadable") from exc
 
 
 def _as_name_set(value: Any) -> frozenset[str] | None:
     """Coerce a grant field into a set of names, or ``None`` if unusable.
 
-    ``None`` means "this field carries no usable authority information", which
-    the caller must treat as a denial. A bare string is accepted as a
-    single-element set because several grant shapes store one scope.
+    ``None`` means the field carries no usable authority information. A bare
+    string is a single-element set because several grant shapes store one
+    scope.
+
+    Raises:
+        _AuthorityError: If the value is iterable but its iteration fails, or
+            if it contains a member that is not a string. Silently dropping
+            unsupported members would authorise a subset of what the caller
+            asked for — the mixed-batch gap this guards against.
     """
 
     if value is None:
@@ -181,36 +227,37 @@ def _as_name_set(value: Any) -> frozenset[str] | None:
         return frozenset({value})
     if isinstance(value, (bytes, bytearray)):
         return None
-    if not isinstance(value, Sequence) and not isinstance(value, (set, frozenset)):
+    if not isinstance(value, (Sequence, set, frozenset)):
         return None
     try:
-        names = frozenset(str(item) for item in value if isinstance(item, str))
-    except TypeError:
-        return None
-    return names
+        items = list(value)
+    except Exception as exc:  # iteration failure is a denial
+        raise _AuthorityError("scope cannot be iterated") from exc
+    names: set[str] = set()
+    for item in items:
+        if not isinstance(item, str):
+            raise _AuthorityError("scope contains a non-string member")
+        names.add(item)
+    return frozenset(names)
 
 
-def _grant_tool_scope(grant: Any) -> tuple[frozenset[str] | None, bool]:
+def _grant_tool_scope(grant: Any) -> frozenset[str] | None:
     """Extract the tool names or capability tags a grant authorises.
 
-    Returns ``(scope, readable)``. ``readable=False`` means a candidate field
-    exists but raised while being read, so the grant cannot be evaluated and
-    the caller must deny. A ``None`` scope with ``readable=True`` means no field
-    carried usable authority (also a denial, but for a different reason).
-
-    Checked in priority order. The first field that exists and is usable wins;
+    Checked in priority order. The first field that is present and usable wins;
     later aliases exist only for compatibility with other members' in-flight
-    contract drafts.
+    contract drafts. A present field that cannot be read raises
+    :class:`_AuthorityError` instead of falling through to a broader alias.
     """
 
     for field_name in ("allowed_tools", "tool_capabilities", "tools", "capabilities"):
-        value, readable = _read_optional_field(grant, field_name)
-        if not readable:
-            return None, False
+        value = _read_optional_field(grant, field_name)
+        if value is _ABSENT:
+            continue
         names = _as_name_set(value)
         if names is not None:
-            return names, True
-    return None, True
+            return names
+    return None
 
 
 def _is_expired(expires_at: Any) -> bool:
@@ -218,20 +265,31 @@ def _is_expired(expires_at: Any) -> bool:
 
     ``None`` means the grant has no expiry (legitimate for test doubles).
     Ambiguity is treated as expiry: a non-datetime value, or a datetime without
-    an explicit UTC offset, cannot be compared safely, so the grant is refused.
-    This mirrors the strictness of ``macp.contracts.domain.Grant``, which
-    requires ``expires_at`` to be an explicit UTC timestamp.
+    an explicit UTC offset, cannot be compared safely. This mirrors the
+    strictness of ``macp.contracts.domain.Grant``, which requires ``expires_at``
+    to be an explicit UTC timestamp.
+
+    Raises:
+        _AuthorityError: If ``utcoffset`` or the comparison raises, so the value
+            cannot be evaluated and the grant must be refused.
     """
 
     if expires_at is None:
         return False
     if not isinstance(expires_at, datetime):
         return True
-    if expires_at.tzinfo is None or expires_at.utcoffset() != timedelta(0):
+    try:
+        offset = expires_at.utcoffset()
+    except Exception as exc:  # unevaluable expiry is a denial
+        raise _AuthorityError("expiry offset is unreadable") from exc
+    if expires_at.tzinfo is None or offset != timedelta(0):
         return True
-    # ``timezone.utc`` rather than ``datetime.UTC``: the latter is 3.11+ only
-    # and the distribution still declares support for 3.10.
-    return datetime.now(timezone.utc) >= expires_at  # noqa: UP017
+    try:
+        # ``timezone.utc`` rather than ``datetime.UTC``: the latter is 3.11+
+        # only and the distribution still declares support for 3.10.
+        return datetime.now(timezone.utc) >= expires_at  # noqa: UP017
+    except Exception as exc:  # unevaluable expiry is a denial
+        raise _AuthorityError("expiry cannot be compared") from exc
 
 
 def _grant_permits(grant: Any, definition: ToolDefinition) -> bool:
@@ -244,74 +302,99 @@ def _grant_permits(grant: Any, definition: ToolDefinition) -> bool:
 
     This is only the *tool-level* check. A tool that touches resources is
     additionally constrained by :func:`_resources_permitted`.
+
+    The whole evaluation is wrapped: a value can read successfully and still
+    fail to be evaluated (an iterable scope that raises mid-iteration, a
+    datetime whose ``utcoffset`` raises). Any such failure denies, and never
+    escapes to the caller.
     """
+
+    try:
+        return _grant_permits_unchecked(grant, definition)
+    except Exception:  # noqa: BLE001 - authority evaluation must not escape
+        return False
+
+
+def _grant_permits_unchecked(grant: Any, definition: ToolDefinition) -> bool:
+    """Evaluate tool authority without a safety net; callers use the wrapper."""
 
     if grant is None:
         return False
 
     # Revocation and expiry are authority fields, not optional metadata. A
     # genuine absence keeps the documented behaviour (not revoked, no expiry),
-    # but an unreadable value must deny: otherwise a failing adapter silently
-    # turns into an active grant.
-    revocation_state, revocation_readable = _read_optional_field(
-        grant, "revocation_state"
-    )
-    if not revocation_readable or revocation_state == "revoked":
+    # but an unreadable or unrecognised value must deny.
+    revocation_state = _read_optional_field(grant, "revocation_state")
+    if revocation_state is not _ABSENT:
+        if revocation_state == "revoked":
+            return False
+        if revocation_state != "active":
+            # Present but outside the supported vocabulary. Do not repair it
+            # by case folding; an unknown state cannot establish authority.
+            return False
+
+    expires_at = _read_optional_field(grant, "expires_at")
+    if expires_at is not _ABSENT and _is_expired(expires_at):
         return False
 
-    expires_at, expiry_readable = _read_optional_field(grant, "expires_at")
-    if not expiry_readable or _is_expired(expires_at):
-        return False
-
-    scope, scope_readable = _grant_tool_scope(grant)
-    if not scope_readable or not scope:
+    scope = _grant_tool_scope(grant)
+    if not scope:
         return False
     if definition.name in scope:
         return True
     return definition.capability is not None and definition.capability in scope
 
 
-def _grant_resource_scope(
-    grant: Any, access: str
-) -> tuple[frozenset[str] | None, bool]:
+def _grant_resource_scope(grant: Any, access: str) -> frozenset[str] | None:
     """Return the grant's readable or writable resource identifiers.
 
-    Returns ``(scope, readable)``. ``readable=False`` means the field exists but
-    raised, so the caller must deny rather than treat it as an empty scope.
-    ``None`` or an empty set with ``readable=True`` also means "no usable
-    resource authority for this direction".
+    ``None`` or an empty set means the grant carries no usable resource
+    authority for that direction, which callers must treat as a denial. A
+    present field that cannot be read raises :class:`_AuthorityError`.
     """
 
     field_name = "writable_resources" if access == "write" else "readable_resources"
-    value, readable = _read_optional_field(grant, field_name)
-    if not readable:
-        return None, False
-    return _as_name_set(value), True
+    value = _read_optional_field(grant, field_name)
+    if value is _ABSENT:
+        return None
+    return _as_name_set(value)
+
+
+_UNSUPPORTED = object()
 
 
 def _requested_resources(
     definition: ToolDefinition,
     params: Mapping[str, Any],
-) -> frozenset[str] | None:
+) -> Any:
     """Extract the resource identifiers a call intends to touch.
 
-    ``None`` means the tool declares no resource parameter, so there is nothing
-    to check beyond tool-level authority. An empty set means the tool *does*
-    declare resources but the call supplied none (or supplied non-string
-    values); that is a denial, not a vacuous pass.
+    Returns:
+
+    * ``None`` — the tool declares no resource parameter;
+    * a ``frozenset`` of ids — every member is a string;
+    * ``_UNSUPPORTED`` — the value is missing, not an array, or contains a
+      member that is not a string.
+
+    A partially understood batch is never narrowed: the handler would receive
+    the full array while only the string members were authorised. The whole
+    request is refused instead.
     """
 
     name = definition.resource_parameter
     if name is None:
         return None
     raw = params.get(name)
-    if raw is None:
-        return frozenset()
     if isinstance(raw, str):
         return frozenset({raw})
-    if isinstance(raw, (list, tuple, set, frozenset)):
-        return frozenset(item for item in raw if isinstance(item, str))
-    return frozenset()
+    if not isinstance(raw, (list, tuple, set, frozenset)):
+        return _UNSUPPORTED
+    ids: set[str] = set()
+    for item in raw:
+        if not isinstance(item, str):
+            return _UNSUPPORTED
+        ids.add(item)
+    return frozenset(ids)
 
 
 def _resources_permitted(
@@ -325,17 +408,58 @@ def _resources_permitted(
     ``resource_a`` cannot write it, and write authority does not imply read
     authority. Both sets must be checked against the direction the tool
     declares.
+
+    Like the tool-level check, the whole evaluation is wrapped so an adapter
+    failure denies instead of escaping.
     """
 
+    try:
+        return _resources_permitted_unchecked(grant, definition, params)
+    except Exception:  # noqa: BLE001 - authority evaluation must not escape
+        return False
+
+
+def _resources_permitted_unchecked(
+    grant: Any,
+    definition: ToolDefinition,
+    params: Mapping[str, Any],
+) -> bool:
     requested = _requested_resources(definition, params)
     if requested is None:
         return True
-    if not requested:
+    if requested is _UNSUPPORTED or not requested:
         return False
-    allowed, readable = _grant_resource_scope(grant, definition.resource_access)
-    if not readable or not allowed:
+    allowed = _grant_resource_scope(grant, definition.resource_access)
+    if not allowed:
         return False
     return requested <= allowed
+
+
+def _close_awaitable(value: Any) -> None:
+    """Close a coroutine returned where a plain value was required.
+
+    Closing avoids ``RuntimeWarning: coroutine was never awaited`` and releases
+    the frame. Cleanup failures are ignored: the caller already treats the
+    result as invalid.
+    """
+
+    close = getattr(value, "close", None)
+    if callable(close):
+        try:
+            close()
+        except Exception:  # noqa: BLE001, S110 - best-effort cleanup
+            pass
+
+
+def _safe_exception_text(exc: BaseException) -> str:
+    """Format an exception without trusting its ``__str__``."""
+
+    try:
+        name = type(exc).__name__
+        message = str(exc)
+    except Exception:  # noqa: BLE001 - a hostile __str__ must not escape
+        return "<unrenderable exception>"
+    return f"{name}: {message}" if message else name
 
 
 class ToolBroker:
@@ -408,7 +532,11 @@ class ToolBroker:
 
         started = time.perf_counter()
 
-        if not isinstance(operation_id, str) or not operation_id.strip():
+        if (
+            not isinstance(operation_id, str)
+            or not operation_id.strip()
+            or len(operation_id) > _MAX_OPERATION_ID_LENGTH
+        ):
             return ToolResult(
                 operation_id=_PLACEHOLDER_OPERATION_ID,
                 ok=False,
@@ -480,6 +608,18 @@ class ToolBroker:
                 started,
             )
 
+        # Re-check immediately before starting work, after the possibly slow
+        # availability probe. A grant can expire while prerequisites are being
+        # checked; this is admission of not-yet-started work, not interruption
+        # of a running handler.
+        if not _grant_permits(grant, definition):
+            return self._refuse(
+                operation_id,
+                ToolErrorCode.UNAUTHORIZED,
+                "The current grant is no longer valid.",
+                started,
+            )
+
         try:
             value = handler(**normalised_params)
         except Exception as exc:  # noqa: BLE001 - a tool must not crash the host
@@ -487,7 +627,7 @@ class ToolBroker:
                 operation_id=operation_id,
                 ok=False,
                 error_code=ToolErrorCode.HANDLER_ERROR,
-                stderr=f"{type(exc).__name__}: {exc}",
+                stderr=_safe_exception_text(exc),
                 timed_out=False,
                 duration_ms=self._elapsed_ms(started),
                 safe_summary=f"Tool {tool_name!r} raised inside its handler.",
@@ -591,7 +731,39 @@ class ToolBroker:
         that need to report artifacts or a non-zero exit code) or any other
         value, which is treated as successful stdout. The operation id is
         always taken from the broker so a handler cannot forge one.
+
+        Rendering happens inside a failure boundary. ``repr`` (and anything
+        else that inspects a hostile return object) can raise, and that must
+        become a failed result rather than an exception out of ``dispatch``.
         """
+
+        try:
+            return self._normalise_value(
+                operation_id=operation_id,
+                tool_name=tool_name,
+                value=value,
+                duration_ms=duration_ms,
+            )
+        except Exception:  # noqa: BLE001 - rendering must not escape
+            return ToolResult(
+                operation_id=operation_id,
+                ok=False,
+                error_code=ToolErrorCode.HANDLER_ERROR,
+                duration_ms=duration_ms,
+                safe_summary=(
+                    f"Tool {tool_name!r} returned an unrenderable value."
+                ),
+            )
+
+    def _normalise_value(
+        self,
+        *,
+        operation_id: str,
+        tool_name: str,
+        value: Any,
+        duration_ms: int,
+    ) -> ToolResult:
+        """Convert one handler return value; callers wrap failures."""
 
         if isinstance(value, ToolResult):
             # Rebuild through validation. ``isinstance`` proves the type, not
@@ -614,6 +786,22 @@ class ToolBroker:
                         f"Tool {tool_name!r} returned an invalid result."
                     ),
                 )
+
+        if inspect.isawaitable(value):
+            # A coroutine is not a result. Treating its repr as stdout would
+            # report success for work that never ran.
+            _close_awaitable(value)
+            return ToolResult(
+                operation_id=operation_id,
+                ok=False,
+                error_code=ToolErrorCode.HANDLER_ERROR,
+                duration_ms=duration_ms,
+                safe_summary=(
+                    f"Tool {tool_name!r} returned an awaitable; "
+                    "the broker is synchronous."
+                ),
+            )
+
         if value is None:
             return ToolResult(
                 operation_id=operation_id,
@@ -622,7 +810,21 @@ class ToolBroker:
                 duration_ms=duration_ms,
                 safe_summary=f"Tool {tool_name!r} completed without output.",
             )
-        text = value if isinstance(value, str) else repr(value)
+        if isinstance(value, str):
+            text = value
+        else:
+            try:
+                text = repr(value)
+            except Exception:  # noqa: BLE001 - a hostile repr is a tool defect
+                return ToolResult(
+                    operation_id=operation_id,
+                    ok=False,
+                    error_code=ToolErrorCode.HANDLER_ERROR,
+                    duration_ms=duration_ms,
+                    safe_summary=(
+                        f"Tool {tool_name!r} returned an unrenderable value."
+                    ),
+                )
         return ToolResult(
             operation_id=operation_id,
             ok=True,

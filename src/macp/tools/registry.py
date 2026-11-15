@@ -22,6 +22,7 @@ never be confused with permission.
 
 from __future__ import annotations
 
+import inspect
 import re
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
@@ -94,6 +95,22 @@ def _thaw_json(value: Any) -> Any:
     if isinstance(value, tuple):
         return [_thaw_json(item) for item in value]
     return value
+
+
+def _close_awaitable(value: Any) -> None:
+    """Close a coroutine that was produced where a plain value was required.
+
+    Closing avoids a ``RuntimeWarning: coroutine was never awaited`` and
+    releases its frame. Failures are ignored: the caller already treats the
+    result as unavailable.
+    """
+
+    close = getattr(value, "close", None)
+    if callable(close):
+        try:
+            close()
+        except Exception:  # noqa: BLE001, S110 - best-effort cleanup
+            pass
 
 
 class ToolRegistryError(ValueError):
@@ -275,13 +292,25 @@ class RegisteredTool:
         A probe that raises is a broken prerequisite, not a licence to run.
         Failing closed here prevents a half-installed runtime from executing
         model-generated code on the host.
+
+        A probe that returns an awaitable is also treated as unavailable: this
+        registry is synchronous, ``bool(coroutine)`` is always true without
+        running the probe body, and silently accepting that would advertise a
+        tool whose prerequisite was never checked.
         """
 
         if self.availability_probe is None:
             return True
         try:
-            return bool(self.availability_probe())
+            result = self.availability_probe()
         except Exception:  # noqa: BLE001 - probes are third-party and untrusted
+            return False
+        if inspect.isawaitable(result):
+            _close_awaitable(result)
+            return False
+        try:
+            return bool(result)
+        except Exception:  # noqa: BLE001 - an unusable probe result is a denial
             return False
 
 
@@ -325,6 +354,22 @@ class ToolRegistry:
         if not callable(handler):
             raise ToolRegistryError(
                 f"Handler for tool {definition.name!r} must be callable."
+            )
+        # The broker is a synchronous boundary. An async callable would be
+        # invoked and its coroutine discarded, so the tool would report success
+        # without ever running. Reject it at registration, where the mistake is
+        # visible, instead of at dispatch.
+        if inspect.iscoroutinefunction(handler):
+            raise ToolRegistryError(
+                f"Handler for tool {definition.name!r} is async; "
+                "the broker is synchronous."
+            )
+        if availability_probe is not None and inspect.iscoroutinefunction(
+            availability_probe
+        ):
+            raise ToolRegistryError(
+                f"Availability probe for tool {definition.name!r} is async; "
+                "the broker is synchronous."
             )
         if definition.name in self._tools and not replace:
             raise ToolRegistryError(
