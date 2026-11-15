@@ -11,6 +11,7 @@ from __future__ import annotations
 import stat
 import sys
 import threading
+from collections.abc import Iterator, Mapping
 from pathlib import Path
 from typing import Any
 
@@ -543,6 +544,122 @@ def test_broken_grant_object_does_not_escape_dispatch() -> None:
 
     assert result.ok is False
     assert result.error_code == ToolErrorCode.UNAUTHORIZED
+
+
+class _ExplodingMapping(Mapping):
+    """A mapping grant where one authority field raises instead of returning."""
+
+    def __init__(self, data: dict[str, Any], field: str) -> None:
+        self._data = dict(data)
+        self._field = field
+
+    def __getitem__(self, key: str) -> Any:
+        if key == self._field:
+            raise RuntimeError(f"cannot read {key}")
+        return self._data[key]
+
+    def __iter__(self) -> Iterator[str]:
+        return iter(self._data)
+
+    def __len__(self) -> int:
+        return len(self._data)
+
+
+class _ExplodingAttributeGrant:
+    """An attribute-style grant where one authority field raises."""
+
+    def __init__(self, data: dict[str, Any], field: str) -> None:
+        self._data = dict(data)
+        self._field = field
+
+    def __getattr__(self, name: str) -> Any:
+        if name == self._field:
+            raise RuntimeError(f"cannot read {name}")
+        try:
+            return self._data[name]
+        except KeyError:
+            raise AttributeError(name) from None
+
+
+@pytest.mark.parametrize("form", ["mapping", "object"])
+@pytest.mark.parametrize("field", ["revocation_state", "expires_at"])
+def test_unreadable_authority_field_denies_execution(
+    form: str, field: str
+) -> None:
+    """An unreadable revocation or expiry state must not fail open.
+
+    A failed accessor used to collapse to ``None``, which the checks read as
+    "not revoked" and "no expiry", so the handler still ran. The broker must
+    deny and leave the handler untouched.
+    """
+
+    calls: list[str] = []
+
+    def handler(**_: Any) -> str:
+        calls.append("called")
+        return "ok"
+
+    registry = ToolRegistry()
+    registry.register(
+        ToolDefinition(
+            name="echo.value",
+            description="Echo a value.",
+            parameters={"type": "object", "properties": {}},
+        ),
+        handler,
+    )
+    broker = ToolBroker(registry)
+
+    data: dict[str, Any] = {"allowed_tools": ("echo.value",)}
+    if field == "revocation_state":
+        data["expires_at"] = None
+    else:
+        data["revocation_state"] = "active"
+
+    grant: Any
+    if form == "mapping":
+        grant = _ExplodingMapping(data, field)
+    else:
+        grant = _ExplodingAttributeGrant(data, field)
+
+    result = broker.dispatch(OPERATION_ID, "echo.value", {}, grant)
+
+    assert result.ok is False
+    assert result.error_code == ToolErrorCode.UNAUTHORIZED
+    assert calls == []
+
+
+def test_absent_optional_authority_fields_still_authorise() -> None:
+    """A grant that simply has no revocation/expiry fields keeps working.
+
+    This is the documented behaviour the fix must preserve: absence is not the
+    same as an unreadable value.
+    """
+
+    calls: list[str] = []
+
+    class MinimalGrant:
+        allowed_tools = ("echo.value",)
+
+    def handler(**_: Any) -> str:
+        calls.append("called")
+        return "ok"
+
+    registry = ToolRegistry()
+    registry.register(
+        ToolDefinition(
+            name="echo.value",
+            description="Echo a value.",
+            parameters={"type": "object", "properties": {}},
+        ),
+        handler,
+    )
+    broker = ToolBroker(registry)
+
+    result = broker.dispatch(OPERATION_ID, "echo.value", {}, MinimalGrant())
+
+    assert result.ok is True
+    assert calls == ["called"]
 
 
 def test_malformed_schema_is_rejected_at_registration() -> None:

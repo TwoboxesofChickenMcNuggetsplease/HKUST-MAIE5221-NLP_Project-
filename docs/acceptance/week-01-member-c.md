@@ -58,7 +58,7 @@ Environment: macOS 14 (darwin/arm64), Python 3.11 via conda env `macp311`,
 python -m pytest tests/macp/unit/ -q
 ```
 
-Result: **703 passed, 29 skipped**, exit code 0.
+Result: **708 passed, 29 skipped**, exit code 0.
 
 The skips are 26 `test_reference_bootstrap.py` cases that require PowerShell,
 which is unavailable on this host, plus 3 Windows-only device-semantics cases.
@@ -74,14 +74,14 @@ python -m pytest -q \
   tests/macp/unit/test_review_regressions.py
 ```
 
-Result: **137 passed, 3 skipped**, exit code 0.
+Result: **142 passed, 3 skipped**, exit code 0.
 
 | Module | Collected | Passed | Failed | Skipped |
 | --- | --- | --- | --- | --- |
 | `test_path_policy.py` | 50 | 50 | 0 | 0 |
 | `test_tool_registry.py` | 42 | 42 | 0 | 0 |
 | `test_tool_result.py` | 12 | 12 | 0 | 0 |
-| `test_review_regressions.py` | 36 | 33 | 0 | 3 |
+| `test_review_regressions.py` | 41 | 38 | 0 | 3 |
 
 ### 3.3 Lint
 
@@ -134,7 +134,7 @@ recorded as **not run**. No host fallback exists: `ToolBroker` returns
 | Record client/server availability and missing controls | Met | Threat model §1.3, §5.5 |
 | Docker version recorded with the prescribed command | Met | §3.4 above |
 | Schemas and results retained for B and D | Met | `tool_layer_interfaces.md` |
-| Review findings hardened with regression coverage | Met | `test_review_regressions.py` (33 passed, 3 Windows-only skips) |
+| Review findings hardened with regression coverage | Met | `test_review_regressions.py` (38 passed, 3 Windows-only skips) |
 
 ## 5. Not run and known gaps
 

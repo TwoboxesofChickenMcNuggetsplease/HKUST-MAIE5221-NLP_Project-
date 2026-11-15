@@ -135,24 +135,36 @@ def _snapshot_params(
     )
 
 
-def _read_field(source: Any, name: str, default: Any = None) -> Any:
-    """Read ``name`` from a mapping or an attribute-style grant.
+def _read_optional_field(source: Any, name: str) -> tuple[Any, bool]:
+    """Read an optional grant field, distinguishing absent from unreadable.
 
-    Supports both ``Grant`` (a Pydantic model) and the ``DummyGrant`` dataclass
-    used by tests, without importing either. Anything else is treated as
-    opaque and will fail closed at the caller.
+    Returns ``(value, readable)``:
 
-    A property or mapping implementation that raises is treated as "no value",
-    not as a reason to interrupt the host: the grant checks already fail closed
-    on a missing field.
+    * ``(None, True)`` — the field is genuinely absent, which is legitimate for
+      optional fields such as ``expires_at`` on a test double;
+    * ``(value, True)`` — the field is present and readable;
+    * ``(None, False)`` — the field is present but its mapping or property
+      raised. Authority cannot be established, so every caller must deny. This
+      is deliberately different from "absent": treating an unreadable
+      revocation or expiry state as ``None`` would silently fail open.
+
+    Supports both ``Grant`` (a Pydantic model) and mapping-style grants, without
+    importing either. ``KeyError`` and ``AttributeError`` mean "absent"; any
+    other exception means "unreadable".
     """
 
     try:
         if isinstance(source, Mapping):
-            return source.get(name, default)
-        return getattr(source, name, default)
-    except Exception:  # noqa: BLE001 - a broken grant must not crash dispatch
-        return default
+            try:
+                return source[name], True
+            except KeyError:
+                return None, True
+        try:
+            return getattr(source, name), True
+        except AttributeError:
+            return None, True
+    except Exception:  # noqa: BLE001 - an accessor failure must not crash dispatch
+        return None, False
 
 
 def _as_name_set(value: Any) -> frozenset[str] | None:
@@ -178,38 +190,39 @@ def _as_name_set(value: Any) -> frozenset[str] | None:
     return names
 
 
-def _grant_tool_scope(grant: Any) -> frozenset[str] | None:
-    """Extract the set of tool names or capability tags a grant authorises.
+def _grant_tool_scope(grant: Any) -> tuple[frozenset[str] | None, bool]:
+    """Extract the tool names or capability tags a grant authorises.
+
+    Returns ``(scope, readable)``. ``readable=False`` means a candidate field
+    exists but raised while being read, so the grant cannot be evaluated and
+    the caller must deny. A ``None`` scope with ``readable=True`` means no field
+    carried usable authority (also a denial, but for a different reason).
 
     Checked in priority order. The first field that exists and is usable wins;
     later aliases exist only for compatibility with other members' in-flight
-    contract drafts. If no field is usable the result is ``None`` (deny).
+    contract drafts.
     """
 
     for field_name in ("allowed_tools", "tool_capabilities", "tools", "capabilities"):
-        value = _read_field(grant, field_name, None)
+        value, readable = _read_optional_field(grant, field_name)
+        if not readable:
+            return None, False
         names = _as_name_set(value)
         if names is not None:
-            return names
-    return None
+            return names, True
+    return None, True
 
 
-def _grant_is_revoked(grant: Any) -> bool:
-    """Whether the grant has been explicitly revoked."""
+def _is_expired(expires_at: Any) -> bool:
+    """Whether a validity window has closed.
 
-    return _read_field(grant, "revocation_state", None) == "revoked"
-
-
-def _grant_is_expired(grant: Any) -> bool:
-    """Whether the grant's validity window has closed.
-
+    ``None`` means the grant has no expiry (legitimate for test doubles).
     Ambiguity is treated as expiry: a non-datetime value, or a datetime without
     an explicit UTC offset, cannot be compared safely, so the grant is refused.
     This mirrors the strictness of ``macp.contracts.domain.Grant``, which
     requires ``expires_at`` to be an explicit UTC timestamp.
     """
 
-    expires_at = _read_field(grant, "expires_at", None)
     if expires_at is None:
         return False
     if not isinstance(expires_at, datetime):
@@ -233,25 +246,47 @@ def _grant_permits(grant: Any, definition: ToolDefinition) -> bool:
     additionally constrained by :func:`_resources_permitted`.
     """
 
-    if grant is None or _grant_is_revoked(grant) or _grant_is_expired(grant):
+    if grant is None:
         return False
-    scope = _grant_tool_scope(grant)
-    if not scope:
+
+    # Revocation and expiry are authority fields, not optional metadata. A
+    # genuine absence keeps the documented behaviour (not revoked, no expiry),
+    # but an unreadable value must deny: otherwise a failing adapter silently
+    # turns into an active grant.
+    revocation_state, revocation_readable = _read_optional_field(
+        grant, "revocation_state"
+    )
+    if not revocation_readable or revocation_state == "revoked":
+        return False
+
+    expires_at, expiry_readable = _read_optional_field(grant, "expires_at")
+    if not expiry_readable or _is_expired(expires_at):
+        return False
+
+    scope, scope_readable = _grant_tool_scope(grant)
+    if not scope_readable or not scope:
         return False
     if definition.name in scope:
         return True
     return definition.capability is not None and definition.capability in scope
 
 
-def _grant_resource_scope(grant: Any, access: str) -> frozenset[str] | None:
+def _grant_resource_scope(
+    grant: Any, access: str
+) -> tuple[frozenset[str] | None, bool]:
     """Return the grant's readable or writable resource identifiers.
 
-    ``None`` or an empty set means the grant carries no usable resource
-    authority for that direction, which callers must treat as a denial.
+    Returns ``(scope, readable)``. ``readable=False`` means the field exists but
+    raised, so the caller must deny rather than treat it as an empty scope.
+    ``None`` or an empty set with ``readable=True`` also means "no usable
+    resource authority for this direction".
     """
 
     field_name = "writable_resources" if access == "write" else "readable_resources"
-    return _as_name_set(_read_field(grant, field_name, None))
+    value, readable = _read_optional_field(grant, field_name)
+    if not readable:
+        return None, False
+    return _as_name_set(value), True
 
 
 def _requested_resources(
@@ -297,8 +332,8 @@ def _resources_permitted(
         return True
     if not requested:
         return False
-    allowed = _grant_resource_scope(grant, definition.resource_access)
-    if not allowed:
+    allowed, readable = _grant_resource_scope(grant, definition.resource_access)
+    if not readable or not allowed:
         return False
     return requested <= allowed
 

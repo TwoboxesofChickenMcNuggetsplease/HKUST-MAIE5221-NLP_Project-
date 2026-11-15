@@ -102,7 +102,7 @@ Stable constants in `macp.tools.broker.ToolErrorCode`:
 | Code | When | Handler ran? | `exit_code` |
 | --- | --- | --- | --- |
 | `UNKNOWN_TOOL` | Name not in the registry | No | `None` |
-| `UNAUTHORIZED` | Tool or resource outside the grant | No | `None` |
+| `UNAUTHORIZED` | Tool or resource outside the grant, or a grant authority field that cannot be read | No | `None` |
 | `INVALID_PARAMS` | Arguments fail the JSON Schema | No | `None` |
 | `INVALID_OPERATION` | Missing or blank operation id | No | `None` |
 | `TOOL_UNAVAILABLE` | Runtime prerequisite missing | No | `None` |
@@ -299,6 +299,20 @@ a trust boundary.
 4000/1000 bounds. The broker rebuilds any handler-supplied result through
 validation, so a result whose fields were tampered with becomes
 `HANDLER_ERROR` rather than trusted evidence.
+
+### 8.3 Grant authority reads
+
+`revocation_state` and `expires_at` are authority fields, not optional
+metadata. The broker distinguishes three cases:
+
+| Case | Behaviour |
+| --- | --- |
+| Field genuinely absent | Documented default: not revoked, no expiry |
+| Field present and readable | Value is checked as usual |
+| Field present but the accessor raises | `UNAUTHORIZED`; the handler is not invoked and the exception does not escape `dispatch` |
+
+This applies to both mapping-style and attribute-style grants. A failing grant
+adapter therefore cannot silently become an active grant.
 
 ## 9. Not in this contract yet
 
