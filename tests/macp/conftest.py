@@ -39,10 +39,6 @@ def week02_no_network(monkeypatch):
 
 @pytest.fixture
 def workspace_demo(week02_no_network):
-    from types import SimpleNamespace
+    from macp.workspace.coder_demo import make_demo_case
 
-    from macp.workspace.coder_demo import make_demo_binding
-    from macp.workspace.teammates import TeammateRegistry
-
-    registry = TeammateRegistry()
-    return SimpleNamespace(registry=registry, binding=make_demo_binding(registry))
+    return make_demo_case()
