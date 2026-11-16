@@ -17,8 +17,9 @@ from uuid import UUID
 
 from pydantic import Field
 
-from macp.adapters.provider_usage import RequestIdentity
+from macp.adapters.provider_usage import RequestIdentity, TurnFailure
 from macp.agents.decisions import DecisionValidator
+from macp.agents.handoff import PublicationEvidence, ResultProposal, assemble_handoff
 from macp.agents.runner import SingleTurnRunner
 from macp.contracts.decisions import (
     DecisionContext,
@@ -51,6 +52,15 @@ from macp.workspace.teammates import (
     WorkspaceAssignment,
 )
 
+DEMO_CASES = (
+    "valid",
+    "invalid_decision",
+    "provider_error",
+    "denied_context",
+    "stale_result",
+    "missing_evidence",
+    "failing_check",
+)
 ROOT = Path(__file__).resolve().parents[3]
 
 
@@ -262,6 +272,51 @@ class ScriptedDemoHost:
             and (phase != "result" or self.allow_result)
         )
 
+    def publication_evidence(
+        self, binding: TeammateBinding
+    ) -> PublicationEvidence | None:
+        if binding != self.binding or self.ended_attempt is None:
+            return None
+        return PublicationEvidence(
+            handoff_id=demo_id("handoff", 1),
+            base_snapshot=self.base,
+            candidate_snapshot=self.candidate,
+            changed_files=("calculator.py",),
+            required_check_ids=(self.check_id,),
+            ended_attempt=self.ended_attempt,
+        )
+
+    def authorize_handoff(
+        self,
+        binding: TeammateBinding,
+        proposal: ResultProposal,
+        evidence: PublicationEvidence,
+    ) -> bool:
+        return (
+            binding == self.binding
+            and self.allow_result
+            and evidence.candidate_snapshot == self.candidate
+            and hashlib.sha256(self.files["calculator.py"].encode()).hexdigest()
+            == self.candidate.content_hash
+        )
+
+    def resolve_candidate(
+        self, binding: TeammateBinding, artifact_id: str
+    ) -> ArtifactRef | None:
+        return (
+            self.candidate_artifact
+            if binding == self.binding and artifact_id == self.candidate_artifact_id
+            else None
+        )
+
+    def resolve_check(
+        self, binding: TeammateBinding, operation_id: str
+    ) -> CheckEvidence | None:
+        return (
+            self.check
+            if binding == self.binding and operation_id == self.check_id
+            else None
+        )
 
     def validator(self) -> DecisionValidator:
         policy = load_operation_policy(ROOT / "configs/macp/mvp_policy_v1.json")
@@ -314,6 +369,46 @@ class ScriptedDemoHost:
             visible_capabilities=frozenset(self.binding.grant.tool_capabilities),
         )
 
+    def consume_fake(
+        self, decision: TurnDecision, turn_index: int, *, failing_check: bool = False
+    ) -> None:
+        """Simulate observations only; never execute requested argv or paths."""
+        if decision.kind == "call_tool":
+            self.fake_tool_dispatch_count += 1
+            name, args = decision.args.tool_name, decision.args.arguments
+            if name == "fs.write":
+                self.files[args.path] = args.text
+            operation_id = derive_operation_id(
+                self.binding.attempt.attempt_id, turn_index, 0
+            )
+            observed = OperationObservation(
+                operation_id=operation_id,
+                ok=True,
+                error_code=None,
+                stdout=self.files["calculator.py"] if name == "fs.read" else "",
+                stderr="",
+                exit_code=0,
+                timed_out=False,
+                duration_ms=0,
+                safe_summary=f"Scripted fake observation for {name}; no execution occurred.",
+            )
+            if name == "python.exec":
+                self.check = CheckEvidence(
+                    **observed.model_dump(),
+                    checked_snapshot=self.candidate,
+                )
+                if failing_check:
+                    self.check = self.check.model_copy(
+                        update={"ok": False, "exit_code": 1}
+                    )
+                observed = self.check
+            self.observations[operation_id] = observed
+        elif decision.kind == "publish_artifact":
+            self.candidate_artifact = ArtifactRef(
+                artifact_id=self.candidate_artifact_id,
+                content_hash=hashlib.sha256(decision.args.text.encode()).hexdigest(),
+            )
+
 
 @dataclass
 class DemoCase:
@@ -365,3 +460,119 @@ def request_identity(binding: TeammateBinding, turn_index: int) -> RequestIdenti
         generation=binding.task.current_generation,
         budget_reservation_id=demo_id("reservation", number),
     )
+
+
+async def replay_demo(case: DemoCase, scenario: str = "valid") -> dict:
+    if scenario not in DEMO_CASES:
+        raise ValueError("Unknown scripted demo case.")
+    host, binding, worker = case.host, case.binding, case.worker
+    scripted_responses = case.responses
+    if scenario in {"invalid_decision", "provider_error"}:
+        from macp.adapters.fake import FakeProvider
+
+        projection = project_workspace_context(
+            binding, host=host, messages=(host.source,)
+        )
+        response = '{"kind":"report_result","args":{},"grant_id":"forged"}'
+        scripted_responses = (
+            response
+            if scenario == "invalid_decision"
+            else "[Scripted provider error; details withheld.]",
+        )
+        worker = SingleTurnRunner(
+            binding,
+            projection,
+            FakeProvider(
+                [
+                    response
+                    if scenario == "invalid_decision"
+                    else RuntimeError("private-provider-detail")
+                ]
+            ),
+            host.validator(),
+        )
+    host.allow_context = scenario != "denied_context"
+    host.allow_result = scenario != "stale_result"
+    failure, handoff = None, None
+    for index in range(len(case.responses)):
+        try:
+            projection = project_workspace_context(
+                binding,
+                host=host,
+                messages=(host.source,),
+                observation_ids=tuple(host.observations),
+            )
+            outcome = await worker.run_turn(
+                projection,
+                request_identity(binding, index),
+                turn_index=index,
+                authorize=host.authorize_turn,
+            )
+            if outcome.error_code:
+                failure = outcome.error_code
+                break
+            if outcome.decision is None:
+                failure = "worker_no_decision"
+                break
+            host.consume_fake(
+                outcome.decision, index, failing_check=scenario == "failing_check"
+            )
+        except TurnFailure as exc:
+            failure = exc.code
+            break
+    if failure is None:
+        host.ended_attempt = binding.attempt.model_copy(
+            update={"state": "ended", "exit_reason": "completed"}
+        )
+        if scenario == "missing_evidence":
+            host.check = None
+        try:
+            handoff = assemble_handoff(binding, worker.turns[-1].decision, host=host)
+        except TurnFailure as exc:
+            failure = exc.code
+    return {
+        "scenario": scenario,
+        "status": "rejected" if failure else "assembled",
+        "error_code": failure,
+        "evidence_source": "scripted_fake_tools",
+        "transcript_version": "coder-transcript/1",
+        "transcript_sha256": hashlib.sha256(
+            (ROOT / "tests/data/workspace/coder_inclusive_sum.json").read_bytes(),
+        ).hexdigest(),
+        "workspace_assignment": binding.source.model_dump(mode="json"),
+        "runtime_session": binding.session.model_dump(mode="json"),
+        "fixture_manifest_sha256": host.fixture_hash,
+        "provider_request_count": worker.provider.request_count,
+        "fake_tool_dispatch_count": host.fake_tool_dispatch_count,
+        "real_tool_dispatch_count": 0,
+        "sandbox_verification": "not_run",
+        "task_acceptance": "not_evaluated",
+        "live_provider_verification": "not_run",
+        "request_records": [
+            record.model_dump(mode="json") for record in worker.request_records
+        ],
+        "turns": [
+            {
+                "turn_index": turn.turn_index,
+                "error_code": turn.error_code,
+                "decision": turn.decision.model_dump(mode="json")
+                if turn.decision
+                else None,
+                "input_revision": turn.projection.binding.source.input_revision,
+                "context_version": turn.projection.context_version,
+                "message_provenance": [
+                    ref.model_dump(mode="json") for ref in turn.projection.messages
+                ],
+            }
+            for turn in worker.turns
+        ],
+        "handoff": handoff.model_dump(mode="json") if handoff else None,
+        "raw_evidence": {
+            "provider_requests": worker.provider.requests,
+            "scripted_responses": scripted_responses,
+            "full_thread_messages": [host.message.model_dump(mode="json")],
+            "full_tool_observations": [
+                item.model_dump(mode="json") for item in host.observations.values()
+            ],
+        },
+    }
