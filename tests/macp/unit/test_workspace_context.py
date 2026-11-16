@@ -79,6 +79,7 @@ def test_wrong_runtime_scope_is_rejected(workspace_demo, case):
         project_workspace_context(
             demo.binding, host=demo.host, messages=(demo.host.source,)
         )
+    assert demo.worker.provider.request_count == 0
 
 
 def test_membership_denial_and_future_revision_are_closed(workspace_demo):
@@ -150,6 +151,7 @@ def test_duplicate_reference_and_context_limit_fail_before_requests(workspace_de
             messages=(demo.host.source,),
             max_context_bytes=512,
         )
+    assert demo.worker.provider.request_count == 0
 
 
 def test_observed_failure_and_unknown_fields_are_preserved(workspace_demo):

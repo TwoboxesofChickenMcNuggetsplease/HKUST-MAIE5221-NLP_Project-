@@ -8,6 +8,7 @@ at integration. They are not a production tool broker or isolation boundary.
 from __future__ import annotations
 
 import hashlib
+import json
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -16,7 +17,9 @@ from uuid import UUID
 
 from pydantic import Field
 
+from macp.adapters.provider_usage import RequestIdentity
 from macp.agents.decisions import DecisionValidator
+from macp.agents.runner import SingleTurnRunner
 from macp.contracts.decisions import (
     DecisionContext,
     TurnDecision,
@@ -41,7 +44,7 @@ from macp.contracts.handoff import CheckEvidence, OperationObservation
 from macp.contracts.messages import Message
 from macp.evaluation.fixtures import load_fixture_registry
 from macp.messaging.context import ArtifactPreview
-from macp.workspace.context_adapter import ThreadMessageRef
+from macp.workspace.context_adapter import ThreadMessageRef, project_workspace_context
 from macp.workspace.teammates import (
     TeammateBinding,
     TeammateRegistry,
@@ -245,6 +248,20 @@ class ScriptedDemoHost:
     ) -> OperationObservation | None:
         return self.observations.get(operation_id) if binding == self.binding else None
 
+    def authorize_turn(
+        self,
+        binding: TeammateBinding,
+        identity: RequestIdentity,
+        turn_index: int,
+        phase: str,
+    ) -> bool:
+        return (
+            binding == self.binding
+            and identity.run_id == self.binding.run.run_id
+            and turn_index < binding.run.budget.max_model_calls
+            and (phase != "result" or self.allow_result)
+        )
+
 
     def validator(self) -> DecisionValidator:
         policy = load_operation_policy(ROOT / "configs/macp/mvp_policy_v1.json")
@@ -303,6 +320,8 @@ class DemoCase:
     registry: TeammateRegistry
     binding: TeammateBinding
     host: ScriptedDemoHost
+    worker: SingleTurnRunner
+    responses: tuple[str, ...]
 
 
 def make_demo_case(
@@ -316,4 +335,33 @@ def make_demo_case(
     host = ScriptedDemoHost(binding, index)
     if thread_body is not None:
         host.message = host.message.model_copy(update={"body": thread_body})
-    return DemoCase(registry, binding, host)
+    template = ROOT / "tests/data/workspace/coder_inclusive_sum.json"
+    text = template.read_text(encoding="utf-8")
+    replacements = {
+        "$base_snapshot_id": host.base.snapshot_id,
+        "$root_task_id": binding.run.root_task_id,
+        "$root_agent_id": binding.session.parent_agent_id,
+        "$candidate_artifact_id": host.candidate_artifact_id,
+        "$check_operation_id": host.check_id,
+    }
+    for key, value in replacements.items():
+        text = text.replace(key, value)
+    payload = json.loads(text)
+    responses = tuple(json.dumps(item) for item in payload["turns"])
+    projection = project_workspace_context(binding, host=host, messages=(host.source,))
+    worker = registry.create_runner(binding, projection, host.validator(), responses)
+    return DemoCase(registry, binding, host, worker, responses)
+
+
+def request_identity(binding: TeammateBinding, turn_index: int) -> RequestIdentity:
+    number = int(binding.session.session_id[-8:], 16) * 100 + turn_index + 1
+    return RequestIdentity(
+        run_id=binding.run.run_id,
+        task_id=binding.task.task_id,
+        attempt_id=binding.attempt.attempt_id,
+        session_id=binding.session.session_id,
+        agent_id=binding.session.agent_id,
+        request_id=demo_id("request", number),
+        generation=binding.task.current_generation,
+        budget_reservation_id=demo_id("reservation", number),
+    )

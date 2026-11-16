@@ -7,7 +7,8 @@ local consistency without creating any of those authorities.
 
 from __future__ import annotations
 
-from typing import Annotated, Literal
+from collections.abc import Sequence
+from typing import TYPE_CHECKING, Annotated, Literal
 
 from pydantic import StringConstraints, model_validator
 
@@ -24,6 +25,11 @@ from macp.contracts.domain import (
     Task,
     VersionId,
 )
+
+if TYPE_CHECKING:
+    from macp.agents.decisions import DecisionValidator
+    from macp.agents.runner import SingleTurnRunner
+    from macp.workspace.context_adapter import WorkspaceProjection
 
 WorkspaceKey = Annotated[
     str,
@@ -147,6 +153,7 @@ class TeammateRegistry:
             raise ValueError("Teammate registrations must be unique.")
         self._profiles = {profile.teammate_id: profile for profile in profiles}
         self._bindings: dict[str, TeammateBinding] = {}
+        self._workers: dict[str, SingleTurnRunner] = {}
 
     @property
     def profiles(self) -> tuple[TeammateProfile, ...]:
@@ -192,3 +199,24 @@ class TeammateRegistry:
                 raise TurnFailure("work_item_already_bound")
         self._bindings[session.session_id] = binding
         return binding
+
+    def create_runner(
+        self,
+        binding: TeammateBinding,
+        projection: WorkspaceProjection,
+        validator: DecisionValidator,
+        responses: Sequence[str | Exception],
+    ) -> SingleTurnRunner:
+        from macp.adapters.fake import FakeProvider
+        from macp.agents.runner import SingleTurnRunner
+
+        session_id = binding.session.session_id
+        if self._bindings.get(session_id) != binding:
+            raise TurnFailure("unregistered_binding")
+        if session_id in self._workers:
+            raise TurnFailure("worker_already_created")
+        worker = SingleTurnRunner(
+            binding, projection, FakeProvider(responses), validator
+        )
+        self._workers[session_id] = worker
+        return worker
