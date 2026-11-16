@@ -1,0 +1,13 @@
+{
+  "transcript_version": "coder-transcript/1",
+  "fixture_id": "inclusive-sum",
+  "evidence_source": "scripted_fake_tools",
+  "turns": [
+    {"kind": "call_tool", "args": {"tool_name": "fs.read", "arguments": {"path": "calculator.py"}}},
+    {"kind": "call_tool", "args": {"tool_name": "fs.write", "arguments": {"path": "calculator.py", "text": "def inclusive_sum(numbers: list[int]) -> int:\n    return sum(numbers)\n"}}},
+    {"kind": "call_tool", "args": {"tool_name": "python.exec", "arguments": {"argv": ["python", "-m", "pytest", "-q", "public_tests/test_calculator.py"], "timeout_seconds": 30}}},
+    {"kind": "publish_artifact", "args": {"relative_path": null, "text": "--- a/calculator.py\n+++ b/calculator.py\n@@ -1,2 +1,2 @@\n def inclusive_sum(numbers: list[int]) -> int:\n-    return sum(numbers[:-1])\n+    return sum(numbers)\n", "artifact_kind": "patch", "base_revision": "$base_snapshot_id", "requested_acl": []}},
+    {"kind": "submit_handoff", "args": {"target_task_id": "$root_task_id", "target_agent_id": "$root_agent_id", "artifact_ids": ["$candidate_artifact_id"], "check_operation_ids": ["$check_operation_id"], "summary": "The candidate includes the final input number. The host must verify the recorded check and candidate hashes.", "unresolved_issues": [], "proposed_next_action": "Evaluate the candidate against independently captured checks."}},
+    {"kind": "report_result", "args": {"artifact_ids": ["$candidate_artifact_id"], "check_operation_ids": ["$check_operation_id"], "summary": "Candidate and check references are ready for host evaluation.", "claimed_outcome": "completed", "remaining_issues": []}}
+  ]
+}
