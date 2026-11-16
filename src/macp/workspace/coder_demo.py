@@ -7,6 +7,8 @@ at integration. They are not a production tool broker or isolation boundary.
 
 from __future__ import annotations
 
+import argparse
+import asyncio
 import hashlib
 import json
 from dataclasses import dataclass
@@ -576,3 +578,29 @@ async def replay_demo(case: DemoCase, scenario: str = "valid") -> dict:
             ],
         },
     }
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--case", choices=DEMO_CASES, default="valid")
+    parser.add_argument(
+        "--output",
+        type=Path,
+        help="Write full synthetic evidence outside version control.",
+    )
+    args = parser.parse_args()
+    report = asyncio.run(replay_demo(make_demo_case(), args.case))
+    if args.output:
+        args.output.parent.mkdir(parents=True, exist_ok=True)
+        args.output.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
+    summary = {
+        key: value
+        for key, value in report.items()
+        if key not in {"raw_evidence", "turns"}
+    }
+    print(json.dumps(summary, indent=2))
+    return 2 if report["error_code"] else 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
