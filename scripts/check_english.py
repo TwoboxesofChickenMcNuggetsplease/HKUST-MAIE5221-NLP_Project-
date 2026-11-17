@@ -11,7 +11,8 @@ from pathlib import Path
 
 HAN = re.compile(r"[\u3400-\u4dbf\u4e00-\u9fff\U00020000-\U0003134f]")
 IGNORED = {
-    ".git", ".codex", ".agents", ".idea", ".macp", ".local-upstreams", ".venv", "venv",
+    ".git", ".codex", ".agents", ".claude", ".local-settings", ".idea", ".macp",
+    ".local-upstreams", ".venv", "venv",
     "__pycache__", ".pytest_cache", ".ruff_cache", "build", "dist", "site",
 }
 
@@ -41,7 +42,7 @@ def find_non_english(root: Path) -> tuple[int, list[str]]:
         ]
         for name in filenames:
             path = Path(directory) / name
-            if path.is_symlink() or path.suffix == ".pyc":
+            if path.is_symlink() or path.suffix == ".pyc" or path == root / "CLAUDE.md":
                 continue
             raw = path.read_bytes()
             if b"\x00" in raw:

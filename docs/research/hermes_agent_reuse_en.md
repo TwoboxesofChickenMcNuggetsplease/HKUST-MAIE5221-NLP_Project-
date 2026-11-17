@@ -245,29 +245,12 @@ Use Hermes's upstream regressions as scenario references: actual-process complet
 
 Hermes's root license at this commit is **MIT, Copyright (c) 2025 Nous Research**. Reading/reimplementing a design does not mean source was copied. If code is later ported, record the exact commit/path/symbol and changes, preserve the applicable copyright/license notice, check any file-specific/third-party notices, and extend MACP's reuse ledger through a reviewed change. No Hermes implementation code was copied into MACP for this report. [H22]
 
-## 8. Validation and remaining questions
+## 8. Remaining implementation questions
 
-The source references and proposed changes can be reviewed without credentials or an installed Hermes runtime. Relevant open questions for implementation are the supported DeepSeek/HKGAI decision/usage behavior, Docker policy enforcement on the chosen Windows/WSL2 environment, SQLite FTS availability, and whether measured tasks are long enough to justify compression or memory.
-
-The documentation check available today is:
-
-```cmd
-python scripts/check_project_artifacts.py
-```
-
-Run it from the MACP checkout. It checks source provenance, English artifacts, and starter configuration. It does not validate Hermes, model compatibility, sandboxing, or a performance improvement. The repository chooses Python 3.11 as its development baseline; this documentation review uses no new runtime dependencies.
-
-Historical checks on 2026-11-04: the artifact checker verified 538 baseline
-records and 453 English text files; 31 source paths and line anchors resolved
-against the pinned local Git objects; both reports had matching source definitions
-and R01-R10 order, with balanced code fences. The November 6 alignment audit
-verified 538 baseline records and 454 English text files after normalizing
-`AGENTS.md`, checked all 32 unique MACP/Hermes source links and line anchors,
-audited every tracked/new filename plus decoded JSON and Arrow fixture text, and
-confirmed the navigation/local-link checks. These checks used the available
-Anaconda Python 3.13.5, not the project's chosen Python 3.11 runtime. No
-application, provider, Docker, or upstream test-suite pass is implied by either
-documentation audit.
+The main integration questions are DeepSeek/HKGAI decision and usage behavior,
+Docker enforcement on Windows/WSL2, SQLite FTS availability, and whether measured
+workloads justify context compression or experience memory. The review uses
+static source references; these questions require runtime experiments.
 
 ## 9. Pinned source index
 

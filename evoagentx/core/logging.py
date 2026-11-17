@@ -1,10 +1,10 @@
 import os
 import sys
-import io
 from loguru import logger
 
-if hasattr(sys.stdout, "buffer"):
-    sys.stdout = io.TextIOWrapper(sys.stdout.buffer, encoding="utf-8", errors="replace")
+if sys.stdout is sys.__stdout__ and hasattr(sys.stdout, "reconfigure"):
+    # Reconfigure the real console without taking ownership of capture streams.
+    sys.stdout.reconfigure(encoding="utf-8", errors="replace")
 
 # Remove the default handler to avoid duplicate output.
 logger.remove()

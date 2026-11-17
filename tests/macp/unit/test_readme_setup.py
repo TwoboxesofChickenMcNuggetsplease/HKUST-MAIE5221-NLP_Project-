@@ -16,7 +16,20 @@ def verification_requirements(document: str) -> dict[str, frozenset[str]]:
     candidates: list[dict[str, frozenset[str]]] = []
     for command in re.findall(r"python\s+-m\s+pip\s+install\s+([^\r\n]+)", document):
         requirements: dict[str, frozenset[str]] = {}
-        for argument in shlex.split(command):
+        arguments = iter(shlex.split(command))
+        expanded: list[str] = []
+        for argument in arguments:
+            if argument == "-r":
+                requirement_file = next(arguments)
+                assert requirement_file == "requirements-adapter.txt"
+                expanded.extend(
+                    line.strip() for line in (ROOT / requirement_file).read_text(
+                        encoding="utf-8"
+                    ).splitlines() if line.strip() and not line.lstrip().startswith("#")
+                )
+            else:
+                expanded.append(argument)
+        for argument in expanded:
             match = re.fullmatch(r"([A-Za-z0-9][A-Za-z0-9._-]*)(.*)", argument)
             if match is not None:
                 name = re.sub(r"[-_.]+", "-", match[1]).lower()
@@ -45,6 +58,14 @@ def test_readme_offline_dependencies_match_ci_and_include_pydantic_v2() -> None:
         "pytest-asyncio",
         "ruff",
         "pydantic",
+        "overdue",
+        "loguru",
+        "pyyaml",
+        "regex",
+        "requests",
+        "tqdm",
+        "openai",
+        "jsonschema",
     }
     assert readme_requirements["pydantic"] == frozenset({">=2.9", "<3"})
 
