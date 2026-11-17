@@ -14,7 +14,6 @@ can tell "no output" from "output suppressed".
 
 from __future__ import annotations
 
-import re
 from collections.abc import Mapping
 from typing import Any
 
@@ -22,6 +21,8 @@ from pydantic import (
     BaseModel,
     ConfigDict,
     Field,
+    PrivateAttr,
+    ValidationInfo,
     field_validator,
     model_validator,
 )
@@ -39,56 +40,26 @@ MAX_SAFE_SUMMARY_CHARS = 1000
 
 TRUNCATION_TEMPLATE = "\n...[truncated: showing {shown} of {total} characters]"
 
-#: Recognises a marker this module produced. Used to keep revalidation
-#: idempotent: a 4,000-character prefix that already carries "showing 4000 of
-#: 100000" must not be re-truncated into "showing 4000 of 4050", which would
-#: destroy the original-size evidence.
-_TRUNCATION_PATTERN = re.compile(
-    r"\n\.\.\.\[truncated: showing (\d+) of (\d+) characters\]$"
-)
 
-#: ``len(marker)`` for the largest possible total. Bounds the accepted
-#: already-truncated shape so a marker cannot be used to smuggle extra bytes.
-_MARKER_HEADROOM = len(
-    TRUNCATION_TEMPLATE.format(shown=10**9, total=10**9)
-) + 64
+def _inherited_totals(context: Any) -> dict[str, int]:
+    """Read trusted truncation provenance from a validation context.
 
-
-def _is_already_truncated(value: str, limit: int) -> bool:
-    """Whether ``value`` has exactly the shape this module emits.
-
-    Accepts only a marker with the expected ``shown`` value, a ``total`` at
-    least as large as ``shown``, and a total length of ``limit`` plus the
-    marker itself. Anything else is treated as fresh oversized text and is
-    truncated again, so a forged marker cannot carry more than the cap.
+    Provenance is only ever supplied by :meth:`ToolResult.validated_copy`, for
+    fields that the copy did not change. Raw text is never parsed for a total:
+    a marker-looking suffix supplied by a handler must not be able to claim an
+    original length it never had.
     """
 
-    match = _TRUNCATION_PATTERN.search(value)
-    if match is None:
-        return False
-    shown, total = int(match.group(1)), int(match.group(2))
-    if shown != limit or total < shown:
-        return False
-    marker = match.group(0)
-    if len(marker) > _MARKER_HEADROOM:
-        return False
-    return len(value) == limit + len(marker)
-
-
-def _apply_bounds(value: str, limit: int) -> str:
-    """Cap ``value`` at ``limit`` characters, idempotently.
-
-    A value that already carries a valid marker is returned unchanged, which
-    preserves the original total across copies. Truncation is by Unicode code
-    point, so a multi-byte character is never split.
-    """
-
-    if len(value) <= limit:
-        return value
-    if _is_already_truncated(value, limit):
-        return value
-    marker = TRUNCATION_TEMPLATE.format(shown=limit, total=len(value))
-    return value[:limit] + marker
+    if not isinstance(context, Mapping):
+        return {}
+    raw = context.get("truncation_totals")
+    if not isinstance(raw, Mapping):
+        return {}
+    return {
+        key: value
+        for key, value in raw.items()
+        if isinstance(key, str) and isinstance(value, int) and not isinstance(value, bool)
+    }
 
 
 class ToolResult(BaseModel):
@@ -128,6 +99,10 @@ class ToolResult(BaseModel):
 
     model_config = ConfigDict(extra="forbid", frozen=True)
 
+    #: Original lengths recorded when this instance truncated a field. Kept
+    #: private, so serialised output cannot round-trip fabricated provenance.
+    _truncation_totals: dict[str, int] = PrivateAttr(default_factory=dict)
+
     operation_id: str = Field(min_length=1, max_length=256)
     ok: bool
     error_code: str | None = Field(default=None, max_length=128)
@@ -140,14 +115,23 @@ class ToolResult(BaseModel):
     safe_summary: str = ""
 
     @model_validator(mode="after")
-    def _apply_output_bounds(self) -> ToolResult:
+    def _apply_output_bounds(self, info: ValidationInfo) -> ToolResult:
         """Cap every prompt-facing text field before the object is used.
 
-        Runs as a model validator rather than a field validator so the three
-        fields share one rule and so revalidation of an already-truncated value
-        is idempotent. ``object.__setattr__`` is required because the model is
-        frozen; this is the only place the validator mutates it.
+        A field is left untouched only when the validation context carries
+        provenance saying this instance already truncated it. Fresh text is
+        always measured and re-capped, so a 4,052-character string that ends
+        with a fake "showing 4000 of 12345678" marker is recorded as 4,052
+        characters rather than trusted as 12 million.
+
+        Provenance travels only through :meth:`validated_copy`, and only for
+        fields that copy did not replace. It is never derived from the text, so
+        there is no unbounded integer parsing and no way to forge a total from
+        raw output.
         """
+
+        self._truncation_totals.clear()
+        self._truncation_totals.update(_inherited_totals(info.context))
 
         for field_name, limit in (
             ("stdout", MAX_STREAM_CHARS),
@@ -155,11 +139,14 @@ class ToolResult(BaseModel):
             ("safe_summary", MAX_SAFE_SUMMARY_CHARS),
         ):
             value = getattr(self, field_name)
-            if value is None:
+            if value is None or len(value) <= limit:
                 continue
-            bounded = _apply_bounds(value, limit)
-            if bounded != value:
-                object.__setattr__(self, field_name, bounded)
+            total = self._truncation_totals.get(field_name)
+            if total is not None and total >= len(value):
+                continue
+            marker = TRUNCATION_TEMPLATE.format(shown=limit, total=len(value))
+            object.__setattr__(self, field_name, value[:limit] + marker)
+            self._truncation_totals[field_name] = len(value)
         return self
 
     @field_validator("artifact_ids", mode="after")
@@ -194,9 +181,16 @@ class ToolResult(BaseModel):
         """
 
         payload = self.model_dump()
+        provenance = dict(self._truncation_totals)
         if update is not None:
-            payload.update(dict(update))
-        return type(self).model_validate(payload)
+            updates = dict(update)
+            payload.update(updates)
+            # A replaced field has no trusted history: measure it afresh.
+            for field_name in updates:
+                provenance.pop(field_name, None)
+        return type(self).model_validate(
+            payload, context={"truncation_totals": provenance}
+        )
 
     def model_copy(
         self,
@@ -211,8 +205,9 @@ class ToolResult(BaseModel):
         copy without updates still copies the model as usual.
         """
 
-        if update is None:
-            return super().model_copy(deep=deep)
+        # Rebuild rather than delegating to Pydantic's copy: the inherited
+        # implementation does not validate, and it would share the private
+        # provenance dict between the two instances.
         return self.validated_copy(update)
 
     @property

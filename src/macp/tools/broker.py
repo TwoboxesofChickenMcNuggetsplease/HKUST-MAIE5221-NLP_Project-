@@ -438,17 +438,19 @@ def _resources_permitted_unchecked(
 def _close_awaitable(value: Any) -> None:
     """Close a coroutine returned where a plain value was required.
 
-    Closing avoids ``RuntimeWarning: coroutine was never awaited`` and releases
-    the frame. Cleanup failures are ignored: the caller already treats the
-    result as invalid.
+    Both the ``close`` lookup and its invocation sit inside the cleanup
+    boundary: a defective custom awaitable can expose a ``close`` property that
+    raises, and that must not turn a refused call into an exception. Only
+    ``Exception`` is caught, so ``KeyboardInterrupt`` and cancellation
+    semantics propagate unchanged.
     """
 
-    close = getattr(value, "close", None)
-    if callable(close):
-        try:
+    try:
+        close = getattr(value, "close", None)
+        if callable(close):
             close()
-        except Exception:  # noqa: BLE001, S110 - best-effort cleanup
-            pass
+    except Exception:  # noqa: BLE001, S110 - best-effort cleanup
+        pass
 
 
 def _safe_exception_text(exc: BaseException) -> str:
@@ -617,6 +619,16 @@ class ToolBroker:
                 operation_id,
                 ToolErrorCode.UNAUTHORIZED,
                 "The current grant is no longer valid.",
+                started,
+            )
+
+        # Resource authority can be withdrawn independently of tool authority,
+        # so it must be re-checked against the same snapshot after the probe.
+        if not _resources_permitted(grant, definition, normalised_params):
+            return self._refuse(
+                operation_id,
+                ToolErrorCode.UNAUTHORIZED,
+                "The current grant no longer authorises the requested resources.",
                 started,
             )
 

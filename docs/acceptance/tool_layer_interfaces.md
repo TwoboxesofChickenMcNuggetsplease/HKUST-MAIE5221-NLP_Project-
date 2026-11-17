@@ -331,6 +331,8 @@ adapter therefore cannot silently become an active grant.
 | Probe returns an awaitable | Tool reported unavailable |
 | `operation_id` longer than 256 characters | `INVALID_OPERATION`, before any lookup or effect |
 | Grant expires during the availability probe | `UNAUTHORIZED`, handler not started |
+| Resource scope withdrawn during the probe | `UNAUTHORIZED`, handler not started |
+| Truncation totals across copies | Preserved for unchanged fields; replaced text is measured afresh |
 
 ## 9. Not in this contract yet
 

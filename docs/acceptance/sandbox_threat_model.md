@@ -378,6 +378,9 @@ Model-generated code is treated as **untrusted and potentially adversarial**. It
 | Async callables rejected | Registry / broker | Implemented | `test_authority_hardening.py` (registration and runtime) |
 | Operation-id length precheck | Broker | Implemented | `test_authority_hardening.py` (257 before effects) |
 | Non-finite number rejection | Broker | Implemented | `test_authority_hardening.py` (NaN/±Inf, nested) |
+| Resource recheck after probe | Broker | Implemented | `test_pr11_followup.py` (read/write withdrawal) |
+| Truncation provenance | Result | Implemented | `test_pr11_followup.py` (forged marker, copy, replacement) |
+| Awaitable cleanup boundary | Registry / broker | Implemented | `test_pr11_followup.py` (failing close getter) |
 | Argument snapshot | Broker | Implemented | `test_review_regressions.py::test_nested_arguments_cannot_change_after_authorization` |
 | Immutable schema tree | Registry | Implemented | `test_review_regressions.py` (export, constructor, stored tree) |
 | Result revalidation | Broker / result | Implemented | `test_review_regressions.py` (validated copy, tampered result) |
@@ -416,7 +419,7 @@ python -m pytest tests/macp/unit/ -q
 Result:
 
 ```text
-754 passed, 29 skipped in 18.02s
+770 passed, 29 skipped in 19.14s (754 before the post-merge follow-up)
 ```
 
 The skips are 26 PowerShell-only `test_reference_bootstrap.py` cases plus 3
@@ -430,6 +433,7 @@ tests/macp/unit/test_tool_registry.py       42 passed
 tests/macp/unit/test_tool_result.py         12 passed
 tests/macp/unit/test_review_regressions.py  38 passed, 3 skipped (Windows only)
 tests/macp/unit/test_authority_hardening.py 46 passed
+tests/macp/unit/test_pr11_followup.py       16 passed
 ```
 
 Docker feasibility:

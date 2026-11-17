@@ -60,6 +60,9 @@ python -m pytest tests/macp/unit/ -q
 
 Result: **754 passed, 29 skipped**, exit code 0.
 
+Post-merge follow-up: **770 passed, 29 skipped** (the same
+suite plus `test_pr11_followup.py`).
+
 The skips are 26 `test_reference_bootstrap.py` cases that require PowerShell,
 which is unavailable on this host, plus 3 Windows-only device-semantics cases.
 None is a passing isolation check.
@@ -73,9 +76,13 @@ python -m pytest -q \
   tests/macp/unit/test_tool_result.py \
   tests/macp/unit/test_review_regressions.py
 tests/macp/unit/test_authority_hardening.py
+tests/macp/unit/test_pr11_followup.py
 ```
 
 Result: **188 passed, 3 skipped**, exit code 0.
+
+Post-merge follow-up: **204 passed, 3 skipped**, adding
+`test_pr11_followup.py` (16 cases).
 
 | Module | Collected | Passed | Failed | Skipped |
 | --- | --- | --- | --- | --- |
@@ -136,7 +143,7 @@ recorded as **not run**. No host fallback exists: `ToolBroker` returns
 | Record client/server availability and missing controls | Met | Threat model §1.3, §5.5 |
 | Docker version recorded with the prescribed command | Met | §3.4 above |
 | Schemas and results retained for B and D | Met | `tool_layer_interfaces.md` |
-| Review findings hardened with regression coverage | Met | `test_review_regressions.py` and `test_authority_hardening.py` (84 passed, 3 Windows-only skips) |
+| Review findings hardened with regression coverage | Met | `test_review_regressions.py` and `test_authority_hardening.py` (84 passed at `023ed14`; 100 after the follow-up) |
 
 ## 5. Not run and known gaps
 
@@ -192,6 +199,7 @@ tests/macp/unit/test_tool_registry.py
 tests/macp/unit/test_tool_result.py
 tests/macp/unit/test_review_regressions.py
 tests/macp/unit/test_authority_hardening.py
+tests/macp/unit/test_pr11_followup.py
 ```
 
 No file owned by A, B, or D was modified.
