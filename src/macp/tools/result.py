@@ -14,6 +14,7 @@ can tell "no output" from "output suppressed".
 
 from __future__ import annotations
 
+import hashlib
 from collections.abc import Mapping
 from typing import Any
 
@@ -41,13 +42,28 @@ MAX_SAFE_SUMMARY_CHARS = 1000
 TRUNCATION_TEMPLATE = "\n...[truncated: showing {shown} of {total} characters]"
 
 
-def _inherited_totals(context: Any) -> dict[str, int]:
+def _digest(value: str) -> str:
+    """Fingerprint of one bounded field value.
+
+    Provenance records this so a copied total can be tied to the exact text it
+    was measured from. If the text changes, the digest no longer matches and
+    the field is capped afresh instead of inheriting a stale total.
+    """
+
+    return hashlib.sha256(value.encode("utf-8")).hexdigest()
+
+
+_TruncationEvidence = tuple[int, str]
+
+
+def _inherited_totals(context: Any) -> dict[str, _TruncationEvidence]:
     """Read trusted truncation provenance from a validation context.
 
-    Provenance is only ever supplied by :meth:`ToolResult.validated_copy`, for
-    fields that the copy did not change. Raw text is never parsed for a total:
-    a marker-looking suffix supplied by a handler must not be able to claim an
-    original length it never had.
+    Each entry is ``(original_total, digest_of_bounded_value)``. The total is
+    metadata; the digest is the proof that the field still holds the text that
+    produced it. Provenance is only ever supplied by
+    :meth:`ToolResult.validated_copy`, for fields that copy did not replace, and
+    raw text is never parsed for a total.
     """
 
     if not isinstance(context, Mapping):
@@ -55,11 +71,20 @@ def _inherited_totals(context: Any) -> dict[str, int]:
     raw = context.get("truncation_totals")
     if not isinstance(raw, Mapping):
         return {}
-    return {
-        key: value
-        for key, value in raw.items()
-        if isinstance(key, str) and isinstance(value, int) and not isinstance(value, bool)
-    }
+    evidence: dict[str, _TruncationEvidence] = {}
+    for key, entry in raw.items():
+        if not isinstance(key, str):
+            continue
+        if not isinstance(entry, tuple) or len(entry) != 2:
+            continue
+        total, digest = entry
+        if (
+            isinstance(total, int)
+            and not isinstance(total, bool)
+            and isinstance(digest, str)
+        ):
+            evidence[key] = (total, digest)
+    return evidence
 
 
 class ToolResult(BaseModel):
@@ -99,9 +124,17 @@ class ToolResult(BaseModel):
 
     model_config = ConfigDict(extra="forbid", frozen=True)
 
-    #: Original lengths recorded when this instance truncated a field. Kept
-    #: private, so serialised output cannot round-trip fabricated provenance.
-    _truncation_totals: dict[str, int] = PrivateAttr(default_factory=dict)
+    #: Original length and value fingerprint recorded when this instance
+    #: truncated a field. Kept private, so serialised output cannot round-trip
+    #: fabricated provenance.
+    _truncation_totals: dict[str, tuple[int, str]] = PrivateAttr(
+        default_factory=dict
+    )
+
+    #: True once bounds have been applied to this instance. Standard Pydantic
+    #: revalidation of an existing object must not clear or rewrite its
+    #: evidence.
+    _bounds_applied: bool = PrivateAttr(default=False)
 
     operation_id: str = Field(min_length=1, max_length=256)
     ok: bool
@@ -118,20 +151,29 @@ class ToolResult(BaseModel):
     def _apply_output_bounds(self, info: ValidationInfo) -> ToolResult:
         """Cap every prompt-facing text field before the object is used.
 
-        A field is left untouched only when the validation context carries
-        provenance saying this instance already truncated it. Fresh text is
-        always measured and re-capped, so a 4,052-character string that ends
-        with a fake "showing 4000 of 12345678" marker is recorded as 4,052
-        characters rather than trusted as 12 million.
+        A field keeps its recorded total only when the validation context
+        carries provenance **and** the digest of the field still matches the
+        text that provenance was measured from. A copied result whose text was
+        replaced therefore cannot inherit the old total, and a genuine
+        4,001-character total survives a copy even though the stored value is
+        4,048 characters with its marker.
 
-        Provenance travels only through :meth:`validated_copy`, and only for
-        fields that copy did not replace. It is never derived from the text, so
-        there is no unbounded integer parsing and no way to forge a total from
-        raw output.
+        Revalidating an existing instance through a standard Pydantic entry
+        point has no context; that instance's evidence is already final and is
+        left untouched.
         """
 
-        self._truncation_totals.clear()
-        self._truncation_totals.update(_inherited_totals(info.context))
+        if self._bounds_applied:
+            return self
+
+        inherited = _inherited_totals(info.context)
+        if not inherited and self._truncation_totals:
+            # Standard Pydantic revalidation (model_validate, TypeAdapter, or a
+            # parent model) of an object that already holds evidence.
+            self._bounds_applied = True
+            return self
+
+        totals: dict[str, tuple[int, str]] = dict(inherited)
 
         for field_name, limit in (
             ("stdout", MAX_STREAM_CHARS),
@@ -141,12 +183,18 @@ class ToolResult(BaseModel):
             value = getattr(self, field_name)
             if value is None or len(value) <= limit:
                 continue
-            total = self._truncation_totals.get(field_name)
-            if total is not None and total >= len(value):
+            evidence = totals.get(field_name)
+            if evidence is not None and evidence[1] == _digest(value):
+                # Same bounded text this provenance describes; keep the total.
                 continue
             marker = TRUNCATION_TEMPLATE.format(shown=limit, total=len(value))
-            object.__setattr__(self, field_name, value[:limit] + marker)
-            self._truncation_totals[field_name] = len(value)
+            bounded = value[:limit] + marker
+            object.__setattr__(self, field_name, bounded)
+            totals[field_name] = (len(value), _digest(bounded))
+
+        self._truncation_totals.clear()
+        self._truncation_totals.update(totals)
+        self._bounds_applied = True
         return self
 
     @field_validator("artifact_ids", mode="after")

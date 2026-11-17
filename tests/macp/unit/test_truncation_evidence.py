@@ -1,0 +1,200 @@
+"""Regression tests for truncation provenance.
+
+Three findings:
+
+F1. A copied total must not survive when the field text changed.
+F2. A genuine total near the cap must survive a copy even though the stored
+    value includes the marker and is longer than the original.
+F3. Standard Pydantic validation of an existing instance must not clear or
+    rewrite its evidence.
+"""
+
+from __future__ import annotations
+
+from typing import Any
+
+import pytest
+from pydantic import BaseModel, TypeAdapter
+
+from macp.tools.result import MAX_SAFE_SUMMARY_CHARS, MAX_STREAM_CHARS, ToolResult
+
+OPERATION_ID = "operation_" + "b" * 64
+
+FIELDS = (
+    ("stdout", MAX_STREAM_CHARS),
+    ("stderr", MAX_STREAM_CHARS),
+    ("safe_summary", MAX_SAFE_SUMMARY_CHARS),
+)
+
+
+def _result(**overrides: Any) -> ToolResult:
+    fields: dict[str, Any] = {"operation_id": OPERATION_ID, "ok": True}
+    fields.update(overrides)
+    return ToolResult(**fields)
+
+
+# ---------------------------------------------------------------------------
+# F1: replaced text cannot inherit the old total.
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(("field", "limit"), FIELDS)
+def test_replaced_text_is_capped_again(field: str, limit: int) -> None:
+    original = _result(**{field: "x" * 100_000})
+    # Bypass the overridden model_copy on purpose, as a hostile handler could.
+    tampered = BaseModel.model_copy(original, update={field: "y" * 90_000})
+
+    copied = tampered.validated_copy(update={"operation_id": OPERATION_ID})
+
+    value = getattr(copied, field)
+    assert value is not None
+    assert len(value) <= limit + 200
+    assert "of 90000 characters" in value
+
+
+@pytest.mark.parametrize(("field", "limit"), FIELDS)
+def test_field_tampering_is_capped_again(field: str, limit: int) -> None:
+    original = _result(**{field: "x" * 100_000})
+    object.__setattr__(original, field, "y" * 90_000)
+
+    copied = original.validated_copy()
+
+    value = getattr(copied, field)
+    assert value is not None
+    assert len(value) <= limit + 200
+
+
+@pytest.mark.parametrize(("field", "limit"), FIELDS)
+def test_genuine_copy_keeps_the_total(field: str, limit: int) -> None:
+    original = _result(**{field: "x" * 100_000})
+
+    copied = original.validated_copy()
+
+    value = getattr(copied, field)
+    assert value is not None
+    assert "of 100000 characters" in value
+    assert len(value) <= limit + 200
+
+
+# ---------------------------------------------------------------------------
+# F2: a genuine total just above the cap must survive the marker.
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(("field", "limit"), FIELDS)
+def test_near_cap_total_survives_validated_copy(field: str, limit: int) -> None:
+    original = _result(**{field: "x" * (limit + 1)})
+
+    copied = original.validated_copy()
+
+    value = getattr(copied, field)
+    assert value is not None
+    assert f"of {limit + 1} characters" in value
+
+
+@pytest.mark.parametrize(("field", "limit"), FIELDS)
+def test_near_cap_total_survives_model_copy(field: str, limit: int) -> None:
+    original = _result(**{field: "x" * (limit + 1)})
+
+    copied = original.model_copy(update={"duration_ms": 5})
+
+    value = getattr(copied, field)
+    assert value is not None
+    assert f"of {limit + 1} characters" in value
+
+
+@pytest.mark.parametrize(("field", "limit"), FIELDS)
+def test_near_cap_total_survives_broker_style_copy(field: str, limit: int) -> None:
+    original = _result(**{field: "x" * (limit + 1)})
+
+    copied = original.validated_copy(
+        update={"operation_id": OPERATION_ID, "duration_ms": 3}
+    )
+
+    value = getattr(copied, field)
+    assert value is not None
+    assert f"of {limit + 1} characters" in value
+
+
+# ---------------------------------------------------------------------------
+# F3: standard validation must not rewrite existing evidence.
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(("field", "limit"), FIELDS)
+def test_model_validate_does_not_rewrite_existing_evidence(
+    field: str, limit: int
+) -> None:
+    original = _result(**{field: "x" * 100_000})
+    before = getattr(original, field)
+
+    ToolResult.model_validate(original)
+
+    after = getattr(original, field)
+    assert after == before
+    assert "of 100000 characters" in after
+
+
+@pytest.mark.parametrize(("field", "limit"), FIELDS)
+def test_type_adapter_does_not_rewrite_existing_evidence(
+    field: str, limit: int
+) -> None:
+    original = _result(**{field: "x" * 100_000})
+    before = getattr(original, field)
+
+    TypeAdapter(ToolResult).validate_python(original)
+
+    after = getattr(original, field)
+    assert after == before
+    assert "of 100000 characters" in after
+
+
+class _Envelope(BaseModel):
+    result: ToolResult
+
+
+@pytest.mark.parametrize(("field", "limit"), FIELDS)
+def test_parent_model_does_not_rewrite_existing_evidence(
+    field: str, limit: int
+) -> None:
+    original = _result(**{field: "x" * 100_000})
+    before = getattr(original, field)
+
+    _Envelope(result=original)
+
+    after = getattr(original, field)
+    assert after == before
+    assert "of 100000 characters" in after
+
+
+# ---------------------------------------------------------------------------
+# Controls: normal behaviour is unchanged.
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(("field", "limit"), FIELDS)
+def test_short_values_are_untouched(field: str, limit: int) -> None:
+    text = "z" * limit
+
+    result = _result(**{field: text})
+
+    assert getattr(result, field) == text
+
+
+def test_fresh_oversized_value_is_capped() -> None:
+    result = _result(stdout="x" * 50_000)
+
+    assert result.stdout is not None
+    assert len(result.stdout) <= MAX_STREAM_CHARS + 200
+    assert "of 50000 characters" in result.stdout
+
+
+def test_raw_marker_text_cannot_claim_a_total() -> None:
+    fake = "\n...[truncated: showing 4000 of 12345678 characters]"
+    raw = "x" * (MAX_STREAM_CHARS + 52) + fake
+
+    result = _result(stdout=raw)
+
+    assert result.stdout is not None
+    assert "12345678" not in result.stdout
+    assert f"of {len(raw)} characters" in result.stdout

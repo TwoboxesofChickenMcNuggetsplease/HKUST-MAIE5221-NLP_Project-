@@ -63,6 +63,9 @@ Result: **754 passed, 29 skipped**, exit code 0.
 Post-merge follow-up: **770 passed, 29 skipped** (the same
 suite plus `test_pr11_followup.py`).
 
+Second follow-up, provenance regressions: **802 passed, 29 skipped**,
+adding `test_truncation_evidence.py` (32 cases).
+
 The skips are 26 `test_reference_bootstrap.py` cases that require PowerShell,
 which is unavailable on this host, plus 3 Windows-only device-semantics cases.
 None is a passing isolation check.

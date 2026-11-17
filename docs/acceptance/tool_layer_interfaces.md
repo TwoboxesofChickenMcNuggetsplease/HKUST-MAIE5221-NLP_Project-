@@ -306,6 +306,12 @@ a trust boundary.
 validation, so a result whose fields were tampered with becomes
 `HANDLER_ERROR` rather than trusted evidence.
 
+Truncation totals are bound to the exact bounded text by a digest. A copy
+keeps the original total only when the field still holds that text; a
+replaced or tampered value is measured and capped afresh. Revalidating an
+existing result through a standard Pydantic entry point leaves its
+evidence untouched.
+
 ### 8.3 Grant authority reads
 
 `revocation_state` and `expires_at` are authority fields, not optional

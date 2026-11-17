@@ -419,7 +419,8 @@ python -m pytest tests/macp/unit/ -q
 Result:
 
 ```text
-770 passed, 29 skipped in 19.14s (754 before the post-merge follow-up)
+802 passed, 29 skipped in 20.82s
+(770 before the provenance regressions; 754 before the post-merge follow-up)
 ```
 
 The skips are 26 PowerShell-only `test_reference_bootstrap.py` cases plus 3
