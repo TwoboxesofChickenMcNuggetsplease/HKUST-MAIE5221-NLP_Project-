@@ -2,6 +2,12 @@
 
 Architecture baseline: 1.1 | Documentation updated: 2026-11-06 (Asia/Shanghai) | Status: full-platform implementation specification plus a three-week MVP execution plan; not an implemented platform
 
+Week 2/3 delivery amendment: 2026-11-12 (America/New_York). Sections 19 and 20.1
+now follow the [Raft-inspired collaboration plan](raft_collaboration_weeks_02_03.md)
+and team cards v1.3. Week 1 requirements, implementation, contracts, tests, and
+acceptance history remain unchanged. Earlier sections retain the broader design;
+the amendment determines only what is delivered in Weeks 2 and 3.
+
 Research addendum: Hermes Agent was reviewed at commit
 `71736c9f32597bbca9d89cede5aa136e55946b2f`. Its reusable mechanisms are mapped
 below and in [the Hermes reuse report](research/hermes_agent_reuse_en.md); no
@@ -1201,74 +1207,139 @@ AI can assist with implementation, retrieval, debugging, and editing. The team m
 
 ## 19. Three-week MVP execution and team ownership
 
-[Team execution and acceptance v1.2](team_execution_and_acceptance.md) supplies
-the current module owners, shared handoffs, weekly commands, and evidence gates.
-The schedule below retains the original scope and dates. The November 4 contract
-checkpoint is not assumed met: record a frozen version and migrations, or record
-the missed checkpoint and recovery plan against the November 8 gate.
+The November 12 Week 2/3 amendment adapts the user-supplied `raft.md` into a
+local collaboration workbench over the frozen Week 1 runtime foundation.
+[Team execution and acceptance v1.3](team_execution_and_acceptance.md) assigns
+implementation and evidence. The [Raft collaboration amendment](raft_collaboration_weeks_02_03.md)
+defines feature scope, new records, v1 compatibility, bridge recovery, and
+RFT-01 through RFT-12. This is a plan, not implemented product functionality.
+
+Only the Week 2/3 slice and its acceptance replace the earlier delivery scope.
+The Week 1 cells, gate, and original acceptance history stay unchanged. Sections
+1-18 and 20.2 remain the full-platform design/reference; their later milestones
+are not brought wholesale into the November 22 commitment. Existing v1 execution
+contracts, policy, source files, tests, and provider/isolation boundaries remain
+unchanged. The narrowly admitted mixed channel and confirmed notes are defined
+in the amendment, not an implicit implementation of general groups or M7 memory.
 
 ### 19.1 Delivery boundary
 
 This calendar is the agreed three-week window: Week 1 is 2026-11-02 to 2026-11-08, Week 2 is 2026-11-09 to 2026-11-15, and Week 3 is 2026-11-16 to 2026-11-22. It assumes four contributors and an existing EvoAgentX checkout. Replace Member A-D with the team's names at kickoff. Before implementation, verify the actual target repository root, base commit, current worktree changes, Python 3.11, and Docker availability; the local checkout root must be confirmed for each contributor.
 
-The three-week result is a tested coding-task vertical slice: a CLI accepts a task, persists it in SQLite, a coordinator delegates one bounded child task, an EvoAgentX-backed worker makes validated one-turn decisions, the child uses only brokered file/Python tools in an isolated workspace, and the coordinator returns a Markdown handoff with actual test evidence. A deterministic fake provider is required for repeatable tests. A DeepSeek or HKGAI live smoke test is required only when the team has valid credentials; it must be reported separately from fake-provider results.
+The revision is written on November 12. Record actual prerequisite and baseline
+status; do not backdate work or infer that the November 4/8 checkpoints passed.
+First complete a workspace-to-Coder execution slice, then add Reviewer, at most
+one revision cycle, human delivery review, minimal confirmed notes, and recovery.
+The browser workbench follows the backend; the new workspace CLI remains usable.
 
-This slice demonstrates durable task flow and parent-child collaboration. It does not claim production readiness or completion of the full platform. Hermes-informed tool registry, child-scope, decision-validation, durable-completion, and structured-handoff details are part of this slice; progressive skills and layered memory remain post-MVP. Keep grandchildren, peer negotiation, mixed human-agent groups, web retrieval, Git integration, broad approval workflows, offline evolution, and a second research workflow outside this three-week commitment. Revisit them only after the Week 3 gate passes.
+One local workspace contains Coder and Reviewer teammates, a development channel,
+task threads, and two pre-provisioned human identities. A task card can be created
+from a message and claimed once. TeamAgent IDs persist across assignments while
+every execution retains fresh v1 Agent/Session IDs. Ordinary chat is stored in
+new collaboration records without a Run; the bridge creates authorized v1 input
+only for admitted execution. Existing messages, task assignees, and grants keep
+their original meanings.
+
+One work item owns one Run and root ledger. Coordinator, Coder, Reviewer, and a
+bounded revision share its budget/deadline, with children at depth one. The
+original root-plus-one-child case remains a regression baseline. Workspaces,
+claims, mappings, and notes use additive modules/tables and an explicit replayable
+bridge; there is one runtime, not a second orchestration engine. Use the new
+`python -m macp.workspace` entry point without changing the existing CLI.
+
+Actual file/Python operations still pass through the broker and private Docker
+execution. Delivery combines immutable text artifacts, captured checks, trusted
+acceptance, and an authenticated human review tied to the candidate. A fake model
+supports repeatability; a live DeepSeek/HKGAI smoke is separate and conditional on
+valid credentials. Fake tools never establish sandbox acceptance.
+
+Defer cloud/remote daemons, arbitrary external runtimes, broad multiuser tenancy,
+DM UI, peer negotiation, grandchildren, reminders, production/external-write
+approvals, web/Git integrations, Office/PDF outputs, autonomous skills/experience,
+and offline evolution. Do not run or advertise the supplied note's installer
+commands as project setup. Full-platform milestones remain later work.
 
 ### 19.2 Four-person work allocation
 
-Each cell names a reviewable artifact and the evidence that closes it. Every contributor has an implementation or evaluation deliverable in every week; research spikes must end in a decision record and executable check.
+Each cell names a reviewable deliverable. The Week 1 column is preserved verbatim.
+A owns API/control and D owns only the small rendered views; B/C retain their
+behavior tests and raw evidence so evaluation is not displaced by frontend work.
 
-| Owner / workstream | Week 1: contracts and risk spikes (Nov 2-8) | Week 2: vertical slice (Nov 9-15) | Week 3: recovery and release evidence (Nov 16-22) |
+| Owner / workstream | Week 1: contracts and risk spikes (Nov 2-8) | Week 2: workspace-to-execution (Nov 9-15) | Week 3: review, continuity, release (Nov 16-22) |
 | --- | --- | --- | --- |
-| **Member A - runtime and integration** | Freeze Task, Attempt, AgentSession, Grant, Message, Artifact, and TurnDecision contracts; add SQLite schema and state-transition tests. Deliver an ADR naming the target repository/base commit and recording scope decisions. | Implement durable intake, task dispatch, parent-to-child delegation with maximum depth 1, message/artifact handoff, and idempotent command handling against the frozen contracts. Demonstrate a fake-worker end-to-end trace. | Implement restart reconciliation for pending/interrupted work, cancellation generation fencing, and CLI status/resume/export commands. Run the release integration suite and publish the final architecture/known-limitations note. |
-| **Member B - EvoAgentX and model adapter** | Prove the pinned EvoAgentX Agent/Action/BaseLLM integration shape with a deterministic fake provider; validate structured turn decisions and add adapter contract tests. Record any upstream incompatibility before changing the plan. | Implement the one-turn runner, per-agent context projection, model usage/timing attribution where available, and child completion handoff. Demonstrate a fixture task through the CLI with no real credentials. | Add bounded retry/error mapping and a coordinator review/acceptance-summary turn that cites test evidence. Run one live DeepSeek or HKGAI smoke test if credentials are available; otherwise document that live-provider behavior remains unverified. |
-| **Member C - tools and isolation** | Time-box a Docker feasibility spike; define tool allowlists, workspace boundaries, resource limits, and a short threat model. Add path traversal and unauthorized-scope tests before building the broker. | Implement the private workspace, safe file operations, and isolated Python/test execution with timeout, output limits, cleanup, and typed results. Prove allowed access succeeds and out-of-scope paths/commands are denied. | Harden failure cleanup and process termination; test timeout, malformed input, workspace escape, and cancellation during a tool run. Record the exact isolation limits and any Docker-dependent gaps; do not describe a local subprocess as a security sandbox. |
-| **Member D - evaluation, observability, and CI** | Create a small fixed set of repository-repair fixtures with independent expected outcomes; add the test/trace harness and CI checks for contracts, packaging, and CLI help. Publish the metric definitions before collecting results. | Add end-to-end tests for successful handoff, model/tool failure, denied access, and missing credentials. Produce structured run summaries for outcome, elapsed time, attempts, tool exit status, and provider usage when present. | Run a descriptive pilot comparing the single-agent and parent-child modes on the same fixed fixtures and budget; publish all runs, failures, and limitations. Verify clean setup commands and attach the final test report to the demo handoff. Do not claim statistical significance from a small pilot. |
+| **Member A - runtime and integration** | Freeze Task, Attempt, AgentSession, Grant, Message, Artifact, and TurnDecision contracts; add SQLite schema and state-transition tests. Deliver an ADR naming the target repository/base commit and recording scope decisions. | Add workspace records, atomic claims, stable teammate/execution bindings, authenticated local API, and the recoverable bridge to unchanged v1 intake. Complete root-to-Coder dispatch and durable evidence projection. | Add Reviewer/rework under the same root budget; bind human delivery review to input/candidate revisions; reconcile bridge/runtime crashes and cancellation; expose controls through the new workspace entry point. |
+| **Member B - EvoAgentX and model adapter** | Prove the pinned EvoAgentX Agent/Action/BaseLLM integration shape with a deterministic fake provider; validate structured turn decisions and add adapter contract tests. Record any upstream incompatibility before changing the plan. | Wrap the frozen worker/context interfaces with teammate mapping and authorized thread projection; implement the remaining one-turn runner and a legal fake Coder flow. Show fresh sessions for repeated work by one teammate. | Implement bounded Reviewer handoff/rework, next-turn clarification, and versioned human-confirmed teammate notes. Preserve separately counted corrections and explicit DeepSeek/HKGAI live smoke evidence. |
+| **Member C - tools and isolation** | Time-box a Docker feasibility spike; define tool allowlists, workspace boundaries, resource limits, and a short threat model. Add path traversal and unauthorized-scope tests before building the broker. | Complete private snapshots, brokered file/Python tools, real Docker limits/cleanup, and typed check evidence. Review workspace/artifact permissions; do not expose local daemon/CLI credentials. | Validate reviewer snapshot transfer, cancellation/timeout/escape/quota behavior, and scope denial for notes/artifact downloads. Preserve actual sandbox evidence and fail/not-run limitations. |
+| **Member D - evaluation, observability, and CI** | Create a small fixed set of repository-repair fixtures with independent expected outcomes; add the test/trace harness and CI checks for contracts, packaging, and CLI help. Publish the metric definitions before collecting results. | Keep trusted scoring/telemetry; extend trace attribution to work items and input/claim revisions. After the backend works, connect a small thread/task-list view to A's API and test actual event projection. | Complete the minimal workbench and human review flow; compare single agent with the fixed Coder-Reviewer pipeline under the same total budget and fixed notes. Publish all outcomes, recovery/UI evidence, and clean reproduction steps. |
 
 ### 19.3 Week-by-week integration gates
 
 | Gate | Required result to proceed |
 | --- | --- |
 | **Week 1 - Nov 8** | Target repository and baseline are confirmed; the package/CLI shell imports; contracts and SQLite transitions pass deterministic tests; the fake provider returns a validated decision; Docker/tool isolation feasibility is decided; at least one fixed repair fixture runs in CI. Each owner presents the week's artifact and its test or decision evidence. |
-| **Week 2 - Nov 15** | A CLI task completes through coordinator -> one child -> tool broker -> test result -> Markdown handoff using the fake provider. A forbidden path/command is denied, a timeout is bounded, and the trace links the final report to the actual test result. No credential or UI dependency blocks this gate. |
-| **Week 3 - Nov 22** | A clean setup reproduces the demo; restart/cancel behavior rejects stale completion; the fixed-fixture pilot reports every attempt and failure; the final acceptance checklist marks each item pass/fail/not-run with evidence. Any live-provider smoke is clearly separated from deterministic tests. |
+| **Week 2 - Nov 15** | RFT-01 through RFT-05: unchanged baseline, persistent teammate/fresh sessions, authenticated channel/thread, atomic claim with one admitted Run, coordinator-to-Coder execution through real isolated tools, and evidence projected to a minimal thread/task view. Fake-provider and sandbox evidence remain distinct. |
+| **Week 3 - Nov 22** | RFT-01 through RFT-12: Reviewer plus at most one revision share the same root budget; human corrections/notes/delivery are versioned; restart and cancellation reconcile both bridge and runtime; UI/CLI agree; the clean reproduction and descriptive pilot report every outcome. Live-provider evidence remains separate. |
 
 ### 19.4 Integration rules and scope control
 
 - Member A owns shared domain contracts and merges schema changes. Freeze the first version by the end of Nov 4; after that, a breaking change needs a short ADR, a migration note, and updates to contract tests before dependent branches integrate.
+- This amendment specifically keeps that Week 1 version unchanged. Record new
+  workspace interfaces separately. A required baseline change is a scope gap;
+  document and defer it rather than modifying frozen files without a scope revision.
 - All workstreams start against fakes and contract tests. Do not block adapter, sandbox, or evaluation work on live model credentials.
 - Keep one clear owner per module. Review permission and workspace changes with Member C; review acceptance claims and metrics with Member D. Every merge request includes the relevant command, result, and known limitation.
 - Integrate at least twice per week and demo at each weekly gate. Fix a broken main branch before adding features. A task is done only when its acceptance evidence is checked into or linked from the project.
 - If Docker or the target Python environment is unavailable by Nov 4, record the blocker and adjust the MVP gate explicitly. The team may still test orchestration with a fake tool, but must label sandbox acceptance as not run and must not claim isolated execution.
-- If Week 1 contracts or the Week 2 end-to-end slice fail, cut optional retry polish or pilot breadth before weakening permission, timeout, or evidence checks.
+- An unmet Week 1/2 prerequisite remains visible. Cut optional appearance, extra
+  channels, Ops-Agent, reminders, connectors, or pilot breadth before weakening
+  identity, budget, timeout, isolation, or evidence checks. If required work cannot
+  fit by November 22, record a revised date; a UI mock does not pass the backend gate.
 
 ### 19.5 Immediate backlog, in dependency order
 
 1. Confirm the target checkout, cleanly identify existing changes, pin the baseline commit, and verify Python/Docker prerequisites.
 2. Freeze contracts and state-transition tests; add the minimal SQLite schema and fake provider interface.
 3. Complete the EvoAgentX one-turn adapter and package/CLI smoke before connecting real credentials.
-4. Implement the tool broker and isolated file/Python fixture with positive and denied-access tests.
-5. Wire coordinator-to-child delegation, durable handoff, and the Markdown report to the actual test result.
-6. Add restart/cancel fencing, run the fixed-fixture pilot, and publish a pass/fail evidence report with deferred scope.
+4. Treat items 1-3 as retained Week 1 prerequisites, not permission to rewrite them.
+   Record the actual baseline/hash audit and outstanding blockers.
+5. Agree extension records, claim revisions, stable intake/projection identities,
+   authorized API DTOs, and TeamAgent-to-v1 mappings; add focused compatibility tests.
+6. Complete the broker and isolated file/Python fixture. Wire workspace task claim
+   through the root/Coder flow and return real checks to the task thread.
+7. Connect the minimal workbench to persisted events after the backend gate.
+8. Add the Reviewer child, one bounded revision pair, input-revision acknowledgement,
+   confirmed notes, and candidate-bound human delivery acceptance.
+9. Inject bridge/runtime crashes, duplicate claims/projections, cancellation and
+   stale results; verify cleanup and unresolved-outcome handling.
+10. Reproduce the browser/CLI demo and paired fixed-fixture pilot; publish Week 2/3
+    records with all failures, unrun requirements, baseline preservation, and scope.
 
-For each backlog item, define the input, output, owner, and acceptance evidence before implementation. Keep changes small, run the focused test and the relevant integration test, inspect the trace, then merge. Preserve exact failure traces when revising a design; do not use prompt changes to mask a missing runtime invariant.
+For each item, define input, output, owner, and evidence before implementation.
+Keep changes small and preserve exact failure traces. Week 1 evidence is retained;
+new results are appended to the appropriate Week 2/3 record.
 
 ## 20. Definition of done
 
 ### 20.1 Three-week MVP acceptance (Nov 2-22, 2026)
 
-These gates define the time-boxed result only. Mark each item pass, fail, or not run and link the actual test, trace, or report. Do not infer full-platform completion from this checklist.
+These gates define the amended time-boxed result only. Mark each item pass, fail,
+or not run and link actual evidence. See RFT-01 through RFT-12 in the linked
+amendment for detailed scenarios. Plans, fake tool results, and UI screenshots do
+not establish full-platform or sandbox acceptance.
 
 - [ ] A clean supported environment can install the project, import both `macp` and `evoagentx`, and run CLI help from documented commands.
-- [ ] A deterministic fake-provider run persists a root task, one child task, attempts, messages, and artifact references; child depth is bounded at one.
-- [ ] The child completes one Python repository-repair fixture through validated one-turn decisions and a brokered tool call; unknown schemas, malformed decisions, and forbidden scope never dispatch a handler.
-- [ ] Each child has fresh context and a narrower grant; calls and any separate correction turn are charged to the same root budget. No invalid decision receives more than one correction attempt.
+- [ ] Week 1 files, v1 schema/policy semantics, tests, and historical evidence are unchanged; the original one-child acceptance case is retained alongside new workspace cases.
+- [ ] One persistent teammate participates in two work items through distinct v1 Agent/Session IDs; no private context, note, or grant leaks between identities or scopes.
+- [ ] Two authenticated human members can discuss work in a channel/thread before a Run exists. Explicit submission and atomic claiming admit one work item/Run; duplicate requests do not reset its budget.
+- [ ] A fake-provider root/Coder flow completes a Python repair fixture through real brokered isolated tools, and the thread/task view cites the recorded checks and artifacts. Malformed decisions and forbidden scope never dispatch a handler.
+- [ ] Reviewer receives the bound candidate and evidence; at most one coding/review revision pair is permitted. All children remain at depth one with fresh contexts and narrower grants; all stages/retries/corrections share one root budget/deadline. No invalid decision receives more than one correction attempt.
+- [ ] Human corrections carry an acknowledged input revision; confirmed teammate notes carry owner/scope/version/hash and survive restart. Old-input/candidate delivery acceptance and unauthorized note reads are rejected.
 - [ ] Workspace path escape and unauthorized tool requests are denied; Python execution has a verified timeout and cleanup path in the declared Docker environment.
 - [ ] The final Markdown handoff contains the actual test command/result and links to the run trace; model usage/cost fields are reported only when supplied by the provider.
-- [ ] Restart/cancel tests cover completion-before-delivery crashes, duplicate delivery consumers, child construction racing cancellation, and missing terminal evidence; stale results cannot complete a cancelled generation.
-- [ ] Worker exit reason and trusted acceptance are distinct. A useful summary, missing test evidence, or failing checks cannot by itself set task success.
-- [ ] The fixed-fixture pilot reports all runs, failures, configuration, budget, and known limitations; it makes no unsupported performance or significance claim.
+- [ ] Restart/cancel tests cover extension claim before intake, intake before binding, completion before projection/delivery, duplicate consumers, late child construction, and missing terminal evidence. Stale results cannot publish; unresolved cleanup blocks replacement execution.
+- [ ] Worker exit, trusted execution verdict, and human delivery review are distinct. Done requires current candidate/input references, required trusted checks, review completion, and authenticated human acceptance. Useful prose or failing checks cannot establish success.
+- [ ] The small workbench and new workspace CLI show the same persisted owner, stage, artifacts, checks, and failures; reconnect catches up without another execution. A real browser interaction demonstrates the implemented flow.
+- [ ] The single-agent versus fixed Coder-Reviewer pilot freezes model, tools, fixtures, total root budget, and note snapshots; reports every run/failure and full stage overhead; and makes no unsupported dynamic-collaboration, memory, UI, or significance claim.
 - [ ] Live-provider verification is marked pass only when a real DeepSeek/HKGAI request and tool-result round trip were run; otherwise it is marked not run.
 
 ### 20.2 Complete-platform definition of done
