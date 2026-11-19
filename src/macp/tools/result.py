@@ -41,16 +41,22 @@ MAX_SAFE_SUMMARY_CHARS = 1000
 
 TRUNCATION_TEMPLATE = "\n...[truncated: showing {shown} of {total} characters]"
 
+#: Upper bound on the marker text itself. A value longer than ``limit`` plus
+#: this cannot be one this module produced, so it is bounded without hashing.
+_MAX_MARKER_CHARS = 128
+
 
 def _digest(value: str) -> str:
     """Fingerprint of one bounded field value.
 
-    Provenance records this so a copied total can be tied to the exact text it
-    was measured from. If the text changes, the digest no longer matches and
-    the field is capped afresh instead of inheriting a stale total.
+    ``surrogatepass`` keeps arbitrary Python strings hashable: an exception
+    message can contain an unpaired surrogate, and a strict UTF-8 encode would
+    raise from inside result construction, escaping the handler-error boundary.
     """
 
-    return hashlib.sha256(value.encode("utf-8")).hexdigest()
+    return hashlib.sha256(
+        value.encode("utf-8", errors="surrogatepass")
+    ).hexdigest()
 
 
 _TruncationEvidence = tuple[int, str]
@@ -131,11 +137,6 @@ class ToolResult(BaseModel):
         default_factory=dict
     )
 
-    #: True once bounds have been applied to this instance. Standard Pydantic
-    #: revalidation of an existing object must not clear or rewrite its
-    #: evidence.
-    _bounds_applied: bool = PrivateAttr(default=False)
-
     operation_id: str = Field(min_length=1, max_length=256)
     ok: bool
     error_code: str | None = Field(default=None, max_length=128)
@@ -151,29 +152,21 @@ class ToolResult(BaseModel):
     def _apply_output_bounds(self, info: ValidationInfo) -> ToolResult:
         """Cap every prompt-facing text field before the object is used.
 
-        A field keeps its recorded total only when the validation context
-        carries provenance **and** the digest of the field still matches the
-        text that provenance was measured from. A copied result whose text was
-        replaced therefore cannot inherit the old total, and a genuine
-        4,001-character total survives a copy even though the stored value is
-        4,048 characters with its marker.
+        A field keeps its recorded total only when the digest of its current
+        text matches the digest stored with that total. Evidence comes from
+        this instance and from the copy context; a copied result whose text was
+        replaced fails the digest check and is bounded again, while a genuine
+        result revalidated through any standard Pydantic entry point keeps its
+        evidence unchanged.
 
-        Revalidating an existing instance through a standard Pydantic entry
-        point has no context; that instance's evidence is already final and is
-        left untouched.
+        Oversized values are bounded *before* hashing. A provenance candidate
+        longer than ``limit + marker`` cannot be a bounded value this module
+        produced, so it is truncated without allocating a second copy of the
+        full input.
         """
 
-        if self._bounds_applied:
-            return self
-
-        inherited = _inherited_totals(info.context)
-        if not inherited and self._truncation_totals:
-            # Standard Pydantic revalidation (model_validate, TypeAdapter, or a
-            # parent model) of an object that already holds evidence.
-            self._bounds_applied = True
-            return self
-
-        totals: dict[str, tuple[int, str]] = dict(inherited)
+        totals: dict[str, tuple[int, str]] = dict(self._truncation_totals)
+        totals.update(_inherited_totals(info.context))
 
         for field_name, limit in (
             ("stdout", MAX_STREAM_CHARS),
@@ -184,7 +177,11 @@ class ToolResult(BaseModel):
             if value is None or len(value) <= limit:
                 continue
             evidence = totals.get(field_name)
-            if evidence is not None and evidence[1] == _digest(value):
+            if (
+                evidence is not None
+                and len(value) <= limit + _MAX_MARKER_CHARS
+                and evidence[1] == _digest(value)
+            ):
                 # Same bounded text this provenance describes; keep the total.
                 continue
             marker = TRUNCATION_TEMPLATE.format(shown=limit, total=len(value))
@@ -194,7 +191,6 @@ class ToolResult(BaseModel):
 
         self._truncation_totals.clear()
         self._truncation_totals.update(totals)
-        self._bounds_applied = True
         return self
 
     @field_validator("artifact_ids", mode="after")

@@ -198,3 +198,60 @@ def test_raw_marker_text_cannot_claim_a_total() -> None:
     assert result.stdout is not None
     assert "12345678" not in result.stdout
     assert f"of {len(raw)} characters" in result.stdout
+
+
+# ---------------------------------------------------------------------------
+# F3: changed copies are bounded at standard validation entry points.
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(("field", "limit"), FIELDS)
+@pytest.mark.parametrize("history", ["short", "truncated"])
+@pytest.mark.parametrize("entry", ["model_validate", "type_adapter", "parent"])
+def test_changed_copy_is_bounded_by_standard_validation(
+    field: str, limit: int, history: str, entry: str
+) -> None:
+    original = (
+        _result(**{field: "s" * 10})
+        if history == "short"
+        else _result(**{field: "x" * 100_000})
+    )
+    tampered = BaseModel.model_copy(original, update={field: "y" * 90_000})
+
+    if entry == "model_validate":
+        checked = ToolResult.model_validate(tampered)
+    elif entry == "type_adapter":
+        checked = TypeAdapter(ToolResult).validate_python(tampered)
+    else:
+        checked = _Envelope(result=tampered).result
+
+    value = getattr(checked, field)
+    assert value is not None
+    assert len(value) <= limit + 200
+
+
+# ---------------------------------------------------------------------------
+# F4: oversized provenance candidates are bounded before hashing.
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(("field", "limit"), FIELDS)
+@pytest.mark.parametrize("size", [2_000_000, 8_000_000])
+def test_oversized_candidate_is_not_hashed(
+    field: str, limit: int, size: int, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import macp.tools.result as result_module
+
+    hashed: list[int] = []
+    original_digest = result_module._digest
+
+    def counting(value: str) -> str:
+        hashed.append(len(value))
+        return original_digest(value)
+
+    monkeypatch.setattr(result_module, "_digest", counting)
+
+    ToolResult(operation_id=OPERATION_ID, ok=True, **{field: "x" * size})
+
+    assert hashed
+    assert max(hashed) <= limit + 200

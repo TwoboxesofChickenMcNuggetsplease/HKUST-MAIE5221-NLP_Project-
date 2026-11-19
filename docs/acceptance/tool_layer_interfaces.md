@@ -308,9 +308,17 @@ validation, so a result whose fields were tampered with becomes
 
 Truncation totals are bound to the exact bounded text by a digest. A copy
 keeps the original total only when the field still holds that text; a
-replaced or tampered value is measured and capped afresh. Revalidating an
-existing result through a standard Pydantic entry point leaves its
-evidence untouched.
+replaced or tampered value is measured and capped afresh at every entry
+point, including `model_validate`, `TypeAdapter`, and parent-model
+validation. Oversized candidates are bounded before hashing, so checking
+provenance never allocates a second copy of the full output. Genuine
+evidence is left untouched.
+
+Provenance is process-local. A result that is serialised and reloaded
+records its stored length, not the original raw total, because the
+fingerprint is a private attribute and is not exported. Replaying results
+across processes needs a separate trusted replay contract; no current
+caller under `src/macp` persists and reloads `ToolResult`.
 
 ### 8.3 Grant authority reads
 

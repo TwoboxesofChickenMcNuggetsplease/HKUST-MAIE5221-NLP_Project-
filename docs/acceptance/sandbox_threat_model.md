@@ -419,7 +419,7 @@ python -m pytest tests/macp/unit/ -q
 Result:
 
 ```text
-802 passed, 29 skipped in 20.82s
+834 passed, 29 skipped in 21.17s
 (770 before the provenance regressions; 754 before the post-merge follow-up)
 ```
 

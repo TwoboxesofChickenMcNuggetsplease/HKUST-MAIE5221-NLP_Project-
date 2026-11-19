@@ -315,26 +315,35 @@ def _grant_permits(grant: Any, definition: ToolDefinition) -> bool:
         return False
 
 
-def _grant_permits_unchecked(grant: Any, definition: ToolDefinition) -> bool:
-    """Evaluate tool authority without a safety net; callers use the wrapper."""
+def _grant_is_current(grant: Any) -> bool:
+    """Whether revocation and expiry still permit use right now.
+
+    Only the time-sensitive fields are read; scope is deliberately excluded so
+    this can run after a scope evaluation without re-entering it. Any read or
+    evaluation failure denies.
+    """
 
     if grant is None:
         return False
+    try:
+        state = _read_optional_field(grant, "revocation_state")
+        if state is not _ABSENT:
+            if state == "revoked":
+                return False
+            if state != "active":
+                return False
+        expires_at = _read_optional_field(grant, "expires_at")
+        if expires_at is not _ABSENT:
+            return not _is_expired(expires_at)
+        return True
+    except Exception:  # noqa: BLE001 - unevaluable authority is a denial
+        return False
 
-    # Revocation and expiry are authority fields, not optional metadata. A
-    # genuine absence keeps the documented behaviour (not revoked, no expiry),
-    # but an unreadable or unrecognised value must deny.
-    revocation_state = _read_optional_field(grant, "revocation_state")
-    if revocation_state is not _ABSENT:
-        if revocation_state == "revoked":
-            return False
-        if revocation_state != "active":
-            # Present but outside the supported vocabulary. Do not repair it
-            # by case folding; an unknown state cannot establish authority.
-            return False
 
-    expires_at = _read_optional_field(grant, "expires_at")
-    if expires_at is not _ABSENT and _is_expired(expires_at):
+def _grant_permits_unchecked(grant: Any, definition: ToolDefinition) -> bool:
+    """Evaluate tool authority without a safety net; callers use the wrapper."""
+
+    if grant is None or not _grant_is_current(grant):
         return False
 
     scope = _grant_tool_scope(grant)
@@ -629,6 +638,18 @@ class ToolBroker:
                 operation_id,
                 ToolErrorCode.UNAUTHORIZED,
                 "The current grant no longer authorises the requested resources.",
+                started,
+            )
+
+        # The final scope read can itself be slow. Recheck the time-sensitive
+        # fields after it, so an adapter that finishes reading after expiry or
+        # revocation cannot start the handler. This narrows the adapter-read
+        # window; it is not a claim of atomic, race-free authorisation.
+        if not _grant_is_current(grant):
+            return self._refuse(
+                operation_id,
+                ToolErrorCode.UNAUTHORIZED,
+                "The current grant is no longer valid.",
                 started,
             )
 
