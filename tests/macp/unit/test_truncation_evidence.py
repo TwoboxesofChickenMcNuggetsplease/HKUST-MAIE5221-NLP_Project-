@@ -333,3 +333,39 @@ def test_oversized_value_is_not_hashed_at_standard_entry(
 
     assert hashed
     assert max(hashed) <= MAX_STREAM_CHARS + 200
+
+
+def test_unrelated_context_cannot_override_instance_evidence() -> None:
+    """Ordinary validation context is not provenance."""
+
+    original = _result(stdout="x" * (MAX_STREAM_CHARS + 1))
+    before = original.stdout
+
+    TypeAdapter(ToolResult).validate_python(
+        original,
+        context={"truncation_totals": {"stdout": (123, "0" * 64)}},
+    )
+
+    assert original.stdout == before
+    assert f"of {MAX_STREAM_CHARS + 1} characters" in (original.stdout or "")
+
+
+def test_no_update_copy_preserves_the_field_set() -> None:
+    original = ToolResult(operation_id=OPERATION_ID, ok=True)
+
+    copied = original.model_copy()
+
+    assert copied.model_dump(exclude_unset=True) == {
+        "operation_id": OPERATION_ID,
+        "ok": True,
+    }
+
+
+def test_update_copy_marks_only_supplied_fields() -> None:
+    original = ToolResult(operation_id=OPERATION_ID, ok=True)
+
+    copied = original.model_copy(update={"duration_ms": 5})
+
+    supplied = copied.model_dump(exclude_unset=True)
+    assert supplied["duration_ms"] == 5
+    assert "stdout" not in supplied

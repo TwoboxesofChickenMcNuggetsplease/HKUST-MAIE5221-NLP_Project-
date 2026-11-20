@@ -67,6 +67,8 @@ Second follow-up, provenance regressions: **834 passed, 29 skipped**,
 adding `test_truncation_evidence.py` (56 cases) and
 `test_final_authority.py` (8 cases).
 
+Third follow-up, context isolation and copy semantics: **843 passed, 29 skipped**.
+
 The skips are 26 `test_reference_bootstrap.py` cases that require PowerShell,
 which is unavailable on this host, plus 3 Windows-only device-semantics cases.
 None is a passing isolation check.

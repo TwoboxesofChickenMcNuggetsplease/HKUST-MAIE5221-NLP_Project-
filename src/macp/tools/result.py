@@ -62,35 +62,49 @@ def _digest(value: str) -> str:
 _TruncationEvidence = tuple[int, str]
 
 
-def _inherited_totals(context: Any) -> dict[str, _TruncationEvidence]:
-    """Read trusted truncation provenance from a validation context.
+def _copy_provenance(
+    context: Any,
+) -> tuple[dict[str, _TruncationEvidence], tuple[str, ...]]:
+    """Read provenance and replaced fields supplied by ``validated_copy``.
 
-    Each entry is ``(original_total, digest_of_bounded_value)``. The total is
-    metadata; the digest is the proof that the field still holds the text that
-    produced it. Provenance is only ever supplied by
-    :meth:`ToolResult.validated_copy`, for fields that copy did not replace, and
-    raw text is never parsed for a total.
+    Only a context tagged with ``provenance_origin == "validated_copy"`` is
+    trusted. Ordinary validation context is ignored, so a caller cannot
+    override an instance's own recorded evidence by passing an unrelated
+    ``truncation_totals`` entry to ``model_validate`` or ``TypeAdapter``.
+
+    Each evidence entry is ``(original_total, digest_of_bounded_value)``. The
+    total is metadata; the digest proves the field still holds the text that
+    produced it. Raw text is never parsed for a total.
     """
 
     if not isinstance(context, Mapping):
-        return {}
-    raw = context.get("truncation_totals")
-    if not isinstance(raw, Mapping):
-        return {}
+        return {}, ()
+    if context.get("provenance_origin") != "validated_copy":
+        return {}, ()
+
     evidence: dict[str, _TruncationEvidence] = {}
-    for key, entry in raw.items():
-        if not isinstance(key, str):
-            continue
-        if not isinstance(entry, tuple) or len(entry) != 2:
-            continue
-        total, digest = entry
-        if (
-            isinstance(total, int)
-            and not isinstance(total, bool)
-            and isinstance(digest, str)
-        ):
-            evidence[key] = (total, digest)
-    return evidence
+    raw = context.get("truncation_totals")
+    if isinstance(raw, Mapping):
+        for key, entry in raw.items():
+            if not isinstance(key, str):
+                continue
+            if not isinstance(entry, tuple) or len(entry) != 2:
+                continue
+            total, digest = entry
+            if (
+                isinstance(total, int)
+                and not isinstance(total, bool)
+                and isinstance(digest, str)
+            ):
+                evidence[key] = (total, digest)
+
+    replaced_raw = context.get("replaced_fields")
+    replaced: tuple[str, ...] = ()
+    if isinstance(replaced_raw, (tuple, list, set, frozenset)):
+        replaced = tuple(
+            item for item in replaced_raw if isinstance(item, str)
+        )
+    return evidence, replaced
 
 
 class ToolResult(BaseModel):
@@ -165,8 +179,12 @@ class ToolResult(BaseModel):
         full input.
         """
 
+        inherited, replaced = _copy_provenance(info.context)
         totals: dict[str, tuple[int, str]] = dict(self._truncation_totals)
-        totals.update(_inherited_totals(info.context))
+        # A field replaced by the copy has no trusted history.
+        for field_name in replaced:
+            totals.pop(field_name, None)
+        totals.update(inherited)
 
         for field_name, limit in (
             ("stdout", MAX_STREAM_CHARS),
@@ -232,15 +250,29 @@ class ToolResult(BaseModel):
 
         payload = self.model_dump()
         provenance = dict(self._truncation_totals)
+        updates: dict[str, Any] = {}
+        replaced: tuple[str, ...] = ()
         if update is not None:
             updates = dict(update)
             payload.update(updates)
+            replaced = tuple(updates)
             # A replaced field has no trusted history: measure it afresh.
-            for field_name in updates:
+            for field_name in replaced:
                 provenance.pop(field_name, None)
-        return type(self).model_validate(
-            payload, context={"truncation_totals": provenance}
+        copied = type(self).model_validate(
+            payload,
+            context={
+                "provenance_origin": "validated_copy",
+                "truncation_totals": provenance,
+                "replaced_fields": replaced,
+            },
         )
+        # A full dump makes every default look explicitly supplied. Restore the
+        # original field-set semantics, adding only keys the update provided.
+        fields_set = set(self.__pydantic_fields_set__)
+        fields_set.update(updates)
+        object.__setattr__(copied, "__pydantic_fields_set__", fields_set)
+        return copied
 
     def model_copy(
         self,

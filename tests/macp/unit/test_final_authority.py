@@ -38,10 +38,16 @@ class _TransitioningGrant(dict):
         self._transition = transition
         self._reads = 0
 
+    @property
+    def reads(self) -> int:
+        return self._reads
+
     def __getitem__(self, key: str) -> Any:
         if key == self._field:
             self._reads += 1
-            if self._reads == 1:
+            # Fire on the second read: the pre-probe check has already
+            # passed, so only the post-scope check can refuse the call.
+            if self._reads == 2:
                 self._transition(self)
         return super().__getitem__(key)
 
@@ -88,6 +94,7 @@ def test_authority_lost_during_final_scope_read_is_refused(
         OPERATION_ID, "doc.read", {"resource_ids": ["res_a"]}, grant
     )
 
+    assert grant.reads == 2
     assert result.ok is False
     assert result.error_code == ToolErrorCode.UNAUTHORIZED
     assert calls == []
