@@ -100,17 +100,17 @@ def _thaw_json(value: Any) -> Any:
 def _close_awaitable(value: Any) -> None:
     """Close a coroutine that was produced where a plain value was required.
 
-    Closing avoids a ``RuntimeWarning: coroutine was never awaited`` and
-    releases its frame. Failures are ignored: the caller already treats the
-    result as unavailable.
+    Both the ``close`` lookup and its invocation are inside the boundary: a
+    custom awaitable may expose a ``close`` property that raises. Only
+    ``Exception`` is caught, so cancellation semantics are untouched.
     """
 
-    close = getattr(value, "close", None)
-    if callable(close):
-        try:
+    try:
+        close = getattr(value, "close", None)
+        if callable(close):
             close()
-        except Exception:  # noqa: BLE001, S110 - best-effort cleanup
-            pass
+    except Exception:  # noqa: BLE001, S110 - best-effort cleanup
+        pass
 
 
 class ToolRegistryError(ValueError):
@@ -305,10 +305,10 @@ class RegisteredTool:
             result = self.availability_probe()
         except Exception:  # noqa: BLE001 - probes are third-party and untrusted
             return False
-        if inspect.isawaitable(result):
-            _close_awaitable(result)
-            return False
         try:
+            if inspect.isawaitable(result):
+                _close_awaitable(result)
+                return False
             return bool(result)
         except Exception:  # noqa: BLE001 - an unusable probe result is a denial
             return False
