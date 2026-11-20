@@ -175,6 +175,9 @@ class ToolResult(BaseModel):
         ):
             value = getattr(self, field_name)
             if value is None or len(value) <= limit:
+                # No evidence is needed for an in-bounds field. Dropping any
+                # stale entry keeps the record consistent with the value.
+                totals.pop(field_name, None)
                 continue
             evidence = totals.get(field_name)
             if (
@@ -189,8 +192,11 @@ class ToolResult(BaseModel):
             object.__setattr__(self, field_name, bounded)
             totals[field_name] = (len(value), _digest(bounded))
 
-        self._truncation_totals.clear()
-        self._truncation_totals.update(totals)
+        # Replace the private mapping instead of clearing it in place. Pydantic
+        # may hand a revalidated object the same private dict as the original;
+        # mutating it would erase the original's evidence even though its text
+        # never changed.
+        self._truncation_totals = totals
         return self
 
     @field_validator("artifact_ids", mode="after")

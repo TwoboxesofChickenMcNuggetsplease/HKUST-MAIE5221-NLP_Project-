@@ -255,3 +255,81 @@ def test_oversized_candidate_is_not_hashed(
 
     assert hashed
     assert max(hashed) <= limit + 200
+
+
+# ---------------------------------------------------------------------------
+# Additional hardening: private evidence must survive revalidation and must
+# never be trusted from a caller-supplied context.
+# ---------------------------------------------------------------------------
+
+
+def test_total_survives_standard_validation_then_copy() -> None:
+    original = _result(stdout="x" * 100_000)
+
+    ToolResult.model_validate(original)
+    again = original.validated_copy()
+
+    assert "of 100000 characters" in (again.stdout or "")
+
+
+def test_short_replacement_does_not_reuse_stale_total() -> None:
+    original = _result(stdout="x" * 100_000)
+    short = original.validated_copy(update={"stdout": "s" * 10})
+
+    longer = short.validated_copy(update={"stdout": "y" * 5_000})
+
+    assert "of 5000 characters" in (longer.stdout or "")
+
+
+def test_fabricated_context_cannot_widen_bounds() -> None:
+    import hashlib
+
+    payload = {
+        "operation_id": OPERATION_ID,
+        "ok": True,
+        "stdout": "y" * 90_000,
+    }
+    fabricated = {
+        "stdout": (
+            90_000,
+            hashlib.sha256(("y" * 90_000).encode()).hexdigest(),
+        )
+    }
+
+    result = ToolResult.model_validate(
+        payload, context={"truncation_totals": fabricated}
+    )
+
+    assert result.stdout is not None
+    assert len(result.stdout) <= MAX_STREAM_CHARS + 200
+
+
+@pytest.mark.parametrize("entry", ["model_validate", "type_adapter", "parent"])
+def test_oversized_value_is_not_hashed_at_standard_entry(
+    entry: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import macp.tools.result as result_module
+
+    hashed: list[int] = []
+    original_digest = result_module._digest
+
+    def counting(value: str) -> str:
+        hashed.append(len(value))
+        return original_digest(value)
+
+    monkeypatch.setattr(result_module, "_digest", counting)
+
+    payload = {
+        "operation_id": OPERATION_ID,
+        "ok": True,
+        "stdout": "x" * 8_000_000,
+    }
+    if entry == "model_validate":
+        ToolResult.model_validate(payload)
+    elif entry == "type_adapter":
+        TypeAdapter(ToolResult).validate_python(payload)
+    else:
+        _Envelope.model_validate({"result": payload})
+
+    assert hashed
+    assert max(hashed) <= MAX_STREAM_CHARS + 200
