@@ -21,6 +21,9 @@ jobs:
           python-version: "3.11"
       - name: Install packaging and check tools
         run: python -m pip install 'setuptools>=64' wheel pytest pytest-asyncio ruff 'pydantic>=2.9,<3'
+      - name: Install adapter dependencies when integrated
+        if: ${{ hashFiles('requirements-adapter.txt') != '' }}
+        run: python -m pip install -r requirements-adapter.txt
       - name: Install repository shell without optional runtime dependencies
         run: python -m pip install --no-deps --no-build-isolation -e .
       - name: Verify retained upstream source
@@ -37,3 +40,79 @@ jobs:
         run: python -m pytest -q tests/macp/unit/test_fixture_registry.py tests/macp/unit/test_packaging.py
       - name: Lint project-owned Python
         run: python -m ruff check src/macp tests/macp scripts
+      - name: Record D component acceptance evidence
+        if: ${{ !cancelled() }}
+        run: python scripts/check_evaluation.py
+      - name: Verify integrated B and C evidence interfaces
+        if: ${{ !cancelled() && hashFiles('src/macp/agents/runner.py') != '' && hashFiles('src/macp/tools/broker.py') != '' }}
+        run: python -m pytest -q tests/team_integration --junitxml .macp/team-evidence/junit.xml
+      - name: Retain D component evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: d-component-evidence-${{ matrix.os }}
+          path: .macp/d-evidence/
+          include-hidden-files: true
+          if-no-files-found: warn
+          retention-days: 14
+      - name: Retain team interface evidence when integrated
+        if: ${{ always() && hashFiles('src/macp/agents/runner.py') != '' && hashFiles('src/macp/tools/broker.py') != '' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: team-interface-evidence-${{ matrix.os }}
+          path: .macp/team-evidence/
+          include-hidden-files: true
+          if-no-files-found: warn
+          retention-days: 14
+
+  sandbox:
+    name: Implemented Docker cases
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      MACP_SANDBOX_IMAGE: macp-sandbox:ci-${{ github.run_id }}-${{ github.run_attempt }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Detect integrated Docker executor
+        id: owner
+        shell: bash
+        run: |
+          mkdir -p .macp/sandbox-evidence
+          if [ -f src/macp/sandbox/docker.py ]; then
+            echo 'available=true' >> "$GITHUB_OUTPUT"
+          else
+            echo 'available=false' >> "$GITHUB_OUTPUT"
+            echo 'Docker cases: NOT RUN. C executor is not integrated; isolation acceptance is not established.' | tee .macp/sandbox-evidence/not-run.txt >> "$GITHUB_STEP_SUMMARY"
+          fi
+      - uses: actions/setup-python@v5
+        if: steps.owner.outputs.available == 'true'
+        with:
+          python-version: "3.11"
+      - name: Install integration test dependencies
+        if: steps.owner.outputs.available == 'true'
+        run: python -m pip install -r requirements-adapter.txt pytest pytest-asyncio
+      - name: Build the reviewed sandbox image
+        if: steps.owner.outputs.available == 'true'
+        shell: bash
+        run: |
+          set -o pipefail
+          docker build -t "$MACP_SANDBOX_IMAGE" -f sandbox/Dockerfile sandbox 2>&1 | tee .macp/sandbox-evidence/build.txt
+      - name: Record real Docker cases against the resolved image ID
+        if: ${{ !cancelled() && steps.owner.outputs.available == 'true' }}
+        run: python scripts/check_sandbox.py --image "$MACP_SANDBOX_IMAGE"
+      - name: Summarize recorded sandbox results
+        if: always()
+        shell: bash
+        run: |
+          for report in .macp/sandbox-evidence/sandbox-*/report.md; do
+            if [ -f "$report" ]; then cat "$report" >> "$GITHUB_STEP_SUMMARY"; fi
+          done
+      - name: Retain Docker build and test evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: sandbox-evidence-linux
+          path: .macp/sandbox-evidence/
+          include-hidden-files: true
+          if-no-files-found: warn
+          retention-days: 14
