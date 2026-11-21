@@ -388,14 +388,25 @@ Model-generated code is treated as **untrusted and potentially adversarial**. It
 | Fail-closed unknown tool | Broker | Implemented | `test_tool_registry.py::test_unknown_tool_is_reported_without_running_anything` |
 | Handler exception containment | Broker | Implemented | `test_tool_registry.py::test_handler_exception_becomes_a_failed_result_and_host_survives` |
 | Output truncation | Result contract | Implemented | `test_tool_result.py` (12 cases) |
-| Non-root user | Container | Planned, not run | `SandboxLimits.run_as_uid=65534` |
-| Read-only root FS | Container | Planned, not run | `SandboxLimits.read_only_root=True` |
-| tmpfs workspace quota | Container | Planned, not run | `SandboxLimits.workspace_mb=64` |
-| CPU / memory / PID caps | Container | Planned, not run | `SandboxLimits`, `planned_docker_flags()` |
-| Network disabled | Container | Planned, not run | `SandboxLimits.network_enabled=False` |
-| Capability drop | Container | Planned, not run | `planned_docker_flags()` |
-| Timeout + kill | Launcher | Planned, not run (week 2) | `SandboxLimits.timeout_seconds=30` |
-| Artifact export validation | Launcher | Planned, not run (week 2) | Section 3.5 |
+| Non-root user | Container | Implemented, not run | `docker.py::_resource_flags`, `test_docker_executor.py` |
+| Read-only root FS | Container | Implemented, not run | `docker.py::_resource_flags`, `test_docker_executor.py` |
+| tmpfs workspace quota | Container | Implemented, not run | `--tmpfs=/workspace`, size from `SandboxLimits` |
+| CPU / memory / PID caps | Container | Implemented, not run | `--cpus`, `--memory`, `--pids-limit` in `_resource_flags` |
+| Network disabled | Container | Implemented, not run | `--network=none` |
+| Capability drop | Container | Implemented, not run | `--cap-drop=ALL`, `--security-opt=no-new-privileges` |
+| Timeout + kill | Launcher | Implemented, not run | `_wait` kills on deadline; `test_week2_boundaries.py` |
+| Artifact export validation | Launcher | Implemented, not run | `_export`, `_extract_single`; Section 3.5 |
+| Fixed flag set, no escape hatch | Launcher | Implemented | `test_docker_executor.py` (no `--privileged`, volume, or socket) |
+| Image reference cannot be a flag | Launcher | Implemented | `test_week2_boundaries.py` (`-`-prefixed reference refused) |
+| Teardown only after a real create | Launcher | Implemented | `test_week2_boundaries.py` (no `rm` after a failed create) |
+| Oversized stream truncated, not dropped | Launcher | Implemented | `test_week2_boundaries.py` (9 MiB stream) |
+| Deadline re-checked after the last scope read | Broker | Implemented | `test_week2_boundaries.py` (slow adapter, past deadline) |
+| Generation must be a non-negative integer | Broker | Implemented | `test_week2_boundaries.py` (boolean, negative) |
+| Descriptor-based workspace read | Workspace | Implemented | `test_week2_boundaries.py` (bounded, truncating, FIFO, symlink) |
+| Artifact write is all-or-nothing | Python tool | Implemented | `test_week2_boundaries.py` (no partial write) |
+| Cleanup failure is not success | Python tool | Implemented | `test_week2_boundaries.py` (`SANDBOX_CLEANUP_FAILED`) |
+| Lone surrogate in file content | File tool | Implemented | `test_week2_boundaries.py` (`INVALID_CONTENT`) |
+| Input archive spooled, not duplicated | Launcher | Implemented | `_tar_stream` (`SpooledTemporaryFile`) |
 
 ### 5.5 Explicit non-goals for week 1
 
@@ -424,7 +435,12 @@ Result:
 802 passed, 29 skipped in 20.82s    provenance regressions
 834 passed, 29 skipped in 21.17s    second-pass findings
 843 passed, 29 skipped in 22.46s    context isolation and copy semantics
+951 passed, 29 skipped in 30.26s    week-2 tools and self-review (unit only)
 ```
+
+A combined run of the same unit tree plus
+`tests/macp/integration/test_tool_broker.py` reports **970 passed, 29 skipped in
+30.27s**; the integration file adds 19 cases and no skips.
 
 The skips are 26 PowerShell-only `test_reference_bootstrap.py` cases plus 3
 Windows-only device-semantics cases; none is a passing isolation check.

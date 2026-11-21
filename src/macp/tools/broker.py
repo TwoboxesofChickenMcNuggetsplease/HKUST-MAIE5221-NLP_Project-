@@ -317,6 +317,16 @@ def _grant_permits(grant: Any, definition: ToolDefinition) -> bool:
         return False
 
 
+def _is_generation(value: Any) -> bool:
+    """Whether ``value`` is a usable execution generation.
+
+    Rejects booleans (``True == 1``), negatives, and non-integers: a malformed
+    generation cannot establish that the caller is running in the current one.
+    """
+
+    return isinstance(value, int) and not isinstance(value, bool) and value >= 0
+
+
 def _deadline_ok(deadline_at: Any) -> bool:
     """Whether a UTC deadline is still in the future.
 
@@ -686,10 +696,18 @@ class ToolBroker:
                 started,
             )
 
-        # The final scope read can itself be slow. Recheck the time-sensitive
-        # fields after it, so an adapter that finishes reading after expiry or
-        # revocation cannot start the handler. This narrows the adapter-read
-        # window; it is not a claim of atomic, race-free authorisation.
+        # The final scope read can itself be slow. Recheck the whole fence and
+        # the time-sensitive authority fields after it, so an adapter that
+        # finishes reading after expiry, revocation, a generation change, or
+        # the deadline cannot start the handler. This narrows the
+        # adapter-read window; it is not a claim of atomic, race-free
+        # authorisation.
+        fencing = self._fencing_failure(
+            operation_id, generation, expected_generation, deadline_at, started
+        )
+        if fencing is not None:
+            return fencing
+
         if not _grant_is_current(grant):
             return self._refuse(
                 operation_id,
@@ -922,12 +940,19 @@ class ToolBroker:
     ) -> ToolResult | None:
         """Return a refusal when the execution fence is no longer valid.
 
-        ``None`` means both checks passed, or were not requested. A missing
+        `None` means both checks passed, or were not requested. A missing
         generation never satisfies an expected one, and an ambiguous deadline
         is treated as expired.
         """
 
-        if expected_generation is not None and generation != expected_generation:
+        # ``True == 1`` in Python, so a boolean generation must be refused
+        # explicitly rather than compared as an integer.
+        malformed_generation = not (
+            _is_generation(generation) and _is_generation(expected_generation)
+        )
+        if expected_generation is not None and (
+            malformed_generation or generation != expected_generation
+        ):
             return self._refuse(
                 operation_id,
                 ToolErrorCode.STALE_GENERATION,

@@ -115,8 +115,26 @@ def register_python_tool(
         )
         result = executor.run(request)
 
+        # Validate every returned path before writing any of them: a rejection
+        # halfway through would otherwise leave the workspace partially
+        # rewritten by a job the caller is told did not succeed.
+        returned = result.artifacts
+        for relative in returned:
+            try:
+                workspace.resolve(relative)
+            except SandboxSecurityError:
+                return ToolResult(
+                    operation_id="sandbox",
+                    ok=False,
+                    error_code="ARTIFACT_REJECTED",
+                    stderr=result.stderr or None,
+                    exit_code=result.exit_code,
+                    duration_ms=result.duration_ms,
+                    safe_summary="A returned artifact path was rejected.",
+                )
+
         artifact_ids: list[str] = []
-        for relative, content in result.artifacts.items():
+        for relative, content in returned.items():
             try:
                 workspace.write_bytes(relative, content)
             except (SandboxSecurityError, WorkspaceError):
@@ -124,9 +142,40 @@ def register_python_tool(
                     operation_id="sandbox",
                     ok=False,
                     error_code="ARTIFACT_REJECTED",
+                    stderr=result.stderr or None,
+                    exit_code=result.exit_code,
+                    duration_ms=result.duration_ms,
                     safe_summary=f"Returned artifact rejected: {relative!r}.",
                 )
             artifact_ids.append(_artifact_id(relative, content))
+
+        # A container that outlived teardown is a hygiene failure. The job's
+        # output is still reported, but the call must not look like a clean
+        # success while a container is left behind.
+        # ``executor`` is a duck-typed dependency; a stand-in that predates
+        # these fields must not turn a completed job into an AttributeError.
+        cleanup_ok = getattr(result, "cleanup_ok", True)
+        if cleanup_ok is not True:
+            return ToolResult(
+                operation_id="sandbox",
+                ok=False,
+                error_code="SANDBOX_CLEANUP_FAILED",
+                stdout=result.stdout or None,
+                stderr=result.stderr or None,
+                exit_code=result.exit_code,
+                duration_ms=result.duration_ms,
+                artifact_ids=artifact_ids,
+                safe_summary="The sandbox container could not be removed.",
+            )
+
+        missing = tuple(getattr(result, "missing_artifacts", ()))
+        if missing:
+            summary = (
+                f"Sandbox job completed; {len(missing)} declared "
+                "artifact(s) were not produced."
+            )
+        else:
+            summary = "Sandbox job completed." if result.ok else "Sandbox job failed."
 
         return ToolResult(
             operation_id="sandbox",
@@ -138,9 +187,7 @@ def register_python_tool(
             timed_out=result.timed_out,
             duration_ms=result.duration_ms,
             artifact_ids=artifact_ids,
-            safe_summary=(
-                "Sandbox job completed." if result.ok else "Sandbox job failed."
-            ),
+            safe_summary=summary,
         )
 
     registry.register(

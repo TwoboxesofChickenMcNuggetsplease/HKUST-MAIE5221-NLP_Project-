@@ -114,10 +114,32 @@ Stable constants in `macp.tools.broker.ToolErrorCode`:
 | `TOOL_UNAVAILABLE` | Runtime prerequisite missing | No | `None` |
 | `SCHEMA_UNAVAILABLE` | Validator missing, schema malformed, or `$ref` unresolvable | No | `None` |
 | `HANDLER_ERROR` | Handler raised | Yes (partially) | `None` |
+| `STALE_GENERATION` | `generation` does not match `expected_generation`, or either is not a non-negative integer | No | `None` |
+| `DEADLINE_EXCEEDED` | `deadline_at` is missing, naive, malformed, or past | No | `None` |
 
 `HANDLER_ERROR` is the only code where a side effect may have occurred before
 the failure. D should treat such an operation as indeterminate for artifact
 purposes.
+
+`STALE_GENERATION` and `DEADLINE_EXCEEDED` are checked twice: on entry, and
+again immediately before the handler, after the availability probe and after
+the final resource-scope read. A grant, a generation, or a deadline that lapses
+while prerequisites are being evaluated therefore starts no work.
+
+### 4.1 Tool-level codes carried inside a `ToolResult`
+
+The file and Python tools report their own outcomes in the same field. These
+are stable strings but not members of `ToolErrorCode`, because they describe a
+tool's result rather than a broker decision:
+
+| Code | Meaning | Handler ran? |
+| --- | --- | --- |
+| `PATH_REJECTED` | The workspace path was refused | Yes (no I/O performed) |
+| `WORKSPACE_ERROR` | The file or directory is missing, unreadable, or over quota | Yes |
+| `INVALID_CONTENT` | Text cannot be encoded as UTF-8 (for example a lone surrogate) | Yes (nothing written) |
+| `ARTIFACT_REJECTED` | A returned artifact path or size was refused | Yes |
+| `SANDBOX_UNAVAILABLE` | Docker is not usable; the tool refuses rather than running on the host | Yes (no execution) |
+| `SANDBOX_CLEANUP_FAILED` | The job ran but its container could not be removed | Yes |
 
 ## 5. Real payloads
 
@@ -347,11 +369,19 @@ adapter therefore cannot silently become an active grant.
 | Grant expires during the availability probe | `UNAUTHORIZED`, handler not started |
 | Resource scope withdrawn during the probe | `UNAUTHORIZED`, handler not started |
 | Truncation totals across copies | Preserved for unchanged fields; replaced text is measured afresh |
+| Boolean or negative `generation` with an `expected_generation` | `STALE_GENERATION`; `True == 1` is not accepted as a generation |
+| Deadline passes while prerequisites are evaluated | `DEADLINE_EXCEEDED`, handler not started |
+| Tool returns a container that outlives teardown | `SANDBOX_CLEANUP_FAILED`; the job output is still reported |
+| Declared artifact not produced | The call still succeeds, and `missing_artifacts` names it |
 
-## 9. Not in this contract yet
+## 9. Deferred to later scope
 
-* No timeout enforcement in `dispatch`; `timed_out` is always `false` in week 1.
-* No container launch, snapshot export, or cleanup.
-* No streaming; handlers return once.
-* No artifact persistence; `artifact_ids` are strings supplied by the handler
-  or by the future export step, not verified by C in week 1.
+* No interruption of a handler that is already running. The deadline is an
+  admission decision; the container path bounds the process with `docker wait`
+  plus a kill, and the in-process path cannot be stopped from here.
+* No artifact persistence or content verification. Export validates the path,
+  the entry type, and the size; `artifact_ids` are content-derived identifiers,
+  not a statement about the bytes being useful.
+* No cross-process replay of truncation provenance; see 8.2.
+* No orphan sweep. Containers carry `macp.sandbox=1`, so an external audit can
+  find one left behind by a killed host process.

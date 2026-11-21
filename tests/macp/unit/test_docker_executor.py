@@ -16,10 +16,17 @@ from macp.sandbox.docker import (
     DockerExecutor,
     SandboxRequest,
     _SandboxFailure,
-    _tar_files,
+    _tar_stream,
     probe_docker,
 )
 from macp.sandbox.policy import SandboxLimits
+
+
+def _tar_files(files: dict[str, bytes]) -> bytes:
+    """In-memory form of the executor's spooled archive, for assertions."""
+
+    with _tar_stream(files) as stream:
+        return stream.read()
 
 
 def test_missing_client_is_unusable() -> None:

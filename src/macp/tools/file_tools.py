@@ -70,8 +70,13 @@ def register_file_tools(
 
     def read_file(path: str) -> ToolResult:
         try:
+            # A prefix is what a prompt can hold anyway, so a larger file is
+            # previewed rather than refused: refusing would make "read the
+            # first part of this file" impossible.
             data = workspace.read_bytes(
-                path, max_bytes=effective.max_output_chars * 4
+                path,
+                max_bytes=effective.max_output_chars * 4,
+                truncate=True,
             )
         except SandboxSecurityError:
             return _failure("PATH_REJECTED", f"Path rejected: {path!r}.")
@@ -86,7 +91,15 @@ def register_file_tools(
         )
 
     def write_file(path: str, content: str) -> ToolResult:
-        encoded = content.encode("utf-8")
+        try:
+            # An arbitrary Python string can contain an unpaired surrogate,
+            # which strict UTF-8 encoding rejects. That must be a typed failure,
+            # not an exception escaping the handler.
+            encoded = content.encode("utf-8")
+        except UnicodeEncodeError:
+            return _failure(
+                "INVALID_CONTENT", "Content is not representable as UTF-8."
+            )
         try:
             workspace.write_bytes(path, encoded)
         except SandboxSecurityError:

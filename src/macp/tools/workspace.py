@@ -13,7 +13,9 @@ are streamed back out after validation.
 
 from __future__ import annotations
 
+import errno
 import os
+import stat
 from collections.abc import Mapping
 from pathlib import Path
 
@@ -23,9 +25,13 @@ from macp.sandbox.policy import (
     validate_workspace_path,
 )
 
-__all__ = ["PrivateWorkspace", "WorkspaceError"]
+__all__ = ["PrivateWorkspace", "WorkspaceError", "WorkspaceQuotaError"]
 
 _MAX_LIST_ENTRIES = 1000
+
+#: Read chunk size. The total is bounded by the caller's limit; the chunk only
+#: keeps a single allocation small.
+_READ_CHUNK = 64 * 1024
 
 
 class WorkspaceError(Exception):
@@ -33,6 +39,14 @@ class WorkspaceError(Exception):
 
     Path escapes are reported as :class:`SandboxSecurityError`; this covers
     missing files, oversized content, and unavailable directories.
+    """
+
+
+class WorkspaceQuotaError(WorkspaceError):
+    """A read would exceed the caller's byte budget.
+
+    Separate from :class:`WorkspaceError` so a directory walk can skip an entry
+    that vanished without also skipping one that would blow the quota.
     """
 
 
@@ -47,9 +61,20 @@ class PrivateWorkspace:
     """
 
     def __init__(self, root: Path | str, *, limits: SandboxLimits | None = None) -> None:
-        resolved = Path(root).resolve(strict=True)
+        try:
+            resolved = Path(root).resolve(strict=True)
+        except (OSError, RuntimeError) as exc:
+            # RuntimeError covers a symlink loop; both are configuration
+            # problems, not security events, so they use the same error type.
+            raise WorkspaceError("The workspace root cannot be resolved.") from exc
         if not resolved.is_dir():
             raise WorkspaceError("The workspace root is not a directory.")
+        # ``validate_workspace_path`` already refuses a filesystem root, but the
+        # workspace is constructed directly here, so the same invariant is
+        # enforced again: a root of ``/`` or ``C:\\`` would make every path a
+        # descendant and disable containment entirely.
+        if resolved == Path(resolved.anchor):
+            raise WorkspaceError("The workspace root cannot be a filesystem root.")
         self._root = resolved
         self._limits = limits or SandboxLimits()
 
@@ -77,29 +102,88 @@ class PrivateWorkspace:
 
         return self._resolve(relative)
 
-    def read_bytes(self, relative: str, *, max_bytes: int | None = None) -> bytes:
+    def read_bytes(
+        self,
+        relative: str,
+        *,
+        max_bytes: int | None = None,
+        truncate: bool = False,
+    ) -> bytes:
         """Read one regular file, bounded by ``max_bytes``.
 
+        The read opens the target once with ``O_NOFOLLOW`` and inspects the
+        returned descriptor, so the size and file-type decisions apply to the
+        object that is actually read. Calling ``is_file()``/``stat()`` and then
+        ``read_bytes()`` would let a replacement between the two calls redirect
+        the read.
+
+        Args:
+            relative: Workspace-relative path.
+            max_bytes: Byte budget. Defaults to the workspace quota.
+            truncate: When true, a larger file yields its first ``max_bytes``
+                bytes instead of a quota failure. Used by ``file.read``, which
+                is explicitly a preview of a bounded prefix.
+
         Raises:
-            SandboxSecurityError: On an escape attempt.
+            SandboxSecurityError: On an escape attempt or a symbolic link.
             WorkspaceError: If the target is missing, not a regular file, or
-                larger than the bound.
+                larger than the bound when ``truncate`` is false.
         """
 
         path = self._resolve(relative)
-        if path.is_symlink() or not path.is_file():
-            raise WorkspaceError("The target is not a regular file.")
-        limit = max_bytes if max_bytes is not None else self._limits.workspace_mb * 1024 * 1024
+        if max_bytes is not None and max_bytes <= 0:
+            raise WorkspaceError("The read limit must be positive.")
+        limit = (
+            max_bytes
+            if max_bytes is not None
+            else self._limits.workspace_mb * 1024 * 1024
+        )
+        return self._read_descriptor(path, limit, truncate=truncate)
+
+    @staticmethod
+    def _read_descriptor(path: Path, limit: int, *, truncate: bool = False) -> bytes:
+        """Read ``path`` through one descriptor, never exceeding ``limit`` bytes."""
+
+        flags = os.O_RDONLY
+        if hasattr(os, "O_NOFOLLOW"):
+            flags |= os.O_NOFOLLOW
+        if hasattr(os, "O_BINARY"):
+            flags |= os.O_BINARY
+        if hasattr(os, "O_NONBLOCK"):
+            # Ignored for regular files, but stops a FIFO planted in the
+            # workspace from blocking the host while it is opened.
+            flags |= os.O_NONBLOCK
         try:
-            size = path.stat().st_size
+            descriptor = os.open(path, flags)
         except OSError as exc:
-            raise WorkspaceError("The target cannot be inspected.") from exc
-        if size > limit:
-            raise WorkspaceError("The target exceeds the read limit.")
+            if isinstance(exc, (NotADirectoryError, IsADirectoryError)):
+                raise WorkspaceError("The target is not a regular file.") from exc
+            if getattr(exc, "errno", None) == errno.ELOOP or path.is_symlink():
+                raise SandboxSecurityError(
+                    "Refusing to read through a symbolic link.",
+                    requested_path=path.name,
+                ) from exc
+            raise WorkspaceError("The target cannot be opened for reading.") from exc
         try:
-            return path.read_bytes()
+            info = os.fstat(descriptor)
+            if not stat.S_ISREG(info.st_mode):
+                raise WorkspaceError("The target is not a regular file.")
+            if info.st_size > limit and not truncate:
+                raise WorkspaceQuotaError("The target exceeds the read limit.")
+            chunks: list[bytes] = []
+            total = 0
+            while total < limit:
+                want = min(_READ_CHUNK, limit - total)
+                chunk = os.read(descriptor, want)
+                if not chunk:
+                    break
+                total += len(chunk)
+                chunks.append(chunk)
+            return b"".join(chunks)
         except OSError as exc:
             raise WorkspaceError("The target cannot be read.") from exc
+        finally:
+            os.close(descriptor)
 
     def write_bytes(self, relative: str, content: bytes) -> None:
         """Write one file, refusing symlinks and oversized content.
@@ -129,15 +213,35 @@ class PrivateWorkspace:
         flags = os.O_WRONLY | os.O_CREAT | os.O_TRUNC
         if hasattr(os, "O_NOFOLLOW"):
             flags |= os.O_NOFOLLOW
+        if hasattr(os, "O_BINARY"):
+            flags |= os.O_BINARY
+        if hasattr(os, "O_NONBLOCK"):
+            # Ignored for regular files, but stops a FIFO planted in the
+            # workspace from blocking the host while it is opened for writing.
+            flags |= os.O_NONBLOCK
         try:
             descriptor = os.open(path, flags, 0o600)
         except OSError as exc:
+            if getattr(exc, "errno", None) == errno.ELOOP or path.is_symlink():
+                raise SandboxSecurityError(
+                    "Refusing to write through a symbolic link.",
+                    requested_path=relative,
+                ) from exc
             raise WorkspaceError("The target cannot be opened for writing.") from exc
         try:
+            if not stat.S_ISREG(os.fstat(descriptor).st_mode):
+                raise SandboxSecurityError(
+                    "Refusing to write to a non-regular file.",
+                    requested_path=relative,
+                )
             with os.fdopen(descriptor, "wb") as handle:
+                descriptor = -1
                 handle.write(content)
         except OSError as exc:
             raise WorkspaceError("The target cannot be written.") from exc
+        finally:
+            if descriptor >= 0:
+                os.close(descriptor)
 
     def list_dir(self, relative: str = ".") -> tuple[str, ...]:
         """List entry names, sorted and bounded.
@@ -162,7 +266,10 @@ class PrivateWorkspace:
         """Return every regular file, bounded by the workspace quota.
 
         Symlinks are skipped rather than followed, so a link planted in the
-        workspace cannot pull host content into the container.
+        workspace cannot pull host content into the container. Each file is
+        read through a single descriptor with the remaining quota as its bound,
+        so a file that grows after the directory walk still cannot push the
+        snapshot past the quota.
         """
 
         limit = self._limits.workspace_mb * 1024 * 1024
@@ -178,18 +285,19 @@ class PrivateWorkspace:
             ]
             for name in sorted(filenames):
                 path = Path(directory) / name
-                if path.is_symlink() or not path.is_file():
+                if path.is_symlink():
                     continue
-                try:
-                    size = path.stat().st_size
-                except OSError:
-                    continue
-                total += size
-                if total > limit:
+                remaining = limit - total
+                if remaining <= 0:
                     raise WorkspaceError("The workspace exceeds its quota.")
-                relative = path.relative_to(self._root).as_posix()
                 try:
-                    files[relative] = path.read_bytes()
-                except OSError as exc:
-                    raise WorkspaceError("A workspace file cannot be read.") from exc
+                    content = self._read_descriptor(path, remaining)
+                except WorkspaceQuotaError:
+                    raise
+                except WorkspaceError:
+                    # A vanished or non-regular entry is not part of the tree.
+                    continue
+                total += len(content)
+                relative = path.relative_to(self._root).as_posix()
+                files[relative] = content
         return files

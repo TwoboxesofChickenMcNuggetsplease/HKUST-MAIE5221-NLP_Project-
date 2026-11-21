@@ -120,8 +120,9 @@ probe → create → cp - (tar) → start → wait(deadline) → collect → exp
 Only paths listed by the request are exported, after `_validate_relative`
 rejects absolute paths, `..`, backslashes, drive separators, and control
 characters. Each stream must contain exactly one regular file, at most 8 MiB,
-and at most 32 artifacts are allowed. A missing artifact is skipped, not
-treated as a security event.
+and at most 32 artifacts are allowed. A missing artifact is not a security
+event, but it is reported in `missing_artifacts` so "the program produced
+nothing" stays distinguishable from "the file was never created".
 
 ## 4. Verification
 
@@ -132,13 +133,14 @@ Environment: macOS (darwin/arm64), Python 3.11 (conda `macp311`),
 python -m pytest tests/macp/unit/ tests/macp/integration/test_tool_broker.py -q
 ```
 
-Result: **944 passed, 29 skipped**, exit code 0.
+Result: **970 passed, 29 skipped**, exit code 0.
 
 | Suite | Passed | Skipped |
 | --- | --- | --- |
-| `tests/macp/unit/` (all) | 925 | 29 |
+| `tests/macp/unit/` (all) | 951 | 29 |
 | `tests/macp/integration/test_tool_broker.py` | 19 | 0 |
 | `tests/macp/unit/test_docker_executor.py` (subset of the unit row) | 8 | 0 |
+| `tests/macp/unit/test_week2_boundaries.py` (subset of the unit row) | 26 | 0 |
 
 The 29 skips are 26 PowerShell-only bootstrap cases and 3 Windows-only
 device-stat cases; none is a sandbox pass.
@@ -174,6 +176,32 @@ classes that caused the post-merge rounds:
   copy of an unbounded tool output is allocated.
 
 `test_tool_broker.py` covers the three new caps.
+
+### 4.2 Second self-review pass
+
+The first pass still left eight defects, all fixed before hand-over and each
+covered by `test_week2_boundaries.py`:
+
+| Defect | Consequence before the fix | Fix |
+| --- | --- | --- |
+| `docker rm` ran even when `create` failed | Every refused or failed `create` reported `cleanup_ok=False`, making a clean refusal look like a container leak | Teardown runs only when a container was actually created |
+| Streams were extracted with the artifact byte limit | Output between 8 MiB and 16 MiB failed the limit, was swallowed, and became empty `stdout` | Streams are read with an output-sized bound and truncated, never dropped |
+| `snapshot()` read after `stat()` | A file that grew or was replaced was read unbounded; the quota applied to a stale size | One `O_NOFOLLOW` descriptor, `fstat`, and a read bounded by the remaining quota |
+| `read_bytes()` used `is_file()` then `read_bytes()` | The check and the read targeted different objects | Same descriptor-based read path |
+| `file.write` encoded with strict UTF-8 | A lone surrogate raised out of the handler instead of returning a typed failure | `INVALID_CONTENT`, and the file is not created |
+| Artifacts were written one at a time | A rejected second path left the first artifact already written | All returned paths are validated before the first write |
+| `cleanup_ok` was ignored | A leaked container was reported as a successful job | `SANDBOX_CLEANUP_FAILED` with the job output retained |
+| Deadline was not re-checked after the final scope read | A slow scope adapter could start the handler after the deadline, which is exactly the window fixed for grant expiry | The full fence is re-evaluated after the last scope read |
+
+Three smaller hardening changes accompany them:
+
+- the image reference must look like a name, so a value starting with `-`
+  cannot be parsed by `docker create` as a flag;
+- a non-positive remaining budget raises `SANDBOX_TIMEOUT` instead of being
+  widened to a one-second floor per step, while post-run collection gets its
+  own budget so a timed-out job still yields its partial output;
+- the input archive is spooled to disk beyond 8 MiB instead of being held as a
+  second in-memory copy of the whole snapshot.
 
 Docker probe at the time of writing:
 
