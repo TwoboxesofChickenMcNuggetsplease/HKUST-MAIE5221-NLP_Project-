@@ -115,7 +115,7 @@ because of it.
   `--tmpfs=/run:rw,size=64k,mode=0700,uid/gid=65534,nosuid,nodev,noexec`,
   `--log-driver=local --log-opt=max-size=1m --log-opt=max-file=1 --log-opt=compress=false`.
 * **why staging happens after start**: the writable `tmpfs` only exists while
-  the container runs. The entry process waits for `/tmp/.macp.ready` before it
+  the container runs. The entry process waits for `/run/.macp.ready` before it
   executes the command, which gives the host a window to write the input.
 * **why `exec` and not `cp`**: `docker cp` resolves a container path on the
   daemon side against the container root filesystem, where a `tmpfs` mount does
@@ -126,7 +126,7 @@ because of it.
   with the bytes on stdin and the path as an argv element, never as shell text.
 * **why collect before teardown**: `/tmp` and `/workspace` are tmpfs mounts and
   disappear when the container stops. The entry process records the exit status
-  in `/tmp/.macp.status` and then holds the container open until the host has
+  in `/run/.macp.status` and then holds the container open until the host has
   read both streams and the exported artifacts, so collection always happens
   against a live container.
 * **streams**: the gate runs the argv with `>/tmp/.macp.out 2>/tmp/.macp.err`,
@@ -413,7 +413,7 @@ while the 4000-character prefix is still returned and the status is readable.
 | Bound errors/output, typed failure categories | Met | `ToolResult` caps; typed codes; the sweep above |
 | A handler failure cannot crash an unrelated task | Met | broker containment tests; `test_tool_registry.py` |
 | Private snapshots | Met, with a limit | `PrivateWorkspace.snapshot` is bounded and skips symlinks; it is an in-memory copy, and durable artifact storage is listed as later scope in §1 |
-| Isolated Docker job: non-root, read-only root, bounded tmpfs, no network, resource/time/output limits, cleanup | Met, run | 11 `-m sandbox` checks on Docker 29.8.0 |
+| Isolated Docker job: non-root, read-only root, bounded tmpfs, no network, resource/time/output limits, cleanup | Met, run | 12 `-m sandbox` checks on Docker 29.8.0 |
 | Safe export before the tmpfs is destroyed | Met, run | export happens while the container is alive; verified content |
 | No writable host mount, no Docker socket | Met, run | flag set; the sweep could not see either |
 | Authorized calls pass; unknown tool, bad params, forbidden path, stale generation cannot execute | Met | `test_tool_broker.py`, `test_week2_scope_and_fence.py` |
@@ -436,7 +436,22 @@ python -m pytest tests/macp/unit/ tests/macp/integration/test_tool_broker.py -q
 python -m pytest -q -m sandbox tests/macp/integration/test_workspace_isolation.py
 ```
 
-**11 passed** — the ten from §4.4 plus the output-flood case.
+**12 passed** — the ten from §4.4, the output-flood case, and a 9 MiB artifact
+that must be rejected without leaving a file in the workspace.
+
+**Independence from the working tree.** The branch was cloned to a clean
+directory (`git clone --branch C <repo> /tmp/macp-verify`) and both suites were
+run there with `PYTHONPATH` pointing at the clone, so an uncommitted file or an
+editable install pointing at the developer's checkout could not contribute:
+
+```bash
+PYTHONPATH=/tmp/macp-verify/src python -m pytest tests/macp/unit/ \
+    tests/macp/integration/test_tool_broker.py -q     # 1015 passed, 29 skipped
+PYTHONPATH=/tmp/macp-verify/src python -m pytest -q -m sandbox \
+    tests/macp/integration/test_workspace_isolation.py  # 11 passed at that time
+```
+
+The imported module was confirmed to be `/tmp/macp-verify/src/macp/__init__.py`.
 
 ## 5. Requirement trace (C, week 2)
 
@@ -490,6 +505,12 @@ replaced by `_read_file` when the transfer channel moved to `exec`.
   the status is readable, but a program that writes more than the buffer is
   reported as failed rather than silently truncated to success. Raising the
   buffer moves the boundary; it does not remove it.
+* **A symlinked artifact is followed inside the container.** If a job declares
+  `out.txt` and makes it a link to a path in its own container, the exported
+  bytes are that target's. Nothing on the host is reachable this way — the link
+  resolves inside the container's mount namespace — but the reference is not
+  literally "the bytes of that name in `/workspace`". Tightening it would mean
+  refusing a non-regular file at export; left as is rather than changed late.
 
 ## 7. Evidence retained
 

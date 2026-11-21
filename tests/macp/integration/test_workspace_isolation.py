@@ -265,6 +265,47 @@ def test_broker_stages_a_script_and_exports_artifacts(
     assert len(after) <= len(before)
 
 
+def test_an_artifact_over_the_cap_is_rejected_and_not_written(
+    executor: DockerExecutor, tmp_path: Path
+) -> None:
+    """The 8 MiB export cap holds against a real 9 MiB file.
+
+    It also pins that a rejected export leaves nothing behind: the earlier
+    behaviour wrote artifacts one at a time, so a late rejection kept the ones
+    already published.
+    """
+
+    from macp.tools import python_tool
+    from macp.tools.broker import ToolBroker
+    from macp.tools.registry import ToolRegistry
+
+    root = tmp_path / "workspace"
+    root.mkdir()
+    workspace = PrivateWorkspace(root)
+    workspace.write_bytes(
+        "main.py",
+        b"open('/workspace/big.bin','wb').write(b'x'*(9*1024*1024))\n",
+    )
+    registry = ToolRegistry()
+    python_tool.register_python_tool(registry, workspace, executor)
+    broker = ToolBroker(registry)
+
+    result = broker.dispatch(
+        "operation_" + "c" * 64,
+        "python.run",
+        {"path": "main.py", "artifact_paths": ["big.bin"]},
+        {
+            "allowed_tools": ("python.run",),
+            "readable_resources": ("main.py",),
+            "writable_resources": ("big.bin",),
+        },
+    )
+
+    assert result.ok is False
+    assert result.error_code == "ARTIFACT_REJECTED"
+    assert not (root / "big.bin").exists()
+
+
 def test_broker_timeout_reports_and_cleans_up(
     executor: DockerExecutor, tmp_path: Path
 ) -> None:
