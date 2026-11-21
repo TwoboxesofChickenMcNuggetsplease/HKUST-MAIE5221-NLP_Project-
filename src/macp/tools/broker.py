@@ -68,6 +68,8 @@ class ToolErrorCode:
     TOOL_UNAVAILABLE = "TOOL_UNAVAILABLE"
     SCHEMA_UNAVAILABLE = "SCHEMA_UNAVAILABLE"
     HANDLER_ERROR = "HANDLER_ERROR"
+    STALE_GENERATION = "STALE_GENERATION"
+    DEADLINE_EXCEEDED = "DEADLINE_EXCEEDED"
 
 
 #: Used only when the caller supplied no usable operation id. The result still
@@ -315,6 +317,23 @@ def _grant_permits(grant: Any, definition: ToolDefinition) -> bool:
         return False
 
 
+def _deadline_ok(deadline_at: Any) -> bool:
+    """Whether a UTC deadline is still in the future.
+
+    A naive timestamp, a non-datetime, or an uncomparable value is treated as
+    expired: ambiguity must deny, not extend the budget.
+    """
+
+    if not isinstance(deadline_at, datetime):
+        return False
+    try:
+        if deadline_at.tzinfo is None or deadline_at.utcoffset() != timedelta(0):
+            return False
+        return datetime.now(timezone.utc) < deadline_at  # noqa: UP017
+    except Exception:  # noqa: BLE001 - an unevaluable deadline is expired
+        return False
+
+
 def _grant_is_current(grant: Any) -> bool:
     """Whether revocation and expiry still permit use right now.
 
@@ -507,6 +526,10 @@ class ToolBroker:
         tool_name: str,
         params: Mapping[str, Any] | None,
         grant: Any,
+        *,
+        generation: int | None = None,
+        expected_generation: int | None = None,
+        deadline_at: datetime | None = None,
     ) -> ToolResult:
         """Authorise and execute one tool call.
 
@@ -520,6 +543,13 @@ class ToolBroker:
                 :class:`macp.contracts.domain.Grant`, any object exposing
                 ``allowed_tools``/``tool_capabilities``, a mapping with the
                 same keys, or ``None`` (always denied).
+            generation: The execution generation the caller believes it is in.
+            expected_generation: The generation the host currently admits.
+                When supplied, a mismatch is refused as ``STALE_GENERATION``
+                before any lookup or effect.
+            deadline_at: UTC deadline for this operation. A missing, naive, or
+                past value is refused as ``DEADLINE_EXCEEDED``. Checked on
+                entry and again immediately before the handler.
 
         Returns:
             A :class:`ToolResult`. Failures are represented in-band; this
@@ -529,12 +559,14 @@ class ToolBroker:
         Ordering is security-relevant and must not be rearranged:
 
         1. validate the operation id (needed to build any result);
-        2. resolve the tool (unknown is a denial, not a lookup miss);
-        3. check tool-level authority (before touching the handler);
-        4. validate parameters against the declared JSON Schema;
-        5. check resource-level authority using the now-validated parameters;
-        6. check runtime availability;
-        7. execute and normalise.
+        2. check the generation fence and deadline;
+        3. resolve the tool (unknown is a denial, not a lookup miss);
+        4. check tool-level authority (before touching the handler);
+        5. validate parameters against the declared JSON Schema;
+        6. check resource-level authority using the now-validated parameters;
+        7. check runtime availability;
+        8. re-check generation, deadline, tool and resource authority;
+        9. execute and normalise.
 
         Resource authority is checked *after* schema validation because the
         broker must not interpret an unvalidated value as a resource id, and
@@ -556,6 +588,12 @@ class ToolBroker:
                 duration_ms=self._elapsed_ms(started),
                 safe_summary="The operation identifier is missing or malformed.",
             )
+
+        fencing = self._fencing_failure(
+            operation_id, generation, expected_generation, deadline_at, started
+        )
+        if fencing is not None:
+            return fencing
 
         if not isinstance(tool_name, str) or not tool_name:
             return self._refuse(
@@ -619,10 +657,17 @@ class ToolBroker:
                 started,
             )
 
-        # Re-check immediately before starting work, after the possibly slow
-        # availability probe. A grant can expire while prerequisites are being
-        # checked; this is admission of not-yet-started work, not interruption
-        # of a running handler.
+        # Re-check the generation fence, deadline, and authority immediately
+        # before starting work, after the possibly slow availability probe. A
+        # grant can expire while prerequisites are being checked; this is
+        # admission of not-yet-started work, not interruption of a running
+        # handler.
+        fencing = self._fencing_failure(
+            operation_id, generation, expected_generation, deadline_at, started
+        )
+        if fencing is not None:
+            return fencing
+
         if not _grant_permits(grant, definition):
             return self._refuse(
                 operation_id,
@@ -866,6 +911,37 @@ class ToolBroker:
             duration_ms=duration_ms,
             safe_summary=f"Tool {tool_name!r} completed.",
         )
+
+    def _fencing_failure(
+        self,
+        operation_id: str,
+        generation: int | None,
+        expected_generation: int | None,
+        deadline_at: datetime | None,
+        started: float,
+    ) -> ToolResult | None:
+        """Return a refusal when the execution fence is no longer valid.
+
+        ``None`` means both checks passed, or were not requested. A missing
+        generation never satisfies an expected one, and an ambiguous deadline
+        is treated as expired.
+        """
+
+        if expected_generation is not None and generation != expected_generation:
+            return self._refuse(
+                operation_id,
+                ToolErrorCode.STALE_GENERATION,
+                "The execution generation is stale.",
+                started,
+            )
+        if deadline_at is not None and not _deadline_ok(deadline_at):
+            return self._refuse(
+                operation_id,
+                ToolErrorCode.DEADLINE_EXCEEDED,
+                "The operation deadline has passed.",
+                started,
+            )
+        return None
 
     def _refuse(
         self,
