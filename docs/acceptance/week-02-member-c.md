@@ -112,6 +112,7 @@ because of it.
   `--memory=512m`, `--memory-swap=512m`,
   `--tmpfs=/workspace:rw,size=64m,mode=0700,uid/gid=65534,nosuid,nodev,noexec`,
   `--tmpfs=/tmp:rw,size=16m,mode=1777,nosuid,nodev,noexec`,
+  `--tmpfs=/run:rw,size=64k,mode=0700,uid/gid=65534,nosuid,nodev,noexec`,
   `--log-driver=local --log-opt=max-size=1m --log-opt=max-file=1 --log-opt=compress=false`.
 * **why staging happens after start**: the writable `tmpfs` only exists while
   the container runs. The entry process waits for `/tmp/.macp.ready` before it
@@ -130,7 +131,15 @@ because of it.
   against a live container.
 * **streams**: the gate runs the argv with `>/tmp/.macp.out 2>/tmp/.macp.err`,
   separated and bounded by the 16 MiB `/tmp` tmpfs. The command is passed as
-  argv, never interpolated.
+  argv, never interpolated. Output within the buffer is truncated to
+  `max_output_chars` and the job still succeeds; output beyond it is stopped by
+  the filesystem, so the job fails with its own exit status while the captured
+  prefix is still returned.
+* **control plane**: the gate's ready/done/status files live on a separate
+  64 KiB tmpfs at `/run`, not in `/tmp`. Sharing the output budget let a 20 MiB
+  flood fill the buffer, fail the status write, and report the run as
+  `SANDBOX_WAIT_FAILED` with no output — an infrastructure error invented by a
+  chatty program, and the only evidence discarded with it.
 * **timeout**: a timeout in *any* step — create, copy, start, or wait — is
   reported as `SANDBOX_TIMEOUT` with `timed_out=True`. Losing that flag made a
   hung daemon indistinguishable from a crashed command.
@@ -348,7 +357,93 @@ shell text, every path being validated before the first write, a file exactly at
 the byte limit being accepted while one byte more is `ARTIFACT_REJECTED`, and
 partial bytes from a failed copy never being returned as content.
 
+### 4.5 Fifth pass: requirement audit before the merge (2026-11-21)
+
+Two questions were asked of this record: does the code satisfy every week-2 C
+requirement, and is every reported defect fixed? Both were answered with
+evidence rather than by re-reading the code.
+
+**Do the regressions actually bite?** Three deliberate mutations, each reverted
+immediately after the run:
+
+| Mutation | What failed |
+| --- | --- |
+| Ignore the live generation reader (`live = _ABSENT`) | 3 failures in `test_week2_scope_and_fence.py`, including the advance-during-probe case |
+| Publish artifacts even when the job failed | `test_week2_boundaries.py::test_failed_job_publishes_nothing` |
+| Drop the one-byte overflow probe | `test_docker_executor.py::test_reader_rejects_an_oversized_artifact` |
+
+A regression that cannot fail is documentation, not a test.
+
+**Attack sweep on the real daemon.** Eight adversarial jobs driven through the
+broker and the executor — the path a model actually takes — not through mocks:
+
+| Attack | Result |
+| --- | --- |
+| Declare `../../etc/passwd` as an artifact | `INVALID_PATH`, container never used |
+| Run `../outside.py` as the script | `PATH_REJECTED` |
+| Produce a 9 MiB artifact | `ARTIFACT_REJECTED`, nothing written to the workspace |
+| Exit 7 after writing an artifact | Nothing published, `exit_code=7` |
+| Write 20 MiB to stdout | Bounded to 4000 chars, prefix kept, job fails with its own status |
+| Export a symlink to `/etc/hostname` | Only container-internal bytes, no host content |
+| Look for `/var/run/docker.sock` or `/Users` | Both absent |
+| Open a TCP connection | Refused |
+
+**One more defect, found by that sweep.** A 20 MiB stdout flood filled the
+16 MiB `/tmp`, so the *status* write failed too: the run came back as
+`SANDBOX_WAIT_FAILED` with empty output. A chatty program could turn its own
+misbehaviour into an apparent infrastructure error, and the only evidence went
+with the message.
+
+| Change | Reason |
+| --- | --- |
+| Gate files (`ready`/`done`/`status`) moved to a 64 KiB tmpfs at `/run` | Control state must not share a budget with untrusted output |
+| A failed status read no longer aborts the run | The streams are still evidence; the result reports `SANDBOX_WAIT_FAILED` *and* the captured output |
+
+Measured boundary after the fix: 15 MiB of output succeeds and is truncated to
+`max_output_chars`; 17 MiB and 20 MiB fail with the interpreter's exit status
+while the 4000-character prefix is still returned and the status is readable.
+
+**Requirement trace for week 2, C** (the card in
+`docs/team_execution_and_acceptance.md`):
+
+| Requirement | Status | Evidence |
+| --- | --- | --- |
+| Registry-backed file/Python tools behind a mandatory broker | Met | `file_tools.py`, `python_tool.py`; only `dispatch` reaches a handler |
+| Validate arguments, operation id, grant, scope, generation, deadline before the handler | Met | `broker.py` order; `test_week2_scope_and_fence.py`, `test_tool_broker.py` |
+| Bound errors/output, typed failure categories | Met | `ToolResult` caps; typed codes; the sweep above |
+| A handler failure cannot crash an unrelated task | Met | broker containment tests; `test_tool_registry.py` |
+| Private snapshots | Met, with a limit | `PrivateWorkspace.snapshot` is bounded and skips symlinks; it is an in-memory copy, and durable artifact storage is listed as later scope in §1 |
+| Isolated Docker job: non-root, read-only root, bounded tmpfs, no network, resource/time/output limits, cleanup | Met, run | 11 `-m sandbox` checks on Docker 29.8.0 |
+| Safe export before the tmpfs is destroyed | Met, run | export happens while the container is alive; verified content |
+| No writable host mount, no Docker socket | Met, run | flag set; the sweep could not see either |
+| Authorized calls pass; unknown tool, bad params, forbidden path, stale generation cannot execute | Met | `test_tool_broker.py`, `test_week2_scope_and_fence.py` |
+| Separate streams, exit code, duration, timeout, artifact ids | Met | executor and result tests |
+| Refuse when controls are unavailable, no host fallback | Met | `SANDBOX_UNAVAILABLE` before any `docker` call |
+| Image digest and configuration retained | Met | §4.3 flags, §4.4 digest |
+| Deny evidence, handler-error results, timeout/cleanup logs, real sandbox counts | Met | §§4.2-4.5 |
+| Report unavailable checks as not run, executed failures as fail | Met | §4.4 records the first real run, including its failures |
+| Review workspace/API scope with A: membership, a file link, or a clarification exposes nothing | Met at the tool boundary | Authority comes only from a grant and its resource bindings; no workspace API is reachable from this module. The cross-review itself is a PR thread item, not something a test can prove |
+
+Current counts after this pass:
+
+```bash
+python -m pytest tests/macp/unit/ tests/macp/integration/test_tool_broker.py -q
+```
+
+**1015 passed, 29 skipped**.
+
+```bash
+python -m pytest -q -m sandbox tests/macp/integration/test_workspace_isolation.py
+```
+
+**11 passed** — the ten from §4.4 plus the output-flood case.
+
 ## 5. Requirement trace (C, week 2)
+
+The table below is the trace as written at hand-over. It is kept as history:
+the rows saying "not run" were executed on 2026-11-21 (§4.4) and re-audited in
+§4.5, which carries the current trace. `_read_member` no longer exists; it was
+replaced by `_read_file` when the transfer channel moved to `exec`.
 
 | Requirement | Status | Evidence |
 | --- | --- | --- |
@@ -391,6 +486,10 @@ partial bytes from a failed copy never being returned as content.
   changed, and the ten checks passed — see §4.4.*
 * **Windows junction behaviour** is not exercised by the sandbox suite; the
   path policy rejects escapes lexically on every platform.
+* **Output beyond the 16 MiB buffer fails the job.** The prefix is returned and
+  the status is readable, but a program that writes more than the buffer is
+  reported as failed rather than silently truncated to success. Raising the
+  buffer moves the boundary; it does not remove it.
 
 ## 7. Evidence retained
 

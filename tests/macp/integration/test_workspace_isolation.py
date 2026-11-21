@@ -178,6 +178,28 @@ def test_stdout_and_stderr_are_captured_separately(
     assert "to-stderr" in result.stderr
 
 
+def test_output_that_exhausts_the_buffer_still_reports_a_status(
+    executor: DockerExecutor,
+) -> None:
+    """The status file must not live on the tmpfs the output fills.
+
+    A 20 MiB flood fills the 16 MiB ``/tmp``. Before the control plane had its
+    own mount, the status write failed too: the run came back as
+    ``SANDBOX_WAIT_FAILED`` with empty output, which is indistinguishable from a
+    daemon failure and throws away the evidence the job produced.
+    """
+
+    script = "import sys\nsys.stdout.write('a' * (20 * 1024 * 1024))\n"
+
+    result = _run(executor, script, timeout=60.0)
+
+    assert result.error_code != "SANDBOX_WAIT_FAILED"
+    assert result.exit_code is not None
+    assert result.ok is False
+    assert result.stdout.startswith("a")
+    assert len(result.stdout) <= 4000
+
+
 # ---------------------------------------------------------------------------
 # Broker to Docker acceptance: the path a real tool call takes.
 # ---------------------------------------------------------------------------

@@ -418,6 +418,7 @@ Model-generated code is treated as **untrusted and potentially adversarial**. It
 | Cleanup failure is not success | Python tool | Implemented | `test_week2_boundaries.py` (`SANDBOX_CLEANUP_FAILED`) |
 | Lone surrogate in file content | File tool | Implemented | `test_week2_boundaries.py` (`INVALID_CONTENT`) |
 | Input staged per file, no archive buffer | Launcher | Implemented | `_staging_plan` + `exec -i` (`umask 077`); every name validated before the first write |
+| Control status survives a full output buffer | Launcher | Implemented | `--tmpfs=/run` (64 KiB) holds `ready`/`done`/`status`; `test_workspace_isolation.py` (20 MiB flood) |
 
 The launcher and container rows marked *not run* describe the state before a
 daemon was available on the acceptance host. On 2026-11-21 the image was built

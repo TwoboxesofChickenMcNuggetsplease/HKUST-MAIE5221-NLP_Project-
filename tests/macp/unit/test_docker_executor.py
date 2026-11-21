@@ -180,6 +180,11 @@ def test_isolation_flags_are_fixed_and_privilege_free() -> None:
     assert "--cap-drop=ALL" in flags
     assert "--security-opt=no-new-privileges" in flags
     assert "--tmpfs=/workspace" in flags
+    assert "--tmpfs=/tmp" in flags
+    # Control state has its own mount: a job that fills the output buffer must
+    # still be able to write its exit status.
+    assert "--tmpfs=/run" in flags
+    assert "size=64k" in flags
     assert "size=64m" in flags
     assert "--label=macp.sandbox=1" in flags
     # The local log driver compresses by default and refuses to start when
@@ -254,6 +259,36 @@ def test_lifecycle_order_is_complete() -> None:
         "gate",  # release the entry process
         "remove",
     ]
+
+
+def test_the_status_file_is_not_on_the_output_mount() -> None:
+    """A job that fills ``/tmp`` must not be able to block its own status.
+
+    With the status on the same tmpfs as the streams, a 20 MiB flood left the
+    status file empty and the run was reported as ``SANDBOX_WAIT_FAILED`` with
+    no output at all.
+    """
+
+    from macp.sandbox import docker as module
+
+    assert module._STATUS.startswith("/run/")
+    assert module._READY.startswith("/run/")
+    assert module._DONE.startswith("/run/")
+    assert module._STDOUT.startswith("/tmp/")
+    assert module._STDERR.startswith("/tmp/")
+
+
+def test_an_unreadable_status_keeps_the_output() -> None:
+    """A status failure is a failure, but the captured streams are evidence."""
+
+    recorder = _Recorder(status=b"", payload=b"job said something")
+    executor = _executor(recorder)
+
+    result = executor.run(_request())
+
+    assert result.ok is False
+    assert result.error_code == "SANDBOX_WAIT_FAILED"
+    assert result.stdout == "job said something"
 
 
 def test_normal_exit_is_reported_with_the_real_status() -> None:

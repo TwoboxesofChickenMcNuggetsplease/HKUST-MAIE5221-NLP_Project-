@@ -9,8 +9,8 @@ Docker socket.
 Lifecycle for one job:
 
 1. probe the daemon; if it is unusable, refuse (never fall back to the host);
-2. ``docker create`` a named container with a read-only root and two tmpfs
-   mounts;
+2. ``docker create`` a named container with a read-only root and three tmpfs
+   mounts — workspace, output buffer, and a 64 KiB control plane;
 3. ``docker start`` — the tmpfs mounts exist only while the container runs, so
    nothing can be staged before this point;
 4. stream the input tree into ``/workspace`` through ``docker exec`` (stdin);
@@ -23,7 +23,7 @@ Lifecycle for one job:
 
 Why the gate exists: the tmpfs mounts exist only while the container runs, and
 nothing may be written before they are mounted. The entry process waits for
-``/tmp/.macp.ready`` before running the command, which gives the host a window
+``/run/.macp.ready`` before running the command, which gives the host a window
 to stage files into the mounted ``/workspace``.
 
 Why files move through ``docker exec`` and never ``docker cp``: ``docker cp``
@@ -36,8 +36,10 @@ observe exactly the tmpfs the job observes.
 
 The same reasoning applies in reverse at the end: reading ``/tmp`` or
 ``/workspace`` after the container exits returns nothing, so collection happens
-before teardown. The exit status travels through ``/tmp/.macp.status`` because
-the container is still alive when it is produced.
+before teardown. The exit status travels through ``/run/.macp.status`` because
+the container is still alive when it is produced — and because that file is on
+its own mount, a job that exhausts the 16 MiB output buffer still reports its
+status instead of failing as an unreadable wait.
 """
 
 from __future__ import annotations
@@ -77,13 +79,20 @@ _CONTAINER_NAME = re.compile(r"macp-[0-9a-f]{12}")
 #: the shape is validated here rather than trusted from configuration.
 _IMAGE_REFERENCE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._/:@+-]{0,254}")
 
-#: Gate protocol paths. They live in ``/tmp`` (a tmpfs) so the staged workspace
-#: never contains a control file the program could see.
-_READY = "/tmp/.macp.ready"
-_DONE = "/tmp/.macp.done"
-_STATUS = "/tmp/.macp.status"
+#: Gate protocol paths. They live on a separate, tiny tmpfs so that a job which
+#: floods its output cannot make the control files unwritable: once ``/tmp`` is
+#: full, a status write there failed and the run was reported as a wait failure
+#: with no output at all. Control state must not share a budget with untrusted
+#: output. ``/workspace`` never holds a control file the program could see.
+_READY = "/run/.macp.ready"
+_DONE = "/run/.macp.done"
+_STATUS = "/run/.macp.status"
 _STDOUT = "/tmp/.macp.out"
 _STDERR = "/tmp/.macp.err"
+
+#: Size of the control-plane tmpfs. The three files are empty or hold a few
+#: digits, so anything larger would only be space a job could waste.
+_CONTROL_SIZE = "64k"
 
 #: Entry process. It waits for the staging window, runs the command with the two
 #: streams captured separately, records the exit status, and then holds the
@@ -439,14 +448,29 @@ class DockerExecutor:
             post_deadline = datetime.now(timezone.utc) + timedelta(  # noqa: UP017
                 seconds=_POST_RUN_SECONDS
             )
-            exit_code = (
-                None if timed_out else self._exit_code(name, limits, post_deadline)
-            )
+            exit_code: int | None = None
+            status_failure: _SandboxFailure | None = None
+            if not timed_out:
+                try:
+                    exit_code = self._exit_code(name, limits, post_deadline)
+                except _SandboxFailure as exc:
+                    # An unreadable status is a failure, but the job's output is
+                    # still evidence. Raising here discarded both streams and
+                    # reported a chatty job as if nothing had been captured.
+                    status_failure = exc
             stdout, stderr = self._collect_streams(name, limits, post_deadline)
             if exit_code == 0 and not timed_out:
                 artifacts, missing = self._export(
                     name, request.artifact_paths, limits, post_deadline
                 )
+
+            error_code: str | None = None
+            if timed_out:
+                error_code = "SANDBOX_TIMEOUT"
+            elif status_failure is not None:
+                error_code = status_failure.code
+                if not stderr:
+                    stderr = status_failure.message
 
             result = SandboxRunResult(
                 ok=exit_code == 0 and not timed_out,
@@ -456,7 +480,7 @@ class DockerExecutor:
                 timed_out=timed_out,
                 duration_ms=self._elapsed_ms(started),
                 artifacts=artifacts,
-                error_code="SANDBOX_TIMEOUT" if timed_out else None,
+                error_code=error_code,
                 missing_artifacts=missing,
             )
         except _SandboxFailure as exc:
@@ -557,6 +581,14 @@ class DockerExecutor:
             "nosuid,nodev,noexec"
         )
         flags.append("--tmpfs=/tmp:rw,size=16m,mode=1777,nosuid,nodev,noexec")
+        # The gate's own files. Small and separate on purpose: a job that fills
+        # ``/tmp`` with output must still be able to report its exit status.
+        flags.append(
+            "--tmpfs=/run:rw,size="
+            f"{_CONTROL_SIZE},mode=0700,"
+            f"uid={limits.run_as_uid},gid={limits.run_as_gid},"
+            "nosuid,nodev,noexec"
+        )
         return flags
 
     def _start(self, name: str, limits: SandboxLimits, deadline: datetime) -> None:
