@@ -395,7 +395,17 @@ Model-generated code is treated as **untrusted and potentially adversarial**. It
 | Network disabled | Container | Implemented, not run | `--network=none` |
 | Capability drop | Container | Implemented, not run | `--cap-drop=ALL`, `--security-opt=no-new-privileges` |
 | Timeout + kill | Launcher | Implemented, not run | `_wait` kills on deadline; `test_week2_boundaries.py` |
-| Artifact export validation | Launcher | Implemented, not run | `_export`, `_extract_single`; Section 3.5 |
+| Artifact export validation | Launcher | Implemented, not run | `_export`, `_read_member`; Section 3.5 |
+| Staging after start (tmpfs mounted) | Launcher | Implemented, not run | gate script; `test_docker_executor.py` order case |
+| Collection before teardown | Launcher | Implemented, not run | `test_docker_executor.py` order case |
+| Transfer failure is not empty output | Launcher | Implemented | `test_docker_executor.py` |
+| Timeout flag for every step | Launcher | Implemented | `test_docker_executor.py` (create/copy/start/wait) |
+| Teardown reconciled by container name | Launcher | Implemented | `test_docker_executor.py` (absent, ambiguous) |
+| Bounded streaming read of `docker cp` | Launcher | Implemented | `test_docker_executor.py` (100 KB member capped) |
+| Export batch is all-or-nothing | Tools | Implemented | `test_week2_boundaries.py` (partial write, failed job) |
+| Every tool binds its path(s) to scope | Broker | Implemented | `test_week2_scope_and_fence.py` (15 cases) |
+| Generation re-read before the handler | Broker | Implemented | `test_week2_scope_and_fence.py` (advance during probe) |
+| Log driver starts with bounded files | Launcher | Implemented, not run | `--log-opt=compress=false` |
 | Fixed flag set, no escape hatch | Launcher | Implemented | `test_docker_executor.py` (no `--privileged`, volume, or socket) |
 | Image reference cannot be a flag | Launcher | Implemented | `test_week2_boundaries.py` (`-`-prefixed reference refused) |
 | Teardown only after a real create | Launcher | Implemented | `test_week2_boundaries.py` (no `rm` after a failed create) |
@@ -436,11 +446,12 @@ Result:
 834 passed, 29 skipped in 21.17s    second-pass findings
 843 passed, 29 skipped in 22.46s    context isolation and copy semantics
 951 passed, 29 skipped in 30.26s    week-2 tools and self-review (unit only)
+984 passed, 29 skipped in 29.53s     week-2 runtime-review fixes (unit only)
 ```
 
 A combined run of the same unit tree plus
-`tests/macp/integration/test_tool_broker.py` reports **970 passed, 29 skipped in
-30.27s**; the integration file adds 19 cases and no skips.
+`tests/macp/integration/test_tool_broker.py` reports **1004 passed, 29 skipped in
+29.53s**; the integration file adds 20 cases and no skips.
 
 The skips are 26 PowerShell-only `test_reference_bootstrap.py` cases plus 3
 Windows-only device-semantics cases; none is a passing isolation check.

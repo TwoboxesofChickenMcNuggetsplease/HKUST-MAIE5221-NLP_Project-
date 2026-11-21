@@ -114,7 +114,7 @@ Stable constants in `macp.tools.broker.ToolErrorCode`:
 | `TOOL_UNAVAILABLE` | Runtime prerequisite missing | No | `None` |
 | `SCHEMA_UNAVAILABLE` | Validator missing, schema malformed, or `$ref` unresolvable | No | `None` |
 | `HANDLER_ERROR` | Handler raised | Yes (partially) | `None` |
-| `STALE_GENERATION` | `generation` does not match `expected_generation`, or either is not a non-negative integer | No | `None` |
+| `STALE_GENERATION` | `generation` does not match `expected_generation` or the value read from `generation_source`, or either is not a non-negative integer | No | `None` |
 | `DEADLINE_EXCEEDED` | `deadline_at` is missing, naive, malformed, or past | No | `None` |
 
 `HANDLER_ERROR` is the only code where a side effect may have occurred before
@@ -125,6 +125,14 @@ purposes.
 again immediately before the handler, after the availability probe and after
 the final resource-scope read. A grant, a generation, or a deadline that lapses
 while prerequisites are being evaluated therefore starts no work.
+
+`expected_generation` alone is a static comparison: both values were captured
+before dispatch, so it cannot observe a host generation advance during the
+probe. Pass `generation_source`, a zero-argument callable returning the host's
+current generation, and the second check compares against the value read at
+that moment. A source that raises or returns a non-integer is refused as
+`STALE_GENERATION` — an unreadable generation is not evidence that nothing
+changed.
 
 ### 4.1 Tool-level codes carried inside a `ToolResult`
 
@@ -140,6 +148,9 @@ tool's result rather than a broker decision:
 | `ARTIFACT_REJECTED` | A returned artifact path or size was refused | Yes |
 | `SANDBOX_UNAVAILABLE` | Docker is not usable; the tool refuses rather than running on the host | Yes (no execution) |
 | `SANDBOX_CLEANUP_FAILED` | The job ran but its container could not be removed | Yes |
+| `INVALID_PATH` | A staged or exported workspace path was refused | Yes (nothing copied) |
+| `SANDBOX_TRANSFER_FAILED` | A file exists in the container but could not be copied out | Yes |
+| `SANDBOX_GATE_FAILED` | The container's entry gate could not be released | Yes (no command run) |
 
 ## 5. Real payloads
 
@@ -257,15 +268,52 @@ ToolDefinition(
 Registration fails unless the parameter is present in `properties` and listed
 in `required`, because the broker cannot enforce a scope it cannot read.
 
+A tool that touches two kinds of resource declares them with `resources`
+instead of the single shorthand. ``python.run`` reads the script and writes the
+declared destinations:
+
+```python
+ToolDefinition(
+    name="python.run",
+    description="Run a workspace script in the sandbox.",
+    parameters=SCHEMA,
+    resources=(
+        ResourceBinding(parameter="path", access="read", kind="file"),
+        ResourceBinding(
+            parameter="artifact_paths",
+            access="write",
+            kind="artifact",
+            optional=True,   # no destinations means nothing to authorise
+        ),
+    ),
+)
+```
+
 At dispatch time:
 
+* every binding is checked, not just the first;
 * every named resource must appear in `grant.readable_resources` (for
-  `resource_access="read"`) or `grant.writable_resources` (for `"write"`);
-* read and write authority are independent — neither implies the other;
+  `access="read"`) or `grant.writable_resources` (for `"write"`);
+* read and write authority are independent — neither implies the other, so a
+  grant that may write `out.txt` does not thereby read `main.py`;
 * a batch call must have **all** ids authorised, not just one;
-* an empty list is a denial, not a vacuous pass;
-* a tool with `resource_parameter=None` (for example a schema formatter) is
-  checked at tool level only.
+* an empty batch is a denial for a required binding. For an `optional` binding
+  it means "no destination named" and the binding is skipped;
+* a tool with no bindings (for example a schema formatter) is checked at tool
+  level only.
+
+The shipped tools all bind their paths, so `file.read` requires the path in
+`readable_resources` and `file.write` requires it in `writable_resources`:
+
+```python
+broker.dispatch(
+    operation_id, "file.read", {"path": "main.py"},
+    {"allowed_tools": ("file.read",), "readable_resources": ("main.py",)},
+)
+```
+
+Workspace containment is a second, independent check: a path inside the
+workspace is still refused unless the grant names it.
 
 ## 7. Reproducing the examples
 

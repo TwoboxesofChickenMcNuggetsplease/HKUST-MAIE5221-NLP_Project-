@@ -317,6 +317,30 @@ def _grant_permits(grant: Any, definition: ToolDefinition) -> bool:
         return False
 
 
+_UNREADABLE = object()
+
+
+def _read_generation(source: Any) -> Any:
+    """Read the host's current generation, failing closed.
+
+    Returns ``_ABSENT`` when no source was supplied, the value when it is a
+    usable generation, and ``_UNREADABLE`` when the source raised or returned
+    something that is not a non-negative integer. An unreadable source must
+    deny: the whole point of the second check is to observe a change, and "we
+    could not look" is not "nothing changed".
+    """
+
+    if source is None:
+        return _ABSENT
+    if not callable(source):
+        return _UNREADABLE
+    try:
+        value = source()
+    except Exception:  # noqa: BLE001 - an unreadable source denies
+        return _UNREADABLE
+    return value if _is_generation(value) else _UNREADABLE
+
+
 def _is_generation(value: Any) -> bool:
     """Whether ``value`` is a usable execution generation.
 
@@ -401,15 +425,18 @@ def _grant_resource_scope(grant: Any, access: str) -> frozenset[str] | None:
 _UNSUPPORTED = object()
 
 
-def _requested_resources(
-    definition: ToolDefinition,
-    params: Mapping[str, Any],
-) -> Any:
-    """Extract the resource identifiers a call intends to touch.
+def _resource_kind(definition: ToolDefinition) -> str:
+    """Human-facing kind of the resources a tool touches."""
+
+    kinds = {binding.kind for binding in definition.resources}
+    return kinds.pop() if len(kinds) == 1 else "resource"
+
+
+def _requested_for(binding: Any, params: Mapping[str, Any]) -> Any:
+    """Extract the identifiers one binding names, from already-validated params.
 
     Returns:
 
-    * ``None`` — the tool declares no resource parameter;
     * a ``frozenset`` of ids — every member is a string;
     * ``_UNSUPPORTED`` — the value is missing, not an array, or contains a
       member that is not a string.
@@ -419,10 +446,11 @@ def _requested_resources(
     request is refused instead.
     """
 
-    name = definition.resource_parameter
-    if name is None:
-        return None
-    raw = params.get(name)
+    if binding.parameter not in params:
+        # An optional binding with no value names nothing to authorise; a
+        # required one is a schema defect the registry already rejects.
+        return frozenset() if binding.optional else _UNSUPPORTED
+    raw = params.get(binding.parameter)
     if isinstance(raw, str):
         return frozenset({raw})
     if not isinstance(raw, (list, tuple, set, frozenset)):
@@ -462,15 +490,27 @@ def _resources_permitted_unchecked(
     definition: ToolDefinition,
     params: Mapping[str, Any],
 ) -> bool:
-    requested = _requested_resources(definition, params)
-    if requested is None:
-        return True
-    if requested is _UNSUPPORTED or not requested:
-        return False
-    allowed = _grant_resource_scope(grant, definition.resource_access)
-    if not allowed:
-        return False
-    return requested <= allowed
+    """Check every binding, not just the first.
+
+    A tool that reads one argument and writes another needs both authorities.
+    Checking only a single binding let a grant that could write artifacts imply
+    nothing about the script it reads, and vice versa.
+    """
+
+    for binding in definition.resources:
+        requested = _requested_for(binding, params)
+        if requested is _UNSUPPORTED:
+            return False
+        if not requested:
+            # Nothing named. For a batch of destinations that is legitimate
+            # (there is nothing to write); for a required single id it is not.
+            if binding.optional:
+                continue
+            return False
+        allowed = _grant_resource_scope(grant, binding.access)
+        if not allowed or not requested <= allowed:
+            return False
+    return True
 
 
 def _close_awaitable(value: Any) -> None:
@@ -540,6 +580,7 @@ class ToolBroker:
         generation: int | None = None,
         expected_generation: int | None = None,
         deadline_at: datetime | None = None,
+        generation_source: Any = None,
     ) -> ToolResult:
         """Authorise and execute one tool call.
 
@@ -560,6 +601,12 @@ class ToolBroker:
             deadline_at: UTC deadline for this operation. A missing, naive, or
                 past value is refused as ``DEADLINE_EXCEEDED``. Checked on
                 entry and again immediately before the handler.
+            generation_source: Zero-argument callable returning the host's
+                current generation. Supplying it makes the pre-effect fence
+                observe a generation advance that happens while the
+                availability or resource-scope probe runs; a source that
+                raises or returns a non-integer is refused as
+                ``STALE_GENERATION``.
 
         Returns:
             A :class:`ToolResult`. Failures are represented in-band; this
@@ -600,7 +647,12 @@ class ToolBroker:
             )
 
         fencing = self._fencing_failure(
-            operation_id, generation, expected_generation, deadline_at, started
+            operation_id,
+            generation,
+            expected_generation,
+            deadline_at,
+            started,
+            generation_source,
         )
         if fencing is not None:
             return fencing
@@ -642,7 +694,7 @@ class ToolBroker:
                 operation_id,
                 ToolErrorCode.UNAUTHORIZED,
                 f"The current grant does not authorise the requested "
-                f"{definition.resource_access} resources for {tool_name!r}.",
+                f"{_resource_kind(definition)} resources for {tool_name!r}.",
                 started,
             )
 
@@ -673,7 +725,12 @@ class ToolBroker:
         # admission of not-yet-started work, not interruption of a running
         # handler.
         fencing = self._fencing_failure(
-            operation_id, generation, expected_generation, deadline_at, started
+            operation_id,
+            generation,
+            expected_generation,
+            deadline_at,
+            started,
+            generation_source,
         )
         if fencing is not None:
             return fencing
@@ -703,7 +760,12 @@ class ToolBroker:
         # adapter-read window; it is not a claim of atomic, race-free
         # authorisation.
         fencing = self._fencing_failure(
-            operation_id, generation, expected_generation, deadline_at, started
+            operation_id,
+            generation,
+            expected_generation,
+            deadline_at,
+            started,
+            generation_source,
         )
         if fencing is not None:
             return fencing
@@ -937,6 +999,7 @@ class ToolBroker:
         expected_generation: int | None,
         deadline_at: datetime | None,
         started: float,
+        generation_source: Any = None,
     ) -> ToolResult | None:
         """Return a refusal when the execution fence is no longer valid.
 
@@ -947,11 +1010,32 @@ class ToolBroker:
 
         # ``True == 1`` in Python, so a boolean generation must be refused
         # explicitly rather than compared as an integer.
-        malformed_generation = not (
-            _is_generation(generation) and _is_generation(expected_generation)
-        )
-        if expected_generation is not None and (
-            malformed_generation or generation != expected_generation
+        if expected_generation is not None:
+            malformed = not (
+                _is_generation(generation) and _is_generation(expected_generation)
+            )
+            if malformed or generation != expected_generation:
+                return self._refuse(
+                    operation_id,
+                    ToolErrorCode.STALE_GENERATION,
+                    "The execution generation is stale.",
+                    started,
+                )
+
+        # A static pair cannot observe a generation advance while the
+        # availability or scope probe runs: both values were captured by the
+        # caller. When the host supplies a reader, the comparison is against
+        # the value read *now*, which is what the pre-effect fence claims.
+        live = _read_generation(generation_source)
+        if live is _UNREADABLE:
+            return self._refuse(
+                operation_id,
+                ToolErrorCode.STALE_GENERATION,
+                "The current execution generation could not be read.",
+                started,
+            )
+        if live is not _ABSENT and (
+            not _is_generation(generation) or generation != live
         ):
             return self._refuse(
                 operation_id,

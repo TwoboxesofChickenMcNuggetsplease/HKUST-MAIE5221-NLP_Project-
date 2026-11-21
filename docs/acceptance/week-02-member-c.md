@@ -95,8 +95,12 @@ slow prerequisite runs. Step 8 refuses before any effect.
 ### 3.4 Executor lifecycle
 
 ```
-probe → create → cp - (tar) → start → wait(deadline) → collect → export → rm -f
+probe -> create -> start -> cp - (tar) -> release gate -> wait(status)
+      -> status -> collect streams -> export -> release gate -> rm -f
 ```
+
+The order is not cosmetic; two earlier attempts failed in a real runtime
+because of it.
 
 * **create**: named `macp-<12 hex>`, label `macp.sandbox=1`.
 * **flags**: `--read-only`, `--init`, `--cap-drop=ALL`,
@@ -105,24 +109,44 @@ probe → create → cp - (tar) → start → wait(deadline) → collect → exp
   `--memory=512m`, `--memory-swap=512m`,
   `--tmpfs=/workspace:rw,size=64m,mode=0700,uid/gid=65534,nosuid,nodev,noexec`,
   `--tmpfs=/tmp:rw,size=16m,mode=1777,nosuid,nodev,noexec`,
-  `--log-driver=local --log-opt max-size=1m`.
+  `--log-driver=local --log-opt=max-size=1m --log-opt=max-file=1 --log-opt=compress=false`.
+* **why start before cp**: the writable `tmpfs` is created when the container
+  starts. Copying into a created-but-stopped container writes to the container
+  filesystem, which is read-only here, and fails with "container rootfs is
+  marked read-only". Staging therefore happens after `start`, and the entry
+  process waits for `/tmp/.macp.ready` before it executes the command.
+* **why collect before teardown**: `/tmp` and `/workspace` are tmpfs mounts and
+  disappear when the container stops. The entry process records the exit status
+  in `/tmp/.macp.status` and then holds the container open until the host has
+  read both streams and the exported artifacts, so collection always happens
+  against a live container.
+* **streams**: the gate runs the argv with `>/tmp/.macp.out 2>/tmp/.macp.err`,
+  separated and bounded by the 16 MiB `/tmp` tmpfs. The command is passed as
+  argv, never interpolated.
+* **timeout**: a timeout in *any* step — create, copy, start, or wait — is
+  reported as `SANDBOX_TIMEOUT` with `timed_out=True`. Losing that flag made a
+  hung daemon indistinguishable from a crashed command.
+* **cleanup**: `docker rm -f` is attempted whenever a create was attempted, not
+  only when it succeeded, because a client timeout can leave a container the
+  daemon already made. Teardown is reconciled by the name we assigned: if `rm`
+  fails, `docker inspect` decides whether the container still exists, and an
+  ambiguous answer is reported as `cleanup_ok=False` rather than as success.
 * No `--privileged`, no `--volume`, no Docker socket, no host source mount.
-* **streams**: the fixed wrapper
-  `sh -c 'exec "$@" >/tmp/.macp.out 2>/tmp/.macp.err'` separates stdout and
-  stderr and bounds them by the 16 MiB `/tmp` tmpfs. The tool command is passed
-  as argv, never interpolated.
-* **timeout**: `docker wait` runs with the remaining budget; on expiry the
-  container is killed and `timed_out=True`, `exit_code=None`.
-* **cleanup**: `docker rm -f` in `finally`; a failure sets `cleanup_ok=False`.
 
-### 3.5 Artifact export
+### 3.5 Artifact export and input path rules
 
-Only paths listed by the request are exported, after `_validate_relative`
-rejects absolute paths, `..`, backslashes, drive separators, and control
-characters. Each stream must contain exactly one regular file, at most 8 MiB,
-and at most 32 artifacts are allowed. A missing artifact is not a security
-event, but it is reported in `missing_artifacts` so "the program produced
-nothing" stays distinguishable from "the file was never created".
+Only paths listed by the request are exported. Paths use the same lexical rule
+as the file tools (`validate_relative_path`): relative, canonical, POSIX
+separators, no control characters, no Windows device names. A stricter,
+separate rule rejected ordinary names such as one containing a space, which
+made every snapshot fail even when running an unrelated script.
+
+Each exported stream must contain exactly one regular file, at most 8 MiB, and
+at most 32 artifacts are allowed. The `docker cp` tar is parsed as a stream and
+only the bytes that will be kept are read, so a large artifact is never fully
+buffered. A declared-but-absent artifact is reported in `missing_artifacts`; a
+file that exists but cannot be transferred is `SANDBOX_TRANSFER_FAILED`, never
+"empty output".
 
 ## 4. Verification
 
@@ -133,14 +157,15 @@ Environment: macOS (darwin/arm64), Python 3.11 (conda `macp311`),
 python -m pytest tests/macp/unit/ tests/macp/integration/test_tool_broker.py -q
 ```
 
-Result: **970 passed, 29 skipped**, exit code 0.
+Result: **1004 passed, 29 skipped**, exit code 0.
 
 | Suite | Passed | Skipped |
 | --- | --- | --- |
-| `tests/macp/unit/` (all) | 951 | 29 |
-| `tests/macp/integration/test_tool_broker.py` | 19 | 0 |
-| `tests/macp/unit/test_docker_executor.py` (subset of the unit row) | 8 | 0 |
-| `tests/macp/unit/test_week2_boundaries.py` (subset of the unit row) | 26 | 0 |
+| `tests/macp/unit/` (all) | 984 | 29 |
+| `tests/macp/integration/test_tool_broker.py` | 20 | 0 |
+| `tests/macp/unit/test_docker_executor.py` (subset of the unit row) | 31 | 0 |
+| `tests/macp/unit/test_week2_boundaries.py` (subset of the unit row) | 21 | 0 |
+| `tests/macp/unit/test_week2_scope_and_fence.py` (subset of the unit row) | 15 | 0 |
 
 The 29 skips are 26 PowerShell-only bootstrap cases and 3 Windows-only
 device-stat cases; none is a sandbox pass.
@@ -149,7 +174,7 @@ device-stat cases; none is a sandbox pass.
 python -m pytest -q -m sandbox tests/macp/integration/test_workspace_isolation.py
 ```
 
-Result: **8 skipped**, reason: `docker daemon unavailable`.
+Result: **10 skipped**, reason: `docker daemon unavailable`.
 
 ```bash
 python -m ruff check src/macp tests/macp
@@ -216,25 +241,49 @@ Docker probe at the time of writing:
 Therefore the isolation suite is **not run**, and no container isolation claim
 is made for week 2.
 
+### 4.3 Third pass: findings from a real Docker runtime
+
+A reviewer ran the isolation suite against Docker 29.7.2 and the built image.
+Seven of eight checks failed, and five of the failures were real defects that no
+amount of unit testing against a fake daemon could expose.
+
+| Finding | Cause | Fix |
+| --- | --- | --- |
+| A normal `python.run` could not stage its input (`SANDBOX_COPY_FAILED`) | `docker cp` ran before `start`, so it wrote to the read-only container filesystem; the tmpfs is not mounted yet | Stage after `start`; the entry process waits on a gate file |
+| The log options prevented startup | The `local` driver compresses by default and refuses `max-file=1` | `--log-opt=compress=false` |
+| Successful jobs silently lost output and artifacts | Streams and `/workspace` were read after the container exited, and both are tmpfs; the failures were swallowed as "empty" | Collect while the container is alive; distinguish a missing file from a failed transfer |
+| A full `docker cp` tar was buffered before extraction | `capture_output=True` | Parse the tar as a stream and keep only the bounded prefix |
+| Tools did not enforce resource scope | File and Python tools registered no `resource_parameter` | Every tool binds its path(s); `python.run` binds the script read and the artifact writes separately |
+| The second generation check re-compared two captured integers | Both values came from the caller | `generation_source` is read again before the handler; an unreadable source denies |
+| A failed export could still modify the workspace | Artifacts were written one at a time, before the outcome was known | Validate the whole batch, gate on the run verdict, publish atomically |
+| Timeouts before `wait` were misclassified | Only the wait step mapped `TimeoutExpired` | Any step raises `SANDBOX_TIMEOUT` with `timed_out=True`; teardown is reconciled by name |
+| Ordinary file names prevented any snapshot | The packing rule was stricter than the file-tool rule | Both use `validate_relative_path` |
+| The symlink test failed during setup on unprivileged Windows | `symlink_to` raises `WinError 1314` | Skip when the host cannot create links; keep the assertion where it can |
+
+The regression files encode the behaviour, not the incident: order of docker
+subcommands, timeout flags for every step, reconciliation of an absent
+container, a bounded streaming read, tool scope for every path, and a
+generation advance during the probe.
+
 ## 5. Requirement trace (C, week 2)
 
 | Requirement | Status | Evidence |
 | --- | --- | --- |
 | Registry-backed file and Python tools | Met | `file_tools.py`, `python_tool.py` |
 | All calls pass through the broker | Met | handlers are only reachable via `dispatch`; integration tests use it |
-| Validate operation id, grant, resource scope | Met | broker unit and regression suites |
-| Validate generation and deadline | Met | `STALE_GENERATION`, `DEADLINE_EXCEEDED`, re-checked before the handler |
+| Validate operation id, grant, resource scope | Met | every tool binds its argument to read/write authority; `test_week2_scope_and_fence.py` |
+| Validate generation and deadline | Met | `generation_source` is read again before the handler, so an advance during the probe is refused |
 | Bound errors and output; typed failures | Met | `ToolResult`, 4000/1000 caps, typed error codes |
 | One handler failure cannot crash the host | Met | broker boundary and rendering tests |
 | Private workspace snapshot | Met | `PrivateWorkspace.snapshot`, quota and symlink checks |
-| Isolated Docker job | Implemented, not run | `docker.py`, `Dockerfile` |
+| Isolated Docker job | Implemented, not run here | `docker.py`; staged after start, collected before teardown |
 | Non-root, read-only root, tmpfs, no network | Implemented, not run | fixed flags plus unit assertions |
 | CPU/memory/PID/time/output limits | Implemented, not run | `SandboxLimits`, wait-kill path |
 | Cleanup | Implemented, not run | `finally` removal, label |
-| Safe export before tmpfs destruction | Implemented, not run | `_export`, `_extract_single` |
+| Safe export before tmpfs destruction | Implemented, not run here | `_export`, `_read_member` (streaming, bounded) |
 | No host source mount or Docker socket | Met | flag set unit test |
 | Authorised calls pass; unknown tool, bad params, forbidden path, stale generation do not run | Met | `test_tool_broker.py` |
-| Separate stdout/stderr, exit code, duration, timeout, artifact ids | Met | executor and `ToolResult` |
+| Separate stdout/stderr, exit code, duration, timeout, artifact ids | Met | executor and `ToolResult`; `test_week2_boundaries.py` |
 | Refuse when controls are missing; no host fallback | Met | `TOOL_UNAVAILABLE`, `SANDBOX_UNAVAILABLE` |
 
 ## 6. Not run and known limits
@@ -246,9 +295,12 @@ is made for week 2.
 * **Durable artifact storage — not done.** Exported bytes are written back to
   the private workspace; storing them as immutable artifacts is the shared
   store's job.
-* **Deadline is admission, not interruption.** A handler already running is not
-  killed by the broker; container timeout covers the Docker path. Stopping a
-  host-side handler is later scope.
+* **Deadline is admission, not interruption for host handlers.** A handler
+  already running is not killed by the broker. The container path is different:
+  the wait step is bounded and a timeout kills the container.
+* **Docker lifecycle changed after the runtime review and has not been re-run
+  on this host.** The unit suite pins the order and the failure classification;
+  the acceptance claim still depends on the reviewer's environment.
 * **Windows junction behaviour** is not exercised by the sandbox suite; the
   path policy rejects escapes lexically on every platform.
 
@@ -258,5 +310,7 @@ is made for week 2.
   sandbox refusal, artifact write-back, output truncation;
 * executor unit: fixed flags, no privileged/volume/socket, tar path rejection,
   cleanup name guard;
-* sandbox suite source, ready to run once a daemon and image exist;
+* sandbox suite source plus two broker-to-Docker acceptance cases (staged
+  script, separate streams, artifact content, removal after success and after
+  timeout), ready to run once a daemon and image exist;
 * probe output above, recorded as the reason the isolation suite is not run.

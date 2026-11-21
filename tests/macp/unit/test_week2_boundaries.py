@@ -7,11 +7,8 @@ and the broker's execution fence.
 
 from __future__ import annotations
 
-import io
 import os
-import subprocess
 import sys
-import tarfile
 import time
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
@@ -25,9 +22,8 @@ from macp.sandbox.docker import (
     DockerExecutor,
     SandboxRequest,
     SandboxRunResult,
-    _SandboxFailure,
 )
-from macp.sandbox.policy import SandboxLimits
+from macp.sandbox.policy import SandboxLimits, SandboxSecurityError
 from macp.tools.broker import ToolBroker, ToolErrorCode
 from macp.tools.file_tools import register_file_tools
 from macp.tools.python_tool import register_python_tool
@@ -39,187 +35,10 @@ OPERATION_ID = "operation_" + "b" * 64
 USABLE = DockerAvailability("test", "test", "1.0", True, "")
 
 
-def _tar(names: dict[str, bytes]) -> bytes:
-    buffer = io.BytesIO()
-    with tarfile.open(fileobj=buffer, mode="w") as archive:
-        for name, content in names.items():
-            info = tarfile.TarInfo(name=name)
-            info.size = len(content)
-            archive.addfile(info, io.BytesIO(content))
-    return buffer.getvalue()
-
-
-def _executor(monkeypatch: pytest.MonkeyPatch, calls: list[str]) -> DockerExecutor:
-    """Executor whose every ``docker`` call is recorded and answered by ``calls``."""
-
-    executor = DockerExecutor("macp-sandbox:test", availability=USABLE)
-
-    def fake_docker(
-        args: list[str],
-        timeout: float,
-        *,
-        what: str,
-        input_bytes: bytes | None = None,
-        input_file: Any = None,
-    ) -> subprocess.CompletedProcess[bytes]:
-        calls.append(what)
-        if what == "create":
-            return subprocess.CompletedProcess(args, 1, b"", b"create exploded")
-        return subprocess.CompletedProcess(args, 0, b"", b"")
-
-    monkeypatch.setattr(executor, "_docker", fake_docker)
-    return executor
-
-
 # ---------------------------------------------------------------------------
-# Lifecycle: cleanup must reflect reality.
+# Image reference validation. The lifecycle itself is covered in
+# ``test_docker_executor.py``, which records the docker subcommand order.
 # ---------------------------------------------------------------------------
-
-
-def test_failed_create_is_not_reported_as_a_cleanup_failure(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """``docker rm`` on a container that never existed must not be attempted.
-
-    It returns non-zero, so the previous code reported ``cleanup_ok=False`` for
-    every refused ``create`` and made a clean refusal look like a leak.
-    """
-
-    calls: list[str] = []
-    executor = _executor(monkeypatch, calls)
-
-    result = executor.run(SandboxRequest(command=("python", "-c", "print(1)")))
-
-    assert result.error_code == "SANDBOX_CREATE_FAILED"
-    assert result.cleanup_ok is True
-    assert "remove" not in calls
-
-
-def test_created_container_is_always_removed(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    calls: list[str] = []
-    executor = DockerExecutor("macp-sandbox:test", availability=USABLE)
-
-    def fake_docker(
-        args: list[str],
-        timeout: float,
-        *,
-        what: str,
-        input_bytes: bytes | None = None,
-        input_file: Any = None,
-    ) -> subprocess.CompletedProcess[bytes]:
-        calls.append(what)
-        if what == "start":
-            return subprocess.CompletedProcess(args, 1, b"", b"start exploded")
-        if what == "wait":
-            return subprocess.CompletedProcess(args, 0, b"0\n", b"")
-        return subprocess.CompletedProcess(args, 0, b"", b"")
-
-    monkeypatch.setattr(executor, "_docker", fake_docker)
-
-    result = executor.run(SandboxRequest(command=("python", "-c", "print(1)")))
-
-    assert result.error_code == "SANDBOX_START_FAILED"
-    assert "remove" in calls
-    assert result.cleanup_ok is True
-
-
-# ---------------------------------------------------------------------------
-# Streams: oversized output is truncated, never dropped.
-# ---------------------------------------------------------------------------
-
-
-def test_large_stream_is_truncated_instead_of_discarded() -> None:
-    """A 9 MiB stream used to fail the artifact limit and become empty output."""
-
-    payload = b"a" * (9 * 1024 * 1024)
-    archive = _tar({"/tmp/.macp.out": payload})
-
-    content = DockerExecutor._extract_single(
-        archive, "/tmp/.macp.out", max_bytes=16064, truncate=True
-    )
-
-    assert len(content) == 16064
-
-
-def test_oversized_artifact_is_still_rejected() -> None:
-    payload = b"a" * (9 * 1024 * 1024)
-    archive = _tar({"report.bin": payload})
-
-    with pytest.raises(_SandboxFailure):
-        DockerExecutor._extract_single(archive, "report.bin")
-
-
-def test_collected_streams_are_bounded_by_the_output_limit(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    executor = DockerExecutor("macp-sandbox:test", availability=USABLE)
-    archive = _tar({"/tmp/.macp.out": b"x" * 100_000})
-
-    def fake_docker(
-        args: list[str],
-        timeout: float,
-        *,
-        what: str,
-        input_bytes: bytes | None = None,
-        input_file: Any = None,
-    ) -> subprocess.CompletedProcess[bytes]:
-        if what == "stream" and args[-2].endswith(".macp.out"):
-            return subprocess.CompletedProcess(args, 0, archive, b"")
-        return subprocess.CompletedProcess(args, 0, b"", b"")
-
-    monkeypatch.setattr(executor, "_docker", fake_docker)
-    limits = SandboxLimits()
-    deadline = datetime.now(timezone.utc) + timedelta(seconds=5)  # noqa: UP017
-
-    stdout, stderr = executor._collect_streams("macp-0123456789ab", limits, deadline)
-
-    assert len(stdout) == limits.max_output_chars
-    assert stderr == ""
-
-
-def test_deadline_is_enforced_rather_than_widened() -> None:
-    """A passed deadline must fail, not grant every step a one-second floor."""
-
-    executor = DockerExecutor("macp-sandbox:test", availability=USABLE)
-
-    with pytest.raises(_SandboxFailure) as excinfo:
-        executor._docker(["wait", "macp-0123456789ab"], 0.0, what="wait")
-
-    assert excinfo.value.code == "SANDBOX_TIMEOUT"
-
-
-# ---------------------------------------------------------------------------
-# Artifact export and image reference validation.
-# ---------------------------------------------------------------------------
-
-
-def test_missing_artifacts_are_reported(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    executor = DockerExecutor("macp-sandbox:test", availability=USABLE)
-
-    def fake_docker(
-        args: list[str],
-        timeout: float,
-        *,
-        what: str,
-        input_bytes: bytes | None = None,
-        input_file: Any = None,
-    ) -> subprocess.CompletedProcess[bytes]:
-        return subprocess.CompletedProcess(args, 1, b"", b"no such file")
-
-    monkeypatch.setattr(executor, "_docker", fake_docker)
-    limits = SandboxLimits()
-    deadline = datetime.now(timezone.utc) + timedelta(seconds=5)  # noqa: UP017
-
-    exported, missing = executor._export(
-        "macp-0123456789ab", ("result.txt",), limits, deadline
-    )
-
-    assert exported == {}
-    assert missing == ("result.txt",)
 
 
 @pytest.mark.parametrize(
@@ -263,13 +82,16 @@ def test_symlink_read_is_refused(tmp_path: Path) -> None:
     root.mkdir()
     outside = tmp_path / "outside.txt"
     outside.write_bytes(b"secret")
-    (root / "link.txt").symlink_to(outside)
+    try:
+        (root / "link.txt").symlink_to(outside)
+    except (OSError, NotImplementedError) as exc:
+        # Windows without the symlink privilege answers WinError 1314 here; the
+        # refusal itself is exercised on hosts that can create the link.
+        pytest.skip(f"symlinks unavailable: {exc}")
     workspace = PrivateWorkspace(root)
 
-    with pytest.raises(Exception) as excinfo:
+    with pytest.raises(SandboxSecurityError):
         workspace.read_bytes("link.txt")
-
-    assert "symbolic" in str(excinfo.value).lower() or "escape" in str(excinfo.value).lower()
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="mkfifo is POSIX only")
@@ -315,7 +137,7 @@ def test_file_write_rejects_a_lone_surrogate(tmp_path: Path) -> None:
         OPERATION_ID,
         "file.write",
         {"path": "note.txt", "content": chr(0xD800)},
-        {"allowed_tools": ("file.write",)},
+        {"allowed_tools": ("file.write",), "writable_resources": ("note.txt",)},
     )
 
     assert result.ok is False
@@ -359,7 +181,7 @@ def _python_broker(
 
 
 def test_rejected_artifact_does_not_leave_a_partial_write(tmp_path: Path) -> None:
-    """One bad path must be refused before any artifact is written."""
+    """One bad destination is refused before any artifact is published."""
 
     root = tmp_path / "ws"
     root.mkdir()
@@ -372,11 +194,73 @@ def test_rejected_artifact_does_not_leave_a_partial_write(tmp_path: Path) -> Non
         OPERATION_ID,
         "python.run",
         {"path": "main.py", "artifact_paths": ["good.txt", "../escape.txt"]},
-        {"allowed_tools": ("python.run",)},
+        {
+            "allowed_tools": ("python.run",),
+            "readable_resources": ("main.py",),
+            # The host grants the bad path on purpose: the handler must still
+            # refuse it, and must do so before writing the good one.
+            "writable_resources": ("good.txt", "../escape.txt"),
+        },
     )
 
     assert dispatched.error_code == "ARTIFACT_REJECTED"
     assert not (root / "good.txt").exists()
+
+
+def test_unauthorised_artifact_path_is_refused_before_the_handler(
+    tmp_path: Path,
+) -> None:
+    root = tmp_path / "ws"
+    root.mkdir()
+    workspace = PrivateWorkspace(root)
+    workspace.write_bytes("main.py", b"print('x')\n")
+    broker, executor = _python_broker(
+        workspace, _ok_result(artifacts={"secret.txt": b"s"})
+    )
+
+    result = broker.dispatch(
+        OPERATION_ID,
+        "python.run",
+        {"path": "main.py", "artifact_paths": ["secret.txt"]},
+        {
+            "allowed_tools": ("python.run",),
+            "readable_resources": ("main.py",),
+            "writable_resources": ("out.txt",),
+        },
+    )
+
+    assert result.error_code == ToolErrorCode.UNAUTHORIZED
+    assert executor.requests == []
+    assert not (root / "secret.txt").exists()
+
+
+def test_failed_job_publishes_nothing(tmp_path: Path) -> None:
+    """A run reported as failed must not modify the workspace."""
+
+    root = tmp_path / "ws"
+    root.mkdir()
+    workspace = PrivateWorkspace(root)
+    workspace.write_bytes("main.py", b"print('x')\n")
+    workspace.write_bytes("report.txt", b"previous")
+    broker, _ = _python_broker(
+        workspace,
+        _ok_result(ok=False, exit_code=1, artifacts={"report.txt": b"replaced"}),
+    )
+
+    result = broker.dispatch(
+        OPERATION_ID,
+        "python.run",
+        {"path": "main.py", "artifact_paths": ["report.txt"]},
+        {
+            "allowed_tools": ("python.run",),
+            "readable_resources": ("main.py",),
+            "writable_resources": ("report.txt",),
+        },
+    )
+
+    assert result.ok is False
+    assert result.artifact_ids == ()
+    assert workspace.read_bytes("report.txt") == b"previous"
 
 
 def test_cleanup_failure_is_not_reported_as_success(tmp_path: Path) -> None:
@@ -384,14 +268,27 @@ def test_cleanup_failure_is_not_reported_as_success(tmp_path: Path) -> None:
     root.mkdir()
     workspace = PrivateWorkspace(root)
     workspace.write_bytes("main.py", b"print('x')\n")
-    broker, _ = _python_broker(workspace, _ok_result(cleanup_ok=False))
+    workspace.write_bytes("out.txt", b"previous")
+    broker, _ = _python_broker(
+        workspace,
+        _ok_result(cleanup_ok=False, artifacts={"out.txt": b"new"}),
+    )
 
     result = broker.dispatch(
-        OPERATION_ID, "python.run", {"path": "main.py"}, {"allowed_tools": ("python.run",)}
+        OPERATION_ID,
+        "python.run",
+        {"path": "main.py", "artifact_paths": ["out.txt"]},
+        {
+            "allowed_tools": ("python.run",),
+            "readable_resources": ("main.py",),
+            "writable_resources": ("out.txt",),
+        },
     )
 
     assert result.ok is False
     assert result.error_code == "SANDBOX_CLEANUP_FAILED"
+    # A leaked container is not trusted to have produced a valid artifact.
+    assert workspace.read_bytes("out.txt") == b"previous"
 
 
 def test_missing_artifact_is_described(tmp_path: Path) -> None:
@@ -407,7 +304,11 @@ def test_missing_artifact_is_described(tmp_path: Path) -> None:
         OPERATION_ID,
         "python.run",
         {"path": "main.py", "artifact_paths": ["report.txt"]},
-        {"allowed_tools": ("python.run",)},
+        {
+            "allowed_tools": ("python.run",),
+            "readable_resources": ("main.py",),
+            "writable_resources": ("report.txt",),
+        },
     )
 
     assert result.ok is True

@@ -72,8 +72,30 @@ def wiring(workspace: PrivateWorkspace) -> tuple[ToolBroker, FakeExecutor]:
     return ToolBroker(registry), executor
 
 
-def _grant(*tools: str) -> dict[str, Any]:
-    return {"allowed_tools": tools}
+#: Every workspace path these plumbing tests touch. The scope is listed
+#: explicitly rather than wildcarded, so a broken scope check fails here too.
+_ALL_PATHS = (
+    ".",
+    "a.txt",
+    "b.txt",
+    "main.py",
+    "missing.txt",
+    "notes/todo.txt",
+    "out.txt",
+    "x.txt",
+)
+
+
+def _grant(
+    *tools: str,
+    read: tuple[str, ...] = _ALL_PATHS,
+    write: tuple[str, ...] = _ALL_PATHS,
+) -> dict[str, Any]:
+    return {
+        "allowed_tools": tools,
+        "readable_resources": read,
+        "writable_resources": write,
+    }
 
 
 # ---------------------------------------------------------------------------
@@ -113,13 +135,37 @@ def test_file_tool_requires_grant(wiring: tuple[ToolBroker, FakeExecutor]) -> No
     assert result.error_code == ToolErrorCode.UNAUTHORIZED
 
 
-def test_traversal_is_rejected_by_the_handler(
-    wiring: tuple[ToolBroker, FakeExecutor]
-) -> None:
+def test_traversal_is_refused(wiring: tuple[ToolBroker, FakeExecutor]) -> None:
+    """A traversal is refused before any read.
+
+    The path is also outside the grant, so the refusal happens at the scope
+    check; the handler-level rejection is covered separately below with a grant
+    that (wrongly) permits the traversing path.
+    """
+
     broker, _ = wiring
 
     result = broker.dispatch(
         OPERATION_ID, "file.read", {"path": "../secret.txt"}, _grant("file.read")
+    )
+
+    assert result.ok is False
+    assert result.error_code == ToolErrorCode.UNAUTHORIZED
+    assert result.stdout is None
+
+
+def test_traversal_is_still_rejected_by_the_handler(
+    wiring: tuple[ToolBroker, FakeExecutor]
+) -> None:
+    """Containment holds even when the grant names the traversing path."""
+
+    broker, _ = wiring
+
+    result = broker.dispatch(
+        OPERATION_ID,
+        "file.read",
+        {"path": "../secret.txt"},
+        _grant("file.read", read=("../secret.txt",)),
     )
 
     assert result.ok is False
@@ -245,7 +291,10 @@ def test_python_tool_rejects_a_traversal_script_path(
     broker = ToolBroker(registry)
 
     result = broker.dispatch(
-        OPERATION_ID, "python.run", {"path": "../main.py"}, _grant("python.run")
+        OPERATION_ID,
+        "python.run",
+        {"path": "../main.py"},
+        _grant("python.run", read=("../main.py",)),
     )
 
     assert result.ok is False

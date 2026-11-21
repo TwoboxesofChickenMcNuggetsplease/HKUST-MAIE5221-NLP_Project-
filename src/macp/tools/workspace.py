@@ -243,6 +243,69 @@ class PrivateWorkspace:
             if descriptor >= 0:
                 os.close(descriptor)
 
+    def write_bytes_atomic(self, relative: str, content: bytes) -> None:
+        """Write one file through a temporary sibling and an atomic rename.
+
+        A direct ``O_TRUNC`` write destroys the previous content before the new
+        content is known to be writable, so a failure halfway through leaves a
+        truncated file. Writing to a fresh name and renaming publishes either
+        the whole file or nothing.
+
+        The rename replaces a symlink rather than following it, so a link
+        planted at the destination cannot redirect the write.
+        """
+
+        if not isinstance(content, (bytes, bytearray)):
+            raise WorkspaceError("Content must be bytes.")
+        limit = self._limits.workspace_mb * 1024 * 1024
+        if len(content) > limit:
+            raise WorkspaceError("Content exceeds the workspace quota.")
+        path = self._resolve(relative)
+
+        parent = path.parent
+        try:
+            parent.mkdir(parents=True, exist_ok=True)
+        except OSError as exc:
+            raise WorkspaceError("The parent directory cannot be created.") from exc
+        if not parent.resolve().is_relative_to(self._root):
+            raise SandboxSecurityError("The parent directory escapes the workspace.")
+        if path.is_dir():
+            raise WorkspaceError("The target is a directory.")
+
+        descriptor = -1
+        temporary: Path | None = None
+        try:
+            for attempt in range(8):
+                candidate = parent / f".{path.name}.{os.getpid()}.{attempt}.macp"
+                flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL
+                if hasattr(os, "O_NOFOLLOW"):
+                    flags |= os.O_NOFOLLOW
+                if hasattr(os, "O_BINARY"):
+                    flags |= os.O_BINARY
+                try:
+                    descriptor = os.open(candidate, flags, 0o600)
+                except FileExistsError:
+                    continue
+                temporary = candidate
+                break
+            else:  # pragma: no cover - eight collisions is a broken workspace
+                raise WorkspaceError("A temporary file could not be created.")
+            with os.fdopen(descriptor, "wb") as handle:
+                descriptor = -1
+                handle.write(content)
+            os.replace(temporary, path)
+            temporary = None
+        except OSError as exc:
+            raise WorkspaceError("The target cannot be written.") from exc
+        finally:
+            if descriptor >= 0:
+                os.close(descriptor)
+            if temporary is not None:
+                try:
+                    temporary.unlink()
+                except OSError:
+                    pass
+
     def list_dir(self, relative: str = ".") -> tuple[str, ...]:
         """List entry names, sorted and bounded.
 

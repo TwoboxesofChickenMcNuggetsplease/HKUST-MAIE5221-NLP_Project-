@@ -18,6 +18,7 @@ from __future__ import annotations
 import os
 import subprocess
 from collections.abc import Iterator
+from pathlib import Path
 
 import pytest
 
@@ -28,6 +29,7 @@ from macp.sandbox.docker import (
     probe_docker,
 )
 from macp.sandbox.policy import SandboxLimits
+from macp.tools.workspace import PrivateWorkspace
 
 pytestmark = pytest.mark.sandbox
 
@@ -174,3 +176,102 @@ def test_stdout_and_stderr_are_captured_separately(
     assert "to-stdout" in result.stdout
     assert "to-stderr" not in result.stdout
     assert "to-stderr" in result.stderr
+
+
+# ---------------------------------------------------------------------------
+# Broker to Docker acceptance: the path a real tool call takes.
+# ---------------------------------------------------------------------------
+
+
+def _labelled_containers() -> list[str]:
+    completed = subprocess.run(
+        ["docker", "ps", "-aq", "--filter", "label=macp.sandbox=1"],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    return completed.stdout.split()
+
+
+def test_broker_stages_a_script_and_exports_artifacts(
+    executor: DockerExecutor, tmp_path: Path
+) -> None:
+    """The end-to-end case a real tool call takes.
+
+    It stages an actual script file into the mounted tmpfs, checks that the two
+    streams stay separate, verifies the exported artifact content, and confirms
+    the container is gone afterwards.
+    """
+
+    from macp.tools import python_tool
+    from macp.tools.broker import ToolBroker
+    from macp.tools.registry import ToolRegistry
+
+    root = tmp_path / "workspace"
+    root.mkdir()
+    workspace = PrivateWorkspace(root)
+    workspace.write_bytes(
+        "main.py",
+        b"import sys\n"
+        b"print('out-marker')\n"
+        b"sys.stderr.write('err-marker\\n')\n"
+        b"open('/workspace/out.txt', 'w').write('artifact-body')\n",
+    )
+    registry = ToolRegistry()
+    python_tool.register_python_tool(registry, workspace, executor)
+    broker = ToolBroker(registry)
+
+    before = _labelled_containers()
+    result = broker.dispatch(
+        "operation_" + "a" * 64,
+        "python.run",
+        {"path": "main.py", "artifact_paths": ["out.txt"]},
+        {
+            "allowed_tools": ("python.run",),
+            "readable_resources": ("main.py",),
+            "writable_resources": ("out.txt",),
+        },
+    )
+    after = _labelled_containers()
+
+    assert result.ok is True, result.stderr
+    assert "out-marker" in result.stdout
+    assert "err-marker" not in result.stdout
+    assert "err-marker" in result.stderr
+    assert workspace.read_bytes("out.txt") == b"artifact-body"
+    assert result.artifact_ids
+    assert len(after) <= len(before)
+
+
+def test_broker_timeout_reports_and_cleans_up(
+    executor: DockerExecutor, tmp_path: Path
+) -> None:
+    """A timed-out job must report the timeout and leave no container."""
+
+    from macp.tools import python_tool
+    from macp.tools.broker import ToolBroker
+    from macp.tools.registry import ToolRegistry
+
+    root = tmp_path / "workspace"
+    root.mkdir()
+    workspace = PrivateWorkspace(root)
+    workspace.write_bytes("main.py", b"import time\ntime.sleep(30)\n")
+    registry = ToolRegistry()
+    python_tool.register_python_tool(
+        registry, workspace, executor, limits=SandboxLimits(timeout_seconds=2.0)
+    )
+    broker = ToolBroker(registry)
+
+    before = _labelled_containers()
+    result = broker.dispatch(
+        "operation_" + "b" * 64,
+        "python.run",
+        {"path": "main.py"},
+        {"allowed_tools": ("python.run",), "readable_resources": ("main.py",)},
+    )
+    after = _labelled_containers()
+
+    assert result.ok is False
+    assert result.timed_out is True
+    assert result.error_code == "SANDBOX_TIMEOUT"
+    assert len(after) <= len(before)

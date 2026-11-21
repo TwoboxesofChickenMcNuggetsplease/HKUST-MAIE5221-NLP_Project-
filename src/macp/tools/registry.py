@@ -32,6 +32,7 @@ from typing import Any, Literal
 __all__ = [
     "AvailabilityProbe",
     "RegisteredTool",
+    "ResourceBinding",
     "ToolDefinition",
     "ToolHandler",
     "ToolRegistry",
@@ -123,6 +124,48 @@ class ToolRegistryError(ValueError):
 
 
 @dataclass(frozen=True, slots=True)
+class ResourceBinding:
+    """One argument that carries resource identifiers, and how it is used.
+
+    A tool can bind more than one argument: ``python.run`` reads the script it
+    executes and writes the artifacts it declares, and those are different
+    authorities. A single binding cannot express that, and treating the whole
+    call as "write" would silently grant read access to the script path.
+
+    Attributes:
+        parameter: Name of the schema property carrying the identifier(s).
+        access: ``"read"`` or ``"write"``; selects which grant set applies.
+        kind: What the identifier names — a workspace file, an exported
+            artifact, or a confirmed note.
+        optional: When true, an absent parameter means "the caller named no
+            resource", which is permitted; a present value is still checked in
+            full. Used for ``python.run``'s artifact destinations, which may
+            legitimately be empty, not for a file path, which must be named.
+    """
+
+    parameter: str
+    access: Literal["read", "write"] = "read"
+    kind: Literal["file", "artifact", "note"] = "file"
+    optional: bool = False
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.parameter, str) or not self.parameter:
+            raise ToolRegistryError("A resource binding needs a parameter name.")
+        if not isinstance(self.optional, bool):
+            raise ToolRegistryError("A resource binding optional flag must be bool.")
+        if self.access not in {"read", "write"}:
+            raise ToolRegistryError(
+                f"Resource binding {self.parameter!r} access must be 'read' or "
+                "'write'."
+            )
+        if self.kind not in {"file", "artifact", "note"}:
+            raise ToolRegistryError(
+                f"Resource binding {self.parameter!r} kind must be 'file', "
+                "'artifact', or 'note'."
+            )
+
+
+@dataclass(frozen=True, slots=True)
 class ToolDefinition:
     """The declarative, model-safe half of a tool.
 
@@ -143,11 +186,13 @@ class ToolDefinition:
             grant's ``readable_resources`` or ``writable_resources``. When
             ``None`` the tool is treated as resource-free (for example a
             schema-formatting helper) and only tool-level authority is checked.
-        resource_access: Whether the declared resources are read or written.
-            Selects which grant set is consulted. A tool that both reads and
-            writes must declare two handles or split into two tools; a single
-            ``"write"`` declaration does not imply read authority, and vice
-            versa.
+        resource_access: Whether the shorthand resource is read or written.
+            Selects which grant set is consulted. A single ``"write"``
+            declaration does not imply read authority, and vice versa.
+        resources: Full list of bindings. Use this when a tool touches more
+            than one argument with different authority — for example a script
+            it reads and artifacts it writes. Declaring the same argument twice
+            with different authority is a registration error.
     """
 
     name: str
@@ -157,6 +202,7 @@ class ToolDefinition:
     requires: tuple[str, ...] = ()
     resource_parameter: str | None = None
     resource_access: Literal["read", "write"] = "read"
+    resources: tuple[ResourceBinding, ...] = ()
 
     def __post_init__(self) -> None:
         if _NAME_PATTERN.fullmatch(self.name) is None:
@@ -179,7 +225,9 @@ class ToolDefinition:
                 f"Tool {self.name!r} parameters must describe a JSON object."
             )
         self._check_schema_is_well_formed(schema)
-        self._check_resource_declaration(schema)
+        bindings = self._normalise_bindings()
+        self._check_resource_declaration(schema, bindings)
+        object.__setattr__(self, "resources", bindings)
         object.__setattr__(self, "parameters", _freeze_json(schema))
 
     def _check_schema_is_well_formed(self, schema: dict[str, Any]) -> None:
@@ -205,7 +253,52 @@ class ToolDefinition:
                 f"Tool {self.name!r} has an invalid parameter schema: {exc}"
             ) from exc
 
-    def _check_resource_declaration(self, schema: dict[str, Any]) -> None:
+    def _normalise_bindings(self) -> tuple[ResourceBinding, ...]:
+        """Combine the shorthand fields with the full binding list.
+
+        Both shapes are accepted so an existing definition keeps working, but
+        only one canonical list reaches the broker. Declaring the same argument
+        twice with different authority is an error: the effective scope would
+        otherwise depend on iteration order.
+        """
+
+        bindings = list(self.resources)
+        if self.resource_parameter is not None:
+            if not self.resource_parameter:
+                raise ToolRegistryError(
+                    f"Tool {self.name!r} resource_parameter cannot be empty."
+                )
+            if self.resource_access not in {"read", "write"}:
+                raise ToolRegistryError(
+                    f"Tool {self.name!r} resource_access must be 'read' or "
+                    "'write'."
+                )
+            shorthand = ResourceBinding(
+                parameter=self.resource_parameter, access=self.resource_access
+            )
+            for existing in bindings:
+                if existing.parameter != shorthand.parameter:
+                    continue
+                if existing.access != shorthand.access:
+                    raise ToolRegistryError(
+                        f"Tool {self.name!r} declares {shorthand.parameter!r} "
+                        "twice with different authority."
+                    )
+                break
+            else:
+                bindings.insert(0, shorthand)
+        seen: set[str] = set()
+        for binding in bindings:
+            if binding.parameter in seen:
+                raise ToolRegistryError(
+                    f"Tool {self.name!r} binds {binding.parameter!r} twice."
+                )
+            seen.add(binding.parameter)
+        return tuple(bindings)
+
+    def _check_resource_declaration(
+        self, schema: dict[str, Any], bindings: tuple[ResourceBinding, ...]
+    ) -> None:
         """Reject a resource declaration the broker could not enforce.
 
         Enforcing a resource scope requires the identifier to be present in
@@ -215,28 +308,19 @@ class ToolDefinition:
         failure.
         """
 
-        if self.resource_access not in {"read", "write"}:
-            raise ToolRegistryError(
-                f"Tool {self.name!r} resource_access must be 'read' or 'write'."
-            )
-        if self.resource_parameter is None:
-            return
-        if not self.resource_parameter:
-            raise ToolRegistryError(
-                f"Tool {self.name!r} resource_parameter cannot be empty."
-            )
         properties = schema.get("properties", {})
-        if self.resource_parameter not in properties:
-            raise ToolRegistryError(
-                f"Tool {self.name!r} declares resource parameter "
-                f"{self.resource_parameter!r} that is absent from its schema."
-            )
         required = schema.get("required", ())
-        if self.resource_parameter not in required:
-            raise ToolRegistryError(
-                f"Tool {self.name!r} must mark {self.resource_parameter!r} as "
-                "required so the broker can enforce its resource scope."
-            )
+        for binding in bindings:
+            if binding.parameter not in properties:
+                raise ToolRegistryError(
+                    f"Tool {self.name!r} declares resource parameter "
+                    f"{binding.parameter!r} that is absent from its schema."
+                )
+            if binding.parameter not in required and not binding.optional:
+                raise ToolRegistryError(
+                    f"Tool {self.name!r} must mark {binding.parameter!r} as "
+                    "required so the broker can enforce its resource scope."
+                )
 
     def parameter_schema(self) -> dict[str, Any]:
         """Return a fresh, mutable copy of the stored parameter schema.

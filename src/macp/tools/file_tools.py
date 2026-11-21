@@ -40,7 +40,10 @@ _WRITE_SCHEMA = {
 
 _LIST_SCHEMA = {
     "type": "object",
-    "properties": {"path": {"type": "string", "maxLength": 4096}},
+    "properties": {
+        "path": {"type": "string", "minLength": 1, "maxLength": 4096}
+    },
+    "required": ["path"],
     "additionalProperties": False,
 }
 
@@ -64,6 +67,11 @@ def register_file_tools(
 
     Parameters are validated by the broker against each schema; handlers
     additionally enforce workspace containment and size limits.
+
+    Every tool binds ``path`` to a read or write resource. Without that
+    binding a grant that names the tool would authorise *any* file in the
+    workspace: containment is not authorisation. The grant must therefore list
+    the path it permits, e.g. ``readable_resources=("main.py",)``.
     """
 
     effective = limits or workspace.limits
@@ -134,6 +142,8 @@ def register_file_tools(
             description="Read a UTF-8 text file from the private workspace.",
             parameters=_READ_SCHEMA,
             capability="filesystem",
+            resource_parameter="path",
+            resource_access="read",
         ),
         read_file,
     )
@@ -143,6 +153,8 @@ def register_file_tools(
             description="Write a UTF-8 text file into the private workspace.",
             parameters=_WRITE_SCHEMA,
             capability="filesystem",
+            resource_parameter="path",
+            resource_access="write",
         ),
         write_file,
     )
@@ -152,6 +164,8 @@ def register_file_tools(
             description="List entries in a private workspace directory.",
             parameters=_LIST_SCHEMA,
             capability="filesystem",
+            resource_parameter="path",
+            resource_access="read",
         ),
         list_directory,
     )
