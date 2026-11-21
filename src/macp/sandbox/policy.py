@@ -33,6 +33,7 @@ __all__ = [
     "MAX_WORKSPACE_PATH_LENGTH",
     "SandboxLimits",
     "SandboxSecurityError",
+    "validate_relative_path",
     "validate_workspace_path",
 ]
 
@@ -299,6 +300,26 @@ def _split_requested_path(requested_path: str) -> tuple[str, ...]:
                 requested_path=requested_path,
             )
     return tuple(segments)
+
+
+def validate_relative_path(requested_path: str) -> tuple[str, ...]:
+    """Lexically validate a workspace-relative path without touching the disk.
+
+    This is the same contract :func:`validate_workspace_path` applies, exposed
+    on its own so the sandbox can accept exactly the names the file tools can
+    create. Using a stricter, separate rule for the snapshot rejected ordinary
+    files (spaces, non-ASCII) that the workspace itself had already accepted.
+
+    Returns:
+        The path split into segments.
+
+    Raises:
+        SandboxSecurityError: If the path is absolute, non-canonical, uses a
+            foreign separator, contains a control character, is too long, or
+            names a Windows device.
+    """
+
+    return _split_requested_path(requested_path)
 
 
 def _is_strictly_within(candidate: Path, base: Path) -> bool:
