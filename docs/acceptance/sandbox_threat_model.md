@@ -395,13 +395,14 @@ Model-generated code is treated as **untrusted and potentially adversarial**. It
 | Network disabled | Container | Implemented, not run | `--network=none` |
 | Capability drop | Container | Implemented, not run | `--cap-drop=ALL`, `--security-opt=no-new-privileges` |
 | Timeout + kill | Launcher | Implemented, not run | `_wait` kills on deadline; `test_week2_boundaries.py` |
-| Artifact export validation | Launcher | Implemented, not run | `_export`, `_read_member`; Section 3.5 |
+| Artifact export validation | Launcher | Implemented | `_export`, `_read_file`; Section 3.5 |
 | Staging after start (tmpfs mounted) | Launcher | Implemented, not run | gate script; `test_docker_executor.py` order case |
 | Collection before teardown | Launcher | Implemented, not run | `test_docker_executor.py` order case |
 | Transfer failure is not empty output | Launcher | Implemented | `test_docker_executor.py` |
 | Timeout flag for every step | Launcher | Implemented | `test_docker_executor.py` (create/copy/start/wait) |
 | Teardown reconciled by container name | Launcher | Implemented | `test_docker_executor.py` (absent, ambiguous) |
-| Bounded streaming read of `docker cp` | Launcher | Implemented | `test_docker_executor.py` (100 KB member capped) |
+| Bounded read of an exported file | Launcher | Implemented | `_read_file` (100 KB artifact capped, `ARTIFACT_REJECTED` one byte over) |
+| Transfer runs inside the container mount namespace | Launcher | Implemented | `test_docker_executor.py` (`exec`, not `cp`: `cp` reads the rootfs and misses the tmpfs) |
 | Export batch is all-or-nothing | Tools | Implemented | `test_week2_boundaries.py` (partial write, failed job) |
 | Every tool binds its path(s) to scope | Broker | Implemented | `test_week2_scope_and_fence.py` (15 cases) |
 | Generation re-read before the handler | Broker | Implemented | `test_week2_scope_and_fence.py` (advance during probe) |
@@ -416,7 +417,15 @@ Model-generated code is treated as **untrusted and potentially adversarial**. It
 | Artifact write is all-or-nothing | Python tool | Implemented | `test_week2_boundaries.py` (no partial write) |
 | Cleanup failure is not success | Python tool | Implemented | `test_week2_boundaries.py` (`SANDBOX_CLEANUP_FAILED`) |
 | Lone surrogate in file content | File tool | Implemented | `test_week2_boundaries.py` (`INVALID_CONTENT`) |
-| Input archive spooled, not duplicated | Launcher | Implemented | `_tar_stream` (`SpooledTemporaryFile`) |
+| Input staged per file, no archive buffer | Launcher | Implemented | `_staging_plan` + `exec -i` (`umask 077`); every name validated before the first write |
+
+The launcher and container rows marked *not run* describe the state before a
+daemon was available on the acceptance host. On 2026-11-21 the image was built
+and the `sandbox` suite ran against Docker 29.8.0: all ten checks passed —
+non-root identity, read-only root, disabled network, the tmpfs quota, the
+timeout kill, cleanup, artifact export, and stream separation (week-2 record,
+§4.4). One host is not a matrix; the Linux and Windows runners still owe their
+own confirmation.
 
 ### 5.5 Explicit non-goals for week 1
 

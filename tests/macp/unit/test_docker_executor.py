@@ -3,7 +3,9 @@
 They pin the parts that were wrong in a real-runtime review and must stay true
 without Docker: the staging order (tmpfs only exists while the container runs),
 collection before teardown, timeout classification, teardown reconciliation by
-name, streaming reads that never buffer a whole archive, and the fixed flag set.
+name, bounded reads that never buffer a whole artifact, the transfer channel
+(``docker exec``, which sees the tmpfs; ``docker cp`` does not), and the fixed
+flag set.
 """
 
 from __future__ import annotations
@@ -11,19 +13,18 @@ from __future__ import annotations
 import io
 import shlex
 import subprocess
-import tarfile
-from types import SimpleNamespace
 from typing import Any
 
 import pytest
 
 from macp.sandbox.docker import (
+    _STAGE_SCRIPT,
     DockerAvailability,
     DockerExecutor,
     SandboxRequest,
     _SandboxFailure,
     _SandboxTimeout,
-    _tar_stream,
+    _staging_plan,
     probe_docker,
 )
 from macp.sandbox.policy import SandboxLimits
@@ -48,6 +49,7 @@ class _Recorder:
         present: tuple[str, ...] | None = None,
         remove_code: int = 0,
         inspect: tuple[int, bytes] = (0, b""),
+        stage_error: bytes | None = None,
     ) -> None:
         self.calls: list[str] = []
         self.status = status
@@ -57,6 +59,9 @@ class _Recorder:
         self.present = present
         self.remove_code = remove_code
         self.inspect = inspect
+        self.stage_error = stage_error
+        self.stage_args: list[list[str]] = []
+        self.stage_input: list[bytes] = []
 
     def docker(
         self,
@@ -65,11 +70,16 @@ class _Recorder:
         *,
         what: str,
         input_bytes: bytes | None = None,
-        input_file: Any = None,
     ):
         self.calls.append(what)
         if what == self.timeout_on:
             raise _SandboxTimeout(f"{what} timed out")
+        if what == "copy-in":
+            self.stage_args.append(args)
+            self.stage_input.append(input_bytes or b"")
+            if self.stage_error is not None:
+                return _completed(args, 1, b"", self.stage_error)
+            return _completed(args, 0)
         if what == "status":
             return _completed(args, 0, self.status)
         if what == "probe":
@@ -86,9 +96,10 @@ class _Recorder:
             return _completed(args, code, b"", err)
         return _completed(args, 0)
 
-    def capture(
+    def read_file(
         self,
-        args: list[str],
+        name: str,
+        absolute_path: str,
         timeout: float,
         *,
         max_bytes: int,
@@ -106,7 +117,7 @@ def _executor(
 ) -> DockerExecutor:
     executor = DockerExecutor("macp-sandbox:test", availability=USABLE, limits=limits)
     executor._docker = recorder.docker  # type: ignore[method-assign]
-    executor._capture_member = recorder.capture  # type: ignore[method-assign]
+    executor._read_file = recorder.read_file  # type: ignore[method-assign]
     return executor
 
 
@@ -373,93 +384,235 @@ def test_oversized_artifact_is_rejected() -> None:
 
 
 # ---------------------------------------------------------------------------
-# Streaming reader: bounded, and tolerant of ordinary names.
+# Transfer channel: docker exec, because docker cp cannot see a tmpfs.
 # ---------------------------------------------------------------------------
 
 
-def _archive(names: dict[str, bytes]) -> bytes:
-    buffer = io.BytesIO()
-    with tarfile.open(fileobj=buffer, mode="w") as archive:
-        for name, content in names.items():
-            info = tarfile.TarInfo(name=name)
-            info.size = len(content)
-            archive.addfile(info, io.BytesIO(content))
-    return buffer.getvalue()
+def test_staging_uses_exec_and_never_docker_cp() -> None:
+    """``docker cp`` resolves a path against the rootfs and misses the tmpfs.
+
+    On a real daemon the copy landed on the read-only root filesystem, and the
+    export reported "no such file" for a file the job had just written on the
+    tmpfs. Every transfer therefore goes through ``docker exec``, which shares
+    the mount namespace where the tmpfs lives.
+    """
+
+    recorder = _Recorder()
+    executor = _executor(recorder)
+
+    executor.run(_request(files={"main.py": b"print(42)\n"}))
+
+    assert recorder.stage_args, "the input was never staged"
+    args = recorder.stage_args[0]
+    assert args[0] == "exec"
+    assert args[1] == "-i"
+    assert "cp" not in args
 
 
-def _process(payload: bytes) -> Any:
-    return SimpleNamespace(stdout=io.BytesIO(payload))
+def test_staging_creates_the_parent_directory_inside_the_container() -> None:
+    recorder = _Recorder()
+    executor = _executor(recorder)
+
+    executor.run(_request(files={"src/pkg/main.py": b"x"}))
+
+    args = recorder.stage_args[0]
+    assert args[-2] == "/workspace/src/pkg"
+    assert args[-1] == "/workspace/src/pkg/main.py"
 
 
-def test_reader_returns_at_most_the_requested_bytes() -> None:
-    payload = b"x" * 100_000
-    archive = _archive({"/tmp/.macp.out": payload})
+def test_staging_sends_the_bytes_on_stdin() -> None:
+    recorder = _Recorder()
+    executor = _executor(recorder)
 
-    data = DockerExecutor._read_member(_process(archive), 16_064, True)
+    executor.run(_request(files={"main.py": b"\x00binary\xff"}))
+
+    assert recorder.stage_input == [b"\x00binary\xff"]
+
+
+def test_a_file_name_is_a_parameter_and_not_shell_text() -> None:
+    """A name must never be spliced into the shell script.
+
+    ``;`` and ``$(...)`` survive path validation — they are legal POSIX names —
+    so the only thing that keeps them inert is arriving as an argv element.
+    """
+
+    recorder = _Recorder()
+    executor = _executor(recorder)
+
+    executor.run(_request(files={"a; $(id).txt": b"x"}))
+
+    args = recorder.stage_args[0]
+    assert args[5] == _STAGE_SCRIPT
+    assert "$(id)" not in args[5]
+    assert args[-1] == "/workspace/a; $(id).txt"
+
+
+def test_staging_validates_every_name_before_writing_anything() -> None:
+    """A bad name in the last slot must not leave the first file behind."""
+
+    recorder = _Recorder()
+    executor = _executor(recorder)
+
+    result = executor.run(_request(files={"ok.txt": b"x", "../escape.txt": b"y"}))
+
+    assert result.ok is False
+    assert result.error_code == "INVALID_PATH"
+    assert "copy-in" not in recorder.calls
+
+
+def test_staging_failure_is_reported_with_the_container_message() -> None:
+    recorder = _Recorder(stage_error=b"mkdir: cannot create directory")
+    executor = _executor(recorder)
+
+    result = executor.run(_request(files={"main.py": b"x"}))
+
+    assert result.ok is False
+    assert result.error_code == "SANDBOX_COPY_FAILED"
+    assert "cannot create directory" in result.stderr
+
+
+# ---------------------------------------------------------------------------
+# Bounded reader: an oversized artifact must never be materialised.
+# ---------------------------------------------------------------------------
+
+
+class _FakeProcess:
+    """Minimal ``Popen`` stand-in: the reader only touches these members."""
+
+    def __init__(
+        self, payload: bytes, *, status: int = 0, stderr: bytes = b""
+    ) -> None:
+        self.stdout: Any = io.BytesIO(payload)
+        self.stderr: Any = io.BytesIO(stderr)
+        self.returncode = status
+        self.killed = False
+
+    def poll(self) -> int:
+        return self.returncode
+
+    def kill(self) -> None:
+        self.killed = True
+
+    def wait(self, timeout: float | None = None) -> int:
+        return self.returncode
+
+
+def _read(
+    monkeypatch: pytest.MonkeyPatch,
+    payload: bytes,
+    *,
+    max_bytes: int,
+    truncate: bool,
+    status: int = 0,
+    stderr: bytes = b"",
+) -> bytes:
+    process = _FakeProcess(payload, status=status, stderr=stderr)
+    monkeypatch.setattr(
+        "macp.sandbox.docker.subprocess.Popen", lambda *args, **kwargs: process
+    )
+    executor = DockerExecutor("macp-sandbox:test")
+    return executor._read_file(
+        "macp-0123456789ab",
+        "/workspace/out.bin",
+        10.0,
+        max_bytes=max_bytes,
+        truncate=truncate,
+        what="export",
+    )
+
+
+def test_reader_stops_at_the_requested_limit_for_a_stream(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    data = _read(monkeypatch, b"x" * 100_000, max_bytes=16_064, truncate=True)
 
     assert len(data) == 16_064
 
 
-def test_reader_takes_the_first_member_only() -> None:
-    archive = _archive({"first.txt": b"one", "second.txt": b"two"})
+def test_reader_accepts_a_file_exactly_at_the_limit(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Exactly the limit is not overflow, so it must not be rejected."""
 
-    data = DockerExecutor._read_member(_process(archive), 1024, False)
+    data = _read(monkeypatch, b"y" * 10, max_bytes=10, truncate=False)
 
-    assert data == b"one"
+    assert data == b"y" * 10
 
 
-def test_reader_rejects_an_oversized_artifact_without_truncation() -> None:
-    archive = _archive({"big.bin": b"x" * 100})
-
+def test_reader_rejects_an_oversized_artifact(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     with pytest.raises(_SandboxFailure) as excinfo:
-        DockerExecutor._read_member(_process(archive), 10, False)
+        _read(monkeypatch, b"x" * 11, max_bytes=10, truncate=False)
 
     assert excinfo.value.code == "ARTIFACT_REJECTED"
 
 
-def test_reader_rejects_a_non_regular_member() -> None:
-    buffer = io.BytesIO()
-    with tarfile.open(fileobj=buffer, mode="w") as archive:
-        info = tarfile.TarInfo(name="link")
-        info.type = tarfile.SYMTYPE
-        info.linkname = "/etc/passwd"
-        archive.addfile(info)
+def test_reader_reports_a_failed_copy(monkeypatch: pytest.MonkeyPatch) -> None:
+    with pytest.raises(_SandboxFailure) as excinfo:
+        _read(
+            monkeypatch,
+            b"",
+            max_bytes=1024,
+            truncate=False,
+            status=1,
+            stderr=b"cat: no such file",
+        )
+
+    assert excinfo.value.code == "SANDBOX_TRANSFER_FAILED"
+    assert "no such file" in excinfo.value.message
+
+
+def test_partial_bytes_of_a_failed_copy_are_not_reported_as_content(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Half a file must not look like a successful export."""
 
     with pytest.raises(_SandboxFailure) as excinfo:
-        DockerExecutor._read_member(_process(buffer.getvalue()), 1024, False)
+        _read(monkeypatch, b"half", max_bytes=1024, truncate=False, status=1)
 
     assert excinfo.value.code == "SANDBOX_TRANSFER_FAILED"
 
 
-def test_reader_rejects_a_corrupt_stream() -> None:
-    with pytest.raises(_SandboxFailure) as excinfo:
-        DockerExecutor._read_member(_process(b"not a tar"), 1024, False)
+def test_a_bytes_failure_message_is_decoded_before_it_reaches_the_result() -> None:
+    """A client's stderr is bytes; every result field is text."""
 
-    assert excinfo.value.code == "SANDBOX_TRANSFER_FAILED"
+    failure = _SandboxFailure("SANDBOX_COPY_FAILED", b"mkdir: denied")
+
+    assert failure.message == "mkdir: denied"
 
 
-def test_snapshot_paths_accept_ordinary_file_names() -> None:
+def test_an_empty_file_reads_as_empty(monkeypatch: pytest.MonkeyPatch) -> None:
+    assert _read(monkeypatch, b"", max_bytes=1024, truncate=False) == b""
+
+
+# ---------------------------------------------------------------------------
+# Staging plan: the workspace accepts the names the file tools accept.
+# ---------------------------------------------------------------------------
+
+
+def test_staging_plan_accepts_ordinary_file_names() -> None:
     """The staging rule must match what the workspace can contain.
 
     A stricter, separate rule rejected a name with a space and made every
     snapshot fail, even when running an unrelated script.
     """
 
-    with _tar_stream(
-        {"my notes.txt": b"hello", "src/main.py": b"x"}
-    ) as stream, tarfile.open(fileobj=stream, mode="r:") as archive:
-        members = archive.getmembers()
+    plan = _staging_plan({"my notes.txt": b"hello", "src/main.py": b"x"})
 
-    names = [member.name for member in members]
-    assert "my notes.txt" in names
-    assert "src/main.py" in names
-    # Parent directories are explicit and owned by the sandbox user, so a job
-    # can write an artifact into a subdirectory.
-    directory = next(member for member in members if member.name == "src")
-    assert directory.isdir()
-    assert directory.uid == 65534
+    assert [path for path, _ in plan] == ["my notes.txt", "src/main.py"]
+    assert plan[0][1] == b"hello"
 
 
-def test_snapshot_paths_still_reject_traversal() -> None:
-    with pytest.raises(_SandboxFailure):
-        _tar_stream({"../escape.txt": b"x"})
+def test_staging_plan_rejects_traversal() -> None:
+    with pytest.raises(_SandboxFailure) as excinfo:
+        _staging_plan({"../escape.txt": b"x"})
+
+    assert excinfo.value.code == "INVALID_PATH"
+
+
+def test_staging_plan_rejects_non_bytes_content() -> None:
+    with pytest.raises(_SandboxFailure) as excinfo:
+        _staging_plan({"main.py": "text"})  # type: ignore[dict-item]
+
+    assert excinfo.value.code == "INVALID_INPUT"

@@ -13,7 +13,7 @@ Lifecycle for one job:
    mounts;
 3. ``docker start`` — the tmpfs mounts exist only while the container runs, so
    nothing can be staged before this point;
-4. stream the input tree into ``/workspace`` with ``docker cp``;
+4. stream the input tree into ``/workspace`` through ``docker exec`` (stdin);
 5. release the gate so the command starts;
 6. wait for the command's status file with a deadline, then kill on timeout;
 7. read both streams and the declared artifacts **while the container is still
@@ -21,12 +21,18 @@ Lifecycle for one job:
 8. release the gate again so the entry process can exit, then remove the
    container and reconcile the removal by name.
 
-Why the gate exists: ``docker cp`` into a stopped container writes to the
-container filesystem, which is read-only here, and the writable ``tmpfs`` is
-not mounted until the container starts. Copying before ``start`` therefore
-fails with "container rootfs is marked read-only". The entry process waits for
+Why the gate exists: the tmpfs mounts exist only while the container runs, and
+nothing may be written before they are mounted. The entry process waits for
 ``/tmp/.macp.ready`` before running the command, which gives the host a window
-to stage files into a mounted ``/workspace``.
+to stage files into the mounted ``/workspace``.
+
+Why files move through ``docker exec`` and never ``docker cp``: ``docker cp``
+resolves a container path against the container's root filesystem on the daemon
+side, so a ``tmpfs`` mount is invisible to it. Copying out of ``/workspace``
+then fails with "no such file" even though the job can see the file, and copying
+in silently lands on the read-only root filesystem and dies on an ``lsetxattr``.
+``docker exec`` runs inside the container's mount namespace, so both directions
+observe exactly the tmpfs the job observes.
 
 The same reasoning applies in reverse at the end: reading ``/tmp`` or
 ``/workspace`` after the container exits returns nothing, so collection happens
@@ -40,16 +46,13 @@ import json
 import re
 import shlex
 import subprocess
-import tarfile
-import tempfile
 import threading
 import time
 import uuid
 from collections.abc import Mapping
 from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta, timezone
-from io import BytesIO
-from typing import Any, BinaryIO
+from typing import Any
 
 from macp.sandbox.policy import (
     SandboxLimits,
@@ -96,10 +99,20 @@ _GATE_SCRIPT = (
     'exit "$status"'
 )
 
+#: Staging runs *inside* the container: only ``docker exec`` shares the mount
+#: namespace where the workspace tmpfs exists. The destination arrives as a
+#: positional parameter, so a file name is never interpolated into the script.
+#: ``umask 077`` reproduces the 0600/0700 modes the tar archive used to carry.
+_STAGE_SCRIPT = 'umask 077; mkdir -p -- "$1" && cat > "$2"'
+
 #: Budget for reading streams and artifacts after the job has finished. This is
 #: deliberately separate from the job deadline: a job that hit its timeout must
 #: still yield its partial output.
 _POST_RUN_SECONDS = 15.0
+
+#: How much of one exported file is read per ``read`` call. Bounds the memory a
+#: single loop iteration can allocate for an artifact that turns out to be huge.
+_READ_CHUNK = 64 * 1024
 
 #: How long a single ``docker`` invocation may take while tearing down.
 _TEARDOWN_SECONDS = 30.0
@@ -173,9 +186,16 @@ class SandboxRunResult:
 
 
 class _SandboxFailure(Exception):
-    """Internal: a typed failure the executor converts to a result."""
+    """Internal: a typed failure the executor converts to a result.
+
+    ``message`` is always text. A client's raw stderr is bytes, and letting it
+    through produced a result whose ``stderr`` field was bytes — valid for a
+    reader, fatal for anything that serialises the result.
+    """
 
     def __init__(self, code: str, message: str) -> None:
+        if isinstance(message, bytes):  # defensive: callers pass decoded text
+            message = message.decode("utf-8", errors="replace")
         self.code = code
         self.message = message
         super().__init__(message)
@@ -285,61 +305,40 @@ def _validate_relative(path: str) -> str:
     return path
 
 
-def _tar_stream(files: Mapping[str, bytes]) -> BinaryIO:
-    """Build the input archive as a rewindable, disk-spilling stream.
+def _diagnostic(stderr: bytes | None, fallback: str) -> str:
+    """Turn a client's raw stderr into a bounded, printable reason.
 
-    Paths are validated first; the archive contains only regular files with a
-    fixed mode and the sandbox uid/gid, so a crafted name cannot create a
-    device, symlink, or setuid entry.
-
-    The archive is written to a :class:`tempfile.SpooledTemporaryFile` rather
-    than a ``BytesIO``: keeping it in memory would hold a second copy of the
-    whole quota-bounded input.
+    ``CompletedProcess.stderr`` is bytes while every result field is text, so
+    the decode happens once, here, instead of at each call site. Without it a
+    failure message reached the caller as bytes and could not be serialised.
     """
 
-    spool = tempfile.SpooledTemporaryFile(  # noqa: SIM115
-        max_size=8 * 1024 * 1024, mode="w+b"
-    )
-    try:
-        with tarfile.open(fileobj=spool, mode="w") as archive:
-            validated = [(relative, files[relative]) for relative in files]
-            paths = [_validate_relative(relative) for relative, _ in validated]
+    if stderr:
+        text = stderr.decode("utf-8", errors="replace").strip()
+        if text:
+            return text[:500]
+    return fallback
 
-            # Emit parent directories explicitly, owned by the sandbox user.
-            # Without these entries ``docker cp`` creates intermediate
-            # directories as root with mode 0755, so a job could read its input
-            # but could not write an artifact into a subdirectory.
-            directories: set[str] = set()
-            for path in paths:
-                parts = path.split("/")[:-1]
-                for index in range(1, len(parts) + 1):
-                    directories.add("/".join(parts[:index]))
-            for name in sorted(directories, key=lambda item: item.count("/")):
-                entry = tarfile.TarInfo(name=name)
-                entry.type = tarfile.DIRTYPE
-                entry.mode = 0o700
-                entry.uid = 65534
-                entry.gid = 65534
-                entry.mtime = 0
-                archive.addfile(entry)
 
-            for safe, content in zip(paths, (item[1] for item in validated)):
-                if not isinstance(content, (bytes, bytearray)):
-                    raise _SandboxFailure(
-                        "INVALID_INPUT", f"Content for {safe!r} is not bytes."
-                    )
-                info = tarfile.TarInfo(name=safe)
-                info.size = len(content)
-                info.mode = 0o600
-                info.uid = 65534
-                info.gid = 65534
-                info.mtime = 0
-                archive.addfile(info, BytesIO(bytes(content)))
-        spool.seek(0)
-    except BaseException:
-        spool.close()
-        raise
-    return spool
+def _staging_plan(files: Mapping[str, bytes]) -> list[tuple[str, bytes]]:
+    """Validate the whole input tree before any of it is written.
+
+    Validating inside the copy loop would leave a partial workspace behind when
+    the last of five names is unsafe. The plan is built first so that either the
+    entire input is acceptable or nothing is staged — the same all-or-nothing
+    property the single-archive copy had.
+    """
+
+    plan: list[tuple[str, bytes]] = []
+    for relative in files:
+        safe = _validate_relative(relative)
+        content = files[relative]
+        if not isinstance(content, (bytes, bytearray)):
+            raise _SandboxFailure(
+                "INVALID_INPUT", f"Content for {safe!r} is not bytes."
+            )
+        plan.append((safe, bytes(content)))
+    return plan
 
 
 class DockerExecutor:
@@ -516,7 +515,7 @@ class DockerExecutor:
         if completed.returncode != 0:
             raise _SandboxFailure(
                 "SANDBOX_CREATE_FAILED",
-                (completed.stderr or "docker create failed").strip()[:500],
+                _diagnostic(completed.stderr, "docker create failed"),
             )
 
     def _resource_flags(self, limits: SandboxLimits) -> list[str]:
@@ -567,7 +566,7 @@ class DockerExecutor:
         if completed.returncode != 0:
             raise _SandboxFailure(
                 "SANDBOX_START_FAILED",
-                (completed.stderr or "docker start failed").strip()[:500],
+                _diagnostic(completed.stderr, "docker start failed"),
             )
 
     def _stage(
@@ -577,21 +576,38 @@ class DockerExecutor:
         limits: SandboxLimits,
         deadline: datetime,
     ) -> None:
-        stream = _tar_stream(request.files)
-        try:
+        """Write the input tree into the mounted workspace.
+
+        One ``docker exec`` per file: the container's own ``sh`` creates the
+        parent directory and reads the content from stdin. The path is passed as
+        a positional parameter, never spliced into the script, so a file name
+        cannot add a shell command.
+        """
+
+        for safe, content in _staging_plan(request.files):
+            directory = safe.rpartition("/")[0]
+            parent = f"/workspace/{directory}" if directory else "/workspace"
             completed = self._docker(
-                ["cp", "-", f"{name}:/workspace"],
+                [
+                    "exec",
+                    "-i",
+                    name,
+                    "sh",
+                    "-c",
+                    _STAGE_SCRIPT,
+                    "sh",
+                    parent,
+                    f"/workspace/{safe}",
+                ],
                 self._remaining(deadline, limits),
                 what="copy-in",
-                input_file=stream,
+                input_bytes=content,
             )
-        finally:
-            stream.close()
-        if completed.returncode != 0:
-            raise _SandboxFailure(
-                "SANDBOX_COPY_FAILED",
-                (completed.stderr or "docker cp failed").strip()[:500],
-            )
+            if completed.returncode != 0:
+                raise _SandboxFailure(
+                    "SANDBOX_COPY_FAILED",
+                    _diagnostic(completed.stderr, "staging the input failed"),
+                )
 
     def _mark(
         self, name: str, path: str, limits: SandboxLimits, deadline: datetime
@@ -610,7 +626,7 @@ class DockerExecutor:
         if completed.returncode != 0:
             raise _SandboxFailure(
                 "SANDBOX_GATE_FAILED",
-                (completed.stderr or "the container gate failed").strip()[:500],
+                _diagnostic(completed.stderr, "the container gate failed"),
             )
 
     def _mark_quietly(self, name: str, path: str) -> None:
@@ -707,8 +723,9 @@ class DockerExecutor:
 
         if not self._exists(name, absolute_path, limits, deadline):
             return b""
-        return self._capture_member(
-            ["cp", f"{name}:{absolute_path}", "-"],
+        return self._read_file(
+            name,
+            absolute_path,
             self._remaining(deadline, limits),
             max_bytes=max_bytes,
             truncate=truncate,
@@ -738,8 +755,9 @@ class DockerExecutor:
             if not self._exists(name, inside, limits, deadline):
                 missing.append(safe)
                 continue
-            content = self._capture_member(
-                ["cp", f"{name}:{inside}", "-"],
+            content = self._read_file(
+                name,
+                inside,
                 self._remaining(deadline, limits),
                 max_bytes=_MAX_ARTIFACT_BYTES,
                 truncate=False,
@@ -777,37 +795,46 @@ class DockerExecutor:
             "The container could not be queried for an output file.",
         )
 
-    def _capture_member(
+    def _read_file(
         self,
-        args: list[str],
+        name: str,
+        absolute_path: str,
         timeout: float,
         *,
         max_bytes: int,
         truncate: bool,
         what: str,
     ) -> bytes:
-        """Copy one ``docker cp`` tar stream, keeping at most ``max_bytes``.
+        """Copy one file out of the running container, keeping ``max_bytes``.
 
-        The archive is read as a stream, so a large artifact is never buffered
-        in full. When the member is larger than the allowance, the read stops:
-        truncated for a stream, rejected for an artifact.
+        ``docker exec cat`` is used rather than ``docker cp``: the copy helper
+        resolves a container path against the container root filesystem, where a
+        tmpfs mount never appears, so it reported a file the job had just
+        written as missing. ``exec`` runs in the container's mount namespace and
+        therefore sees the same tmpfs the job sees.
+
+        The read is bounded: at most ``max_bytes`` plus a one-byte probe is ever
+        held, so an oversized artifact costs a bounded amount of memory.
+        Overflow truncates a stream and rejects an artifact.
         """
 
         if timeout <= 0:
             raise _SandboxTimeout(f"The job deadline passed before the {what} step.")
         process = subprocess.Popen(
-            [self._docker_bin, *args],
+            [self._docker_bin, "exec", name, "cat", absolute_path],
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
         )
         # A stalled daemon must not block the host forever. The timer kills the
-        # client; the resulting short read is reported as a transfer failure.
+        # client; the read then ends at whatever had already arrived.
         watchdog = threading.Timer(max(0.05, min(timeout, 24 * 3600)), process.kill)
         watchdog.daemon = True
         watchdog.start()
         diagnostic = b""
+        overflow = False
+        data = b""
         try:
-            data = self._read_member(process, max_bytes, truncate)
+            data, overflow = self._read_limited(process, max_bytes)
         finally:
             watchdog.cancel()
             if process.poll() is None:
@@ -823,50 +850,54 @@ class DockerExecutor:
             if process.stderr is not None:
                 process.stderr.close()
 
-        if process.returncode != 0 and not data:
+        if overflow:
+            if not truncate:
+                raise _SandboxFailure(
+                    "ARTIFACT_REJECTED",
+                    "An exported artifact exceeds the size limit.",
+                )
+            # Deliberate truncation: the client was killed on purpose, so a
+            # non-zero status here says nothing about the transfer.
+            return data
+        if process.returncode != 0:
+            # Partial bytes from a failed read are not the file's content; they
+            # must never be reported as a successful export.
             raise _SandboxFailure(
                 "SANDBOX_TRANSFER_FAILED",
-                (diagnostic or b"docker cp failed")
-                .decode("utf-8", errors="replace")[:500],
+                _diagnostic(diagnostic, "docker exec cat failed"),
             )
         return data
 
     @staticmethod
-    def _read_member(
-        process: subprocess.Popen[bytes], max_bytes: int, truncate: bool
-    ) -> bytes:
-        """Extract the first regular file from a streaming tar."""
+    def _read_limited(
+        process: subprocess.Popen[bytes], max_bytes: int
+    ) -> tuple[bytes, bool]:
+        """Read at most ``max_bytes`` and report whether more was available.
+
+        Reading exactly ``max_bytes`` is not overflow, so one extra byte is read
+        to tell "the file is exactly the limit" from "the file is larger".
+        """
 
         stream = process.stdout
         if stream is None:  # pragma: no cover - Popen always provides it here
             raise _SandboxFailure(
                 "SANDBOX_TRANSFER_FAILED", "The copied stream is unavailable."
             )
+        chunks: list[bytes] = []
+        remaining = max_bytes
         try:
-            with tarfile.open(fileobj=stream, mode="r|") as tar:
-                member = tar.next()
-                if member is None:
-                    return b""
-                if not member.isfile():
-                    raise _SandboxFailure(
-                        "SANDBOX_TRANSFER_FAILED",
-                        "The container produced something that is not a file.",
-                    )
-                if member.size > max_bytes and not truncate:
-                    raise _SandboxFailure(
-                        "ARTIFACT_REJECTED",
-                        "An exported artifact exceeds the size limit.",
-                    )
-                handle = tar.extractfile(member)
-                if handle is None:
-                    raise _SandboxFailure(
-                        "SANDBOX_TRANSFER_FAILED", "The copied entry is unreadable."
-                    )
-                return handle.read(max_bytes)
-        except tarfile.TarError as exc:
+            while remaining > 0:
+                chunk = stream.read(min(_READ_CHUNK, remaining))
+                if not chunk:
+                    return b"".join(chunks), False
+                chunks.append(chunk)
+                remaining -= len(chunk)
+            extra = stream.read(1)
+        except OSError as exc:
             raise _SandboxFailure(
-                "SANDBOX_TRANSFER_FAILED", "The copied stream is not a valid archive."
+                "SANDBOX_TRANSFER_FAILED", "The copied stream broke."
             ) from exc
+        return b"".join(chunks), bool(extra)
 
     def _remove(self, name: str) -> bool:
         """Remove the container, reconciled by the name we assigned.
@@ -920,7 +951,6 @@ class DockerExecutor:
         *,
         what: str,
         input_bytes: bytes | None = None,
-        input_file: BinaryIO | None = None,
     ) -> subprocess.CompletedProcess[bytes]:
         """Run one docker subcommand with a bounded timeout.
 
@@ -933,9 +963,7 @@ class DockerExecutor:
             raise _SandboxTimeout(f"The job deadline passed before the {what} step.")
         effective = min(timeout, 24 * 3600)
         kwargs: dict[str, Any] = {}
-        if input_file is not None:
-            kwargs["stdin"] = input_file
-        elif input_bytes is not None:
+        if input_bytes is not None:
             kwargs["input"] = input_bytes
         try:
             return subprocess.run(

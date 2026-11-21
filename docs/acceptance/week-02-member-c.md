@@ -5,6 +5,9 @@
 **Branch:** `C`, based on `develop` at `d5a4bfd` (after the follow-up merge)
 **Status:** Week-2 code complete and covered by offline tests. Docker execution
 is implemented but **not run** on this host; the daemon is unavailable.
+**Update 2026-11-21:** the daemon was started, the image was built, and the
+isolation suite ran — 10 passed; see §4.4. The original statement is kept for
+the record of what was true at hand-over.
 
 This record covers the week-2 C card: registry-backed file and Python tools
 that must pass through the broker, pre-execution validation of operation id,
@@ -51,7 +54,7 @@ Not delivered (later scope):
 | `sandbox/Dockerfile` | Sandbox image definition |
 | `tests/macp/integration/test_tool_broker.py` | Deterministic broker integration |
 | `tests/macp/integration/test_workspace_isolation.py` | Real Docker isolation, `sandbox` marker |
-| `tests/macp/unit/test_docker_executor.py` | Fixed flags, refusal path, tar checks |
+| `tests/macp/unit/test_docker_executor.py` | Fixed flags, refusal path, transfer channel, bounded reads |
 
 ## 3. Design
 
@@ -95,7 +98,7 @@ slow prerequisite runs. Step 8 refuses before any effect.
 ### 3.4 Executor lifecycle
 
 ```
-probe -> create -> start -> cp - (tar) -> release gate -> wait(status)
+probe -> create -> start -> exec -i (stdin) -> release gate -> wait(status)
       -> status -> collect streams -> export -> release gate -> rm -f
 ```
 
@@ -110,11 +113,16 @@ because of it.
   `--tmpfs=/workspace:rw,size=64m,mode=0700,uid/gid=65534,nosuid,nodev,noexec`,
   `--tmpfs=/tmp:rw,size=16m,mode=1777,nosuid,nodev,noexec`,
   `--log-driver=local --log-opt=max-size=1m --log-opt=max-file=1 --log-opt=compress=false`.
-* **why start before cp**: the writable `tmpfs` is created when the container
-  starts. Copying into a created-but-stopped container writes to the container
-  filesystem, which is read-only here, and fails with "container rootfs is
-  marked read-only". Staging therefore happens after `start`, and the entry
-  process waits for `/tmp/.macp.ready` before it executes the command.
+* **why staging happens after start**: the writable `tmpfs` only exists while
+  the container runs. The entry process waits for `/tmp/.macp.ready` before it
+  executes the command, which gives the host a window to write the input.
+* **why `exec` and not `cp`**: `docker cp` resolves a container path on the
+  daemon side against the container root filesystem, where a `tmpfs` mount does
+  not appear, so it reads and writes the wrong filesystem — it reports "no such
+  file" for a file the job just wrote, and stages into the read-only root.
+  `docker exec` runs in the container's mount namespace and sees the same tmpfs
+  the job sees. Staging is `sh -c 'umask 077; mkdir -p -- "$1" && cat > "$2"'`
+  with the bytes on stdin and the path as an argv element, never as shell text.
 * **why collect before teardown**: `/tmp` and `/workspace` are tmpfs mounts and
   disappear when the container stops. The entry process records the exit status
   in `/tmp/.macp.status` and then holds the container open until the host has
@@ -141,11 +149,12 @@ separators, no control characters, no Windows device names. A stricter,
 separate rule rejected ordinary names such as one containing a space, which
 made every snapshot fail even when running an unrelated script.
 
-Each exported stream must contain exactly one regular file, at most 8 MiB, and
-at most 32 artifacts are allowed. The `docker cp` tar is parsed as a stream and
-only the bytes that will be kept are read, so a large artifact is never fully
-buffered. A declared-but-absent artifact is reported in `missing_artifacts`; a
-file that exists but cannot be transferred is `SANDBOX_TRANSFER_FAILED`, never
+Each export is one file read through `docker exec … cat`, at most 8 MiB, and at
+most 32 artifacts are allowed. The read stops at the byte allowance and probes
+one further byte to tell "exactly the limit" from "larger than the limit", so a
+huge artifact is never materialised. A declared-but-absent artifact is reported
+in `missing_artifacts`; a file that exists but cannot be transferred — including
+a read that returned partial bytes — is `SANDBOX_TRANSFER_FAILED`, never
 "empty output".
 
 ## 4. Verification
@@ -265,6 +274,80 @@ subcommands, timeout flags for every step, reconciliation of an absent
 container, a bounded streaming read, tool scope for every path, and a
 generation advance during the probe.
 
+### 4.4 Fourth pass: first execution on this host (2026-11-21)
+
+The daemon was started and the image built, so the `sandbox` suite ran here for
+the first time. Ten checks ran: seven failed, one passed only because it asserts
+that no container is left behind, and two errored while creating their temporary
+workspace (a host restriction of this machine, not a product defect). Two real
+defects appeared, and both were invisible to every fake-daemon test.
+
+Environment: macOS darwin/arm64, Docker client and server `29.8.0`, image
+`macp-sandbox:week2`
+(`sha256:d72efc3afe58399e4a1e36c055c0512547417e7cd56c89ef75201f7f76c47dcd`,
+238 MB, `linux/arm64`, base `python:3.11-slim-bookworm` = Debian 12.10).
+
+Building the image needed a registry mirror: `auth.docker.io` answered
+`Bad Gateway` from this network, so the base image was pulled from
+`docker.m.daocloud.io` and tagged locally as `python:3.11-slim-bookworm`. The
+Dockerfile keeps its single upstream base reference; a CI runner with direct
+Docker Hub access needs no mirror.
+
+| Finding | Cause | Fix |
+| --- | --- | --- |
+| Every stream and artifact export failed with `The copied stream is not a valid archive` | `docker cp` resolves a container path on the daemon side against the container root filesystem, where a `tmpfs` mount does not appear. It served a different `/workspace` — the image's empty one — than the one the job and `docker exec` see | All transfers use `docker exec`: staging is `exec -i … sh -c 'cat > "$2"'`, collection is `exec … cat`, both in the container's mount namespace |
+| Staging looked successful but wrote to the wrong filesystem | Same cause. `docker cp - …:/workspace` landed on the read-only root filesystem and failed with `lsetxattr … operation not supported`, which the previous code reported only as a generic copy failure | Staging is one `docker exec -i` per file; the parent directory is created inside the container, `umask 077` keeps the previous 0600/0700 modes |
+| A failure could carry `bytes` in a text field | `(completed.stderr or …)[:500]` kept the raw client bytes, so `SandboxRunResult.stderr` was sometimes `bytes`, which breaks anything that serialises the result | `_diagnostic()` decodes and bounds once; `_SandboxFailure` coerces defensively as well |
+
+The two filesystem views really do differ. Measured before the fix, with a
+container running: `docker exec … ls /workspace` listed `a.txt` written by the
+job, while `docker cp <container>:/workspace - | tar -t` listed only the
+directory entry; a file copied in with `docker cp` was visible to `docker cp`
+and invisible to `docker exec`. `docker cp` therefore cannot be used with
+`tmpfs` at all, on any platform — this was not a macOS quirk.
+
+After the change:
+
+```bash
+python -m pytest -q -m sandbox tests/macp/integration/test_workspace_isolation.py
+```
+
+Result: **10 passed** in 10.79 s, exit code 0. None skipped. (Run with
+`--basetemp=/tmp/macp-pytest` here: the agent sandbox on this machine blocks
+pytest's default temp root, which is an environment restriction and not part of
+the project's contract.)
+
+```bash
+python -m pytest tests/macp/unit/ tests/macp/integration/test_tool_broker.py -q
+```
+
+Result: **1013 passed, 29 skipped**, exit code 0 (was 1004 passed before this
+pass; the executor suite grew from 31 to 40 cases).
+
+The ten executed checks: unprivileged uid, read-only root filesystem, network
+disabled, an 80 MiB write refused by the tmpfs quota, timeout kill, container
+removed after the run, declared artifact exported with exact content, stdout and
+stderr kept separate, broker end-to-end staging with artifact write-back, and a
+brokered timeout that reports `SANDBOX_TIMEOUT` and leaves no container.
+
+Requirements previously recorded as "not run" are now observed:
+
+| Requirement | Observed result |
+| --- | --- |
+| Non-root, read-only root, tmpfs, no network | `uid` inside the job is 65534; writing to `/etc` raises `OSError`; a TCP connect is refused |
+| CPU/memory/PID/time/output limits | The 1 s timeout kills the container and reports `SANDBOX_TIMEOUT` with `timed_out=True` |
+| Cleanup | No container with `label=macp.sandbox=1` remains after a success or a timeout |
+| Safe export before tmpfs destruction | Exported bytes match the file the job wrote; streams stay separate |
+| Refuse rather than fall back | `SANDBOX_UNAVAILABLE` path still refuses before any `docker` call |
+
+Transfer tests were rewritten with the mechanism, so the old archive assertions
+could not silently keep passing: the suite now pins `exec` rather than `cp`,
+staging bytes arriving on stdin, the parent directory being created inside the
+container, a name with `;` and `$(…)` arriving as an argv element rather than as
+shell text, every path being validated before the first write, a file exactly at
+the byte limit being accepted while one byte more is `ARTIFACT_REJECTED`, and
+partial bytes from a failed copy never being returned as content.
+
 ## 5. Requirement trace (C, week 2)
 
 | Requirement | Status | Evidence |
@@ -290,6 +373,9 @@ generation advance during the probe.
 
 * **Real container isolation — not run.** Daemon unavailable; image not built.
   Every `-m sandbox` check is unexecuted, not passing.
+  *Superseded 2026-11-21: the daemon and image were provided on this host, the
+  suite ran, and all ten checks passed — see §4.4. The item is kept because it
+  was true at hand-over.*
 * **Digest pinning — not done.** The image tag is `macp-sandbox:week2`; the
   digest must be recorded when it is first built.
 * **Durable artifact storage — not done.** Exported bytes are written back to
@@ -301,6 +387,8 @@ generation advance during the probe.
 * **Docker lifecycle changed after the runtime review and has not been re-run
   on this host.** The unit suite pins the order and the failure classification;
   the acceptance claim still depends on the reviewer's environment.
+  *Superseded 2026-11-21: the cycle was re-run here after the transfer channel
+  changed, and the ten checks passed — see §4.4.*
 * **Windows junction behaviour** is not exercised by the sandbox suite; the
   path policy rejects escapes lexically on every platform.
 
