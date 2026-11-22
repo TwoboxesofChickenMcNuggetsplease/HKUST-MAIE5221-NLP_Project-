@@ -14,7 +14,8 @@ RECORDER = runpy.run_path(str(SCRIPT))
 
 @pytest.mark.parametrize(
     "scenario",
-    ("pass", "failure", "skip", "setup_error", "teardown_error", "missing", "zero", "wrong_module"),
+    ("pass", "failure", "skip", "setup_error", "teardown_error", "missing", "zero",
+     "wrong_module", "missing_repair", "wrong_repair_module", "missing_publication"),
 )
 def test_real_pytest_report_cannot_hide_incomplete_sandbox_cases(tmp_path, scenario):
     names = sorted(RECORDER["REQUIRED_CASES"])
@@ -36,6 +37,22 @@ def test_real_pytest_report_cannot_hide_incomplete_sandbox_cases(tmp_path, scena
         lines.append(f"def {name}(): {statement}")
     filename = "test_other.py" if scenario == "wrong_module" else "test_workspace_isolation.py"
     (tmp_path / filename).write_text("\n".join(lines) + "\n", encoding="utf-8")
+    if scenario != "zero":
+        repair_ids = ["correct-inclusive-sum", "incorrect-inclusive-sum",
+                      "correct-display-name", "incorrect-display-name"]
+        if scenario == "missing_repair":
+            repair_ids.remove("incorrect-display-name")
+        repair_module = "test_docker_repair_fixtures.py"
+        if scenario == "wrong_repair_module":
+            repair_module = "test_other_repairs.py"
+        repair_tests = (
+            "import pytest\npytestmark = pytest.mark.sandbox\n"
+            f"@pytest.mark.parametrize('case', {repair_ids!r})\n"
+            "def test_public_checks_in_docker(case): pass\n"
+        )
+        if scenario != "missing_publication":
+            repair_tests += "def test_published_report_reference_reaches_evaluator(): pass\n"
+        (tmp_path / repair_module).write_text(repair_tests, encoding="utf-8")
     report = tmp_path / "junit.xml"
     result = subprocess.run(
         [sys.executable, "-m", "pytest", "-q", "-m", "sandbox and not live", str(tmp_path), "--junitxml", str(report)],
@@ -43,6 +60,9 @@ def test_real_pytest_report_cannot_hide_incomplete_sandbox_cases(tmp_path, scena
     )
     counts = RECORDER["inspect_junit"](report)
     assert RECORDER["sandbox_cases_passed"](result.returncode, counts) is (scenario == "pass")
+    if scenario == "missing_publication":
+        assert result.returncode == 0
+        assert counts["missing_required_cases"] == ["test_published_report_reference_reaches_evaluator"]
     if scenario == "skip":
         assert counts["skipped"] == 1
     if scenario == "teardown_error":

@@ -28,17 +28,24 @@ REQUIRED_CASES = frozenset(
         "test_stdout_and_stderr_are_captured_separately",
     }
 )
+REQUIRED_REPAIR_CASES = {
+    f"test_public_checks_in_docker[{solution}-{fixture}]"
+    for fixture in ("inclusive-sum", "display-name")
+    for solution in ("correct", "incorrect")
+}
 
 
 def inspect_junit(path: Path) -> dict[str, object]:
     """Require all pinned Week 2 cases and reject incomplete selected suites."""
     root = ElementTree.parse(path).getroot()
     cases = list(root.iter("testcase"))
-    names = {
-        case.get("name")
+    observed = {
+        (case.get("classname", "").rsplit(".", 1)[-1], case.get("name"))
         for case in cases
-        if case.get("classname", "").endswith("test_workspace_isolation")
     }
+    required = {("test_workspace_isolation", name) for name in REQUIRED_CASES}
+    required.update(("test_docker_repair_fixtures", name) for name in REQUIRED_REPAIR_CASES)
+    required.add(("test_docker_repair_fixtures", "test_published_report_reference_reaches_evaluator"))
     return {
         "selected": len(cases),
         "passed": sum(
@@ -48,7 +55,7 @@ def inspect_junit(path: Path) -> dict[str, object]:
         "failed": sum(case.find("failure") is not None for case in cases),
         "errors": sum(case.find("error") is not None for case in cases),
         "skipped": sum(case.find("skipped") is not None for case in cases),
-        "missing_required_cases": sorted(REQUIRED_CASES - names),
+        "missing_required_cases": sorted(name for _, name in required - observed),
     }
 
 
@@ -67,11 +74,14 @@ def sandbox_cases_passed(exit_code: int, counts: dict[str, object]) -> bool:
 def source_hashes() -> dict[str, str]:
     paths = set((ROOT / "src/macp").rglob("*.py"))
     paths.update((ROOT / "tests/macp/integration").rglob("*.py"))
+    paths.update((ROOT / "tests/data/repair_fixtures").rglob("*.py"))
     paths.update(
         ROOT / name
         for name in (
             "sandbox/Dockerfile", "scripts/check_sandbox.py", "pytest.ini",
             "requirements-adapter.txt", ".github/workflows/ci.yml",
+            ".github/actions/setup-sandbox-tests/action.yml",
+            "tests/data/repair_fixtures/manifest.json",
         )
         if (ROOT / name).is_file()
     )
@@ -132,6 +142,7 @@ def main() -> int:
         arguments = [
             sys.executable, "-m", "pytest", "-q", "--tb=short",
             "-c", str(ROOT / "pytest.ini"), "-m", "sandbox and not live",
+            "-o", "junit_family=xunit1",
             str(ROOT / "tests/macp/integration"),
             "--junitxml", str(directory / "junit.xml"),
         ]
