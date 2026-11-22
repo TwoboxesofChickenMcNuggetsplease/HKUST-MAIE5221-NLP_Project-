@@ -14,9 +14,9 @@ never invents an identifier.
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 
-from macp.tools.registry import ToolDefinition, ToolRegistry
+from macp.tools.registry import ResourceBinding, ToolDefinition, ToolRegistry
 from macp.tools.result import ToolResult
 
 __all__ = ["register_protected_resource_tools"]
@@ -57,6 +57,8 @@ def register_protected_resource_tools(
     *,
     artifacts: Mapping[str, bytes],
     notes: Mapping[str, str],
+    artifact_resource: Callable[[str], str | None] | None = None,
+    note_resource: Callable[[str], str | None] | None = None,
 ) -> None:
     """Register ``artifact.read`` and ``note.read`` over injected stores.
 
@@ -64,6 +66,14 @@ def register_protected_resource_tools(
     against the grant's readable resources before the handler is reached. A
     grant that lists the tool but not the identifier is refused with
     ``UNAUTHORIZED`` and the handler never sees the request.
+
+    Args:
+        artifact_resource: Maps an ``ArtifactId`` to the ``ResourceId`` the
+            host's typed ``Grant`` carries. Without it a typed grant cannot be
+            satisfied — the caller's identifier is an artifact id, and a grant
+            never lists one. A resolver that raises, or returns something that
+            is not a non-empty string, is a denial rather than a fallback.
+        note_resource: The same mapping for note identifiers.
     """
 
     artifact_store = dict(artifacts)
@@ -99,9 +109,14 @@ def register_protected_resource_tools(
             description="Read one exported artifact by identifier.",
             parameters=_ARTIFACT_SCHEMA,
             capability="artifacts",
-            resource_parameter="artifact_id",
-            resource_access="read",
-            resource_kind="artifact",
+            resources=(
+                ResourceBinding(
+                    parameter="artifact_id",
+                    access="read",
+                    kind="artifact",
+                    resolver=artifact_resource,
+                ),
+            ),
         ),
         read_artifact,
     )
@@ -111,9 +126,14 @@ def register_protected_resource_tools(
             description="Read one confirmed note by identifier.",
             parameters=_NOTE_SCHEMA,
             capability="notes",
-            resource_parameter="note_id",
-            resource_access="read",
-            resource_kind="note",
+            resources=(
+                ResourceBinding(
+                    parameter="note_id",
+                    access="read",
+                    kind="note",
+                    resolver=note_resource,
+                ),
+            ),
         ),
         read_note,
     )

@@ -747,7 +747,9 @@ class PrivateWorkspace:
             raise WorkspaceError("The directory has too many entries.")
         return tuple(names)
 
-    def snapshot(self, *, strict: bool = False) -> Mapping[str, bytes]:
+    def snapshot(
+        self, *, strict: bool = False, consistent: bool = False
+    ) -> Mapping[str, bytes]:
         """Return every regular file, bounded by the workspace quota.
 
         Symlinks are skipped rather than followed, so a link planted in the
@@ -760,10 +762,26 @@ class PrivateWorkspace:
             strict: Require every directory to be enumerated and every regular
                 file to be read for reviewer capture and verification.
                 Staging uses the lenient default and skips unavailable entries.
+            consistent: Hold the workspace write lock for the whole read. A
+                batch publication is rollback-safe but not a multi-file atomic
+                snapshot, so a reader without the lock can observe the first
+                destination replaced while the second still holds its old
+                bytes — and if a later rename fails, that half-applied state is
+                rolled back after it has already been captured. Reviewer
+                capture and verification use this; staging reads before any
+                write in that workspace, so it does not need the lock.
 
         Raises:
             WorkspaceError: In strict mode, if traversal or a file read fails.
         """
+
+        if consistent:
+            with self._write_lock:
+                return self._snapshot_tree(strict=strict)
+        return self._snapshot_tree(strict=strict)
+
+    def _snapshot_tree(self, *, strict: bool) -> Mapping[str, bytes]:
+        """Read the tree; the caller decides whether the lock is held."""
 
         def raise_walk_error(error: OSError) -> None:
             raise WorkspaceError(

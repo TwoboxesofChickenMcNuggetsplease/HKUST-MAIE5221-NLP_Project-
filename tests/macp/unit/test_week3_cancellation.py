@@ -707,3 +707,31 @@ def test_a_stop_during_export_removes_the_container(
     assert result.error_code == "SANDBOX_CANCELLED"
     assert dict(result.artifacts) == {}
     assert "remove" in docker.calls
+
+
+def test_the_execution_budget_is_measured_on_a_monotonic_clock(
+    local_exec: list[subprocess.Popen[bytes]],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A wall-clock adjustment must not extend a running job's budget.
+
+    The fake clock jumps a thousand seconds per reading while the wall clock
+    does not move at all. If the loop measured the budget against ``datetime``,
+    the job would keep waiting; with a monotonic budget it ends immediately.
+    """
+
+    docker = _Docker()
+    executor = _executor(docker, SandboxLimits(timeout_seconds=30))
+    ticks = {"now": 0.0}
+
+    def jumping_clock() -> float:
+        ticks["now"] += 1000.0
+        return ticks["now"]
+
+    monkeypatch.setattr("macp.sandbox.docker.time.monotonic", jumping_clock)
+
+    result = executor.run(SandboxRequest(command=_sleep_job(30)))
+
+    assert result.timed_out is True
+    assert "remove" in docker.calls
+    assert local_exec and local_exec[0].poll() is not None

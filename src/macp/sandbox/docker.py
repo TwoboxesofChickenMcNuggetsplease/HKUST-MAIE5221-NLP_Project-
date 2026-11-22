@@ -703,14 +703,11 @@ class DockerExecutor:
         if is_cancelled(cancellation):
             raise _SandboxCancelled()
         # The run may not outlive its own envelope, even when the caller passed
-        # a more generous absolute deadline. Clamping once keeps the poll loop
-        # monotonic: comparing against a value that is itself clamped by the
-        # envelope never reaches zero.
-        deadline = min(
-            deadline,
-            datetime.now(timezone.utc)  # noqa: UP017
-            + timedelta(seconds=limits.timeout_seconds),
-        )
+        # a more generous absolute deadline. The local budget is then measured
+        # on a monotonic clock: a wall-clock correction (NTP, a manual change)
+        # must not lengthen a job's remaining time. The absolute deadline still
+        # governs admission above, where a host deadline is the right input.
+        budget_deadline = time.monotonic() + timeout
         try:
             process = subprocess.Popen(
                 [self._docker_bin, "exec", name, *request.command],
@@ -762,9 +759,7 @@ class DockerExecutor:
                 if is_cancelled(cancellation):
                     cancelled = True
                     break
-                remaining = (
-                    deadline - datetime.now(timezone.utc)  # noqa: UP017
-                ).total_seconds()
+                remaining = budget_deadline - time.monotonic()
                 if remaining <= 0:
                     timed_out = True
                     break

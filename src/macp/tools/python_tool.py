@@ -12,6 +12,7 @@ from __future__ import annotations
 import hashlib
 import os
 from collections.abc import Callable, Mapping
+from dataclasses import dataclass
 from typing import Any
 
 from macp.sandbox.cancel import current_token, is_cancelled
@@ -55,7 +56,24 @@ _SCHEMA = {
 }
 
 
+@dataclass(frozen=True, slots=True)
+class MintedArtifact:
+    """One published artifact, identified after the publication was authorised.
+
+    The identity is minted inside the commit, never before it: a registrar
+    handed these values can only ever record bytes that are already on disk and
+    were authorised by the broker.
+    """
+
+    path: str
+    sha256: str
+    size: int
+    artifact_id: str
+
+
 ArtifactMinter = Callable[..., str]
+ArtifactRegistrar = Callable[[tuple[MintedArtifact, ...]], None]
+
 
 
 def default_artifact_id(*, path: str, sha256: str, size: int) -> str:
@@ -199,13 +217,21 @@ def register_python_tool(
     limits: SandboxLimits | None = None,
     name: str = "python.run",
     artifact_minter: ArtifactMinter = default_artifact_id,
+    artifact_registrar: ArtifactRegistrar | None = None,
 ) -> None:
     """Register a tool that runs one workspace script in the sandbox.
 
     Args:
-        artifact_minter: Maps an exported artifact to an ``ArtifactId``. The
-            default is deterministic; a host that keeps an artifact registry
-            passes its own so the id returned here is the id it registered.
+        artifact_minter: Maps an exported artifact to an ``ArtifactId``. It must
+            be a pure function of the arguments: it is called after the
+            publication is authorised but its result is not itself evidence
+            that anything was published.
+        artifact_registrar: Optional hook that records the published artifacts.
+            It runs once, inside the commit, after the bytes are on disk, so a
+            cancelled or failed publication can never be registered. If it
+            raises, the caller gets ``ARTIFACT_REGISTRATION_FAILED`` together
+            with the paths, because the bytes are already published and must be
+            discarded by path rather than trusted.
     """
 
     effective = limits or workspace.limits
@@ -354,9 +380,10 @@ def register_python_tool(
                 error_code="CANCELLED",
             )
 
-        if not result.ok:
-            return _tool_result(result, artifact_ids=(), summary="Sandbox job failed.")
-
+        # An unconfirmed teardown outranks the job's own verdict: a timed-out
+        # job whose container might still be running must not look like an
+        # ordinary timeout, or the host would start replacement work beside a
+        # possible orphan. ``timed_out`` is preserved by ``_tool_result``.
         if cleanup_ok is not True:
             return _tool_result(
                 result,
@@ -364,6 +391,9 @@ def register_python_tool(
                 summary="The sandbox container could not be removed.",
                 error_code="SANDBOX_CLEANUP_FAILED",
             )
+
+        if not result.ok:
+            return _tool_result(result, artifact_ids=(), summary="Sandbox job failed.")
 
         returned, rejection = _snapshot_artifacts(
             workspace,
@@ -387,14 +417,6 @@ def register_python_tool(
                 error_code="ARTIFACT_REJECTED",
             )
 
-        artifact_ids = tuple(
-            artifact_minter(
-                path=relative,
-                sha256=hashlib.sha256(content).hexdigest(),
-                size=len(content),
-            )
-            for relative, content in returned.items()
-        )
         missing = tuple(getattr(result, "missing_artifacts", ()))
         summary = (
             f"Sandbox job completed; {len(missing)} declared artifact(s) were "
@@ -402,9 +424,12 @@ def register_python_tool(
             if missing
             else "Sandbox job completed."
         )
+        # Prepared, but not yet identified: ids are minted in ``commit`` after
+        # the publication is authorised, so a minter that registers cannot
+        # record an artifact for a call that never publishes.
         candidate = _tool_result(
             result,
-            artifact_ids=artifact_ids,
+            artifact_ids=(),
             summary=summary,
         )
 
@@ -431,7 +456,55 @@ def register_python_tool(
                     summary="Returned artifacts could not be published.",
                     error_code="ARTIFACT_REJECTED",
                 )
-            return candidate
+
+            # Identity is minted only here: the call was authorised, the stop
+            # did not win, and the bytes are on disk. A minter with a side
+            # effect (a host registry) therefore cannot record an artifact for
+            # a cancelled or failed publication.
+            minted = tuple(
+                (
+                    relative,
+                    hashlib.sha256(content).hexdigest(),
+                    len(content),
+                    artifact_minter(
+                        path=relative,
+                        sha256=hashlib.sha256(content).hexdigest(),
+                        size=len(content),
+                    ),
+                )
+                for relative, content in returned.items()
+            )
+            if artifact_registrar is not None:
+                try:
+                    artifact_registrar(
+                        tuple(
+                            MintedArtifact(
+                                path=path_,
+                                sha256=digest,
+                                size=size,
+                                artifact_id=artifact_id,
+                            )
+                            for path_, digest, size, artifact_id in minted
+                        )
+                    )
+                except Exception:  # noqa: BLE001 - report, never pretend
+                    # The bytes are already published; the registration is not.
+                    # Naming the failure lets the host discard them by path
+                    # instead of trusting an incomplete batch.
+                    return _tool_result(
+                        result,
+                        artifact_ids=(),
+                        summary=(
+                            "The artifacts were written but could not be "
+                            "registered; discard them by path."
+                        ),
+                        error_code="ARTIFACT_REGISTRATION_FAILED",
+                    )
+            return _tool_result(
+                result,
+                artifact_ids=tuple(item[3] for item in minted),
+                summary=summary,
+            )
 
         return PublicationCandidate(result=candidate, commit=commit)
 

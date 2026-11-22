@@ -42,6 +42,7 @@ REPAIR = "def inclusive_sum(values):\n    return sum(values)\n"
 class InertSandbox:
     def __init__(self):
         self.calls = []
+        self.cancellations = []
         self.usable = True
         self.on_run = lambda _request: None
         self.outcome = SandboxRunResult(
@@ -56,8 +57,9 @@ class InertSandbox:
     def availability(self):
         return DockerAvailability("inert", "inert", "test", self.usable)
 
-    def run(self, request):
+    def run(self, request, *, cancellation=None):
         self.calls.append((request, threading.get_ident()))
+        self.cancellations.append(cancellation)
         self.on_run(request)
         return self.outcome
 
@@ -428,6 +430,74 @@ def test_cancel_during_run_is_unknown_until_observed_cleanup(fixture_host):
     assert observed.result.error_code == "FIXTURE_AUTHORITY_DENIED"
     assert not host.vault.lookup_request(value).check_executed
     assert len(host.sandbox.calls) == 1
+
+
+def test_in_flight_python_exec_cancellation_reaches_the_executor(
+    fixture_host,
+):
+    """The shipped python.exec path must hand the stop to the executor.
+
+    The vault records the request on another thread while the sandbox call is
+    already running. A snapshot of the flag taken at start would still read
+    "not cancelled"; the token has to be live. This drives the same port the
+    application uses and asserts the executor observed the stop, that the
+    outcome was reported cancelled, and that teardown was confirmed.
+    """
+
+    host = fixture_host
+    entered, release = threading.Event(), threading.Event()
+    seen: list[object] = []
+    observed_cancelled: list[bool] = []
+
+    def run(request, *, cancellation=None):
+        seen.append(cancellation)
+        entered.set()
+
+        def cancelled() -> SandboxRunResult:
+            observed_cancelled.append(True)
+            return SandboxRunResult(
+                ok=False,
+                exit_code=None,
+                stdout="",
+                stderr="",
+                timed_out=False,
+                duration_ms=5,
+                cancelled=True,
+                cleanup_ok=True,
+                error_code="SANDBOX_CANCELLED",
+            )
+
+        # Poll like DockerExecutor does, so a stale value could not pass. The
+        # stop is checked even on the wake-up that observes the release: a stop
+        # that landed during the wait must win over "run finished normally".
+        while True:
+            released = release.wait(0.05)
+            if cancellation is not None and cancellation.is_cancelled():
+                return cancelled()
+            if released:
+                return host.sandbox.outcome
+
+    host.sandbox.run = run
+    value = request(host, "python.exec")
+
+    async def scenario():
+        running = asyncio.create_task(host.port.submit(value))
+        try:
+            assert await asyncio.to_thread(entered.wait, 3)
+            job = host.vault.lookup_request(value)
+            await host.port.cancel(job.job_id, "User cancellation.")
+        finally:
+            release.set()
+        return await running
+
+    observed = asyncio.run(scenario())
+
+    assert seen and seen[0] is not None, "the executor received no cancellation"
+    assert observed_cancelled == [True], "the token never reported the stop"
+    assert observed.state == "ended"
+    assert observed.termination_confirmed
+    assert not observed.result.ok
+    assert not host.vault.lookup_request(value).check_executed
 
 
 def test_revocation_during_c_file_write_never_publishes(fixture_host, monkeypatch):

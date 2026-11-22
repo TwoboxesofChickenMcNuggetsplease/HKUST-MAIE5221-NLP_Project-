@@ -4,8 +4,9 @@
 **Branch:** `C`, based on `develop` at `4467509` (week-2 merged) plus the week-2
 follow-up commit `7c7d383`
 **Date:** 2026-11-22
-**Status:** implemented and executed on this host, including 20 new real-Docker
-integration cases. Items that were not run are named in §6.
+**Status:** implemented and executed on this host, including the week-3 review
+rounds. Items that were not run are named in §7, and the four environment-bound
+failures on this machine are named in §6.
 
 Week 3 for C, as assigned in the plan (§19.2):
 
@@ -37,11 +38,12 @@ Week 3 for C, as assigned in the plan (§19.2):
 | `tests/macp/integration/test_workspace_quota.py` | 4 cases, `-m sandbox` |
 | `tests/macp/integration/test_python_inputs.py` | 2 cases, `-m sandbox` |
 | `tests/macp/integration/test_workspace_artifact_scope.py` | 11 cases, no container needed |
-| `tests/macp/unit/test_week3_cancellation.py` | 18 cases |
-| `tests/macp/unit/test_week3_snapshot.py` | 23 cases |
-| `tests/macp/unit/test_week3_quota.py` | 10 cases |
-| `tests/macp/unit/test_week3_scope.py` | 10 cases |
-| `tests/macp/unit/test_week3_inputs.py` | 10 cases |
+| `tests/macp/unit/test_week3_cancellation.py` | 28 cases |
+| `tests/macp/unit/test_week3_snapshot.py` | 28 cases |
+| `tests/macp/unit/test_week3_quota.py` | 12 cases |
+| `tests/macp/unit/test_week3_scope.py` | 14 cases |
+| `tests/macp/unit/test_week3_inputs.py` | 15 cases |
+| `tests/macp/integration/test_fixture_port.py` | 43 cases, included above |
 
 ## 2. Cancellation and timeout
 
@@ -191,6 +193,58 @@ artifact registry passes its own so the id it registered is the id the caller
 receives. Previously the tool returned `artifact_` plus a truncated SHA-256,
 which is content-derived but not host-acceptable.
 
+### 5.2 Review round 2: one effect per decision
+
+The second review found four ways a decision and an effect could disagree. Each
+fix separates "may this happen" from "record that it happened", and each has a
+regression that fails without it (verified by mutation).
+
+**Capture reads a committed tree.** `write_bytes_atomic_batch` is rollback-safe
+but not a multi-file atomic snapshot: after the first `os.replace` a reader sees
+new bytes for one destination and old bytes for another, and if a later rename
+fails the tree is rolled back *after* that state was captured. `snapshot` now
+takes `consistent=True`, which holds the workspace write lock for the whole
+read; `capture` and `verify_against` use it. The regression pauses a batch
+between two renames, starts a capture, and asserts the capture is still blocked
+— then that it reads the rolled-back bytes.
+
+**Identity and registration follow the publication.** The minter used to run
+before the broker's fence and before the batch committed, so a recording minter
+could register an artifact for a call that returned `CANCELLED` with no file.
+Identity is now minted inside `commit`, after the bytes are on disk, and an
+optional `artifact_registrar` runs there too. The test observes the order
+`write → mint → register`, and asserts nothing is minted or registered when the
+publication fails or a stop wins. `ARTIFACT_REGISTRATION_FAILED` names the one
+remaining asymmetry: the bytes were published but the host registry refused
+them, so they must be discarded by path.
+
+**The shipped fixture path forwards the stop.** `python.exec` in
+`FixtureExecutorPort` called `sandbox.run(...)` without a token, so a cancelled
+job kept running to completion and only its result was rejected later. It now
+passes a live vault token, and `LocalFixtureDocker` — the actual application
+path — polls it, signals its helper, and returns the helper's own receipt. The
+helper installs a SIGTERM token so C's executor removes the container and
+reports `cleanup_ok`; when the platform cannot deliver a catchable signal, the
+outcome is `SANDBOX_CANCELLED` with `cleanup_ok=False` rather than a claim of
+clean teardown.
+
+**Smaller corrections from the same round**
+
+* A timed-out job whose container was not confirmed removed now reports
+  `SANDBOX_CLEANUP_FAILED` while keeping `timed_out=True`; previously the
+  generic failure branch hid the cleanup outcome.
+* `from_manifest` validates transported content before copying it.
+  `bytes([1, 2, 3])` succeeds, so converting first let an integer list pose as
+  the matching file content.
+* The execution budget is measured on a monotonic clock. A wall-clock
+  correction no longer lengthens a running job's remaining time.
+* `artifact.read` / `note.read` accept a host resolver, so a typed `Grant` that
+  names a `ResourceId` can authorise an `ArtifactId`. Without one the valid
+  grant is denied, which is the correct answer rather than an accident.
+* `labelled_containers()` raises when `docker ps` fails instead of reading as
+  "no containers", and the symlink case calls `pytest.skip()` rather than
+  adding a marker to a test that has already started.
+
 ## 6. Verification
 
 Environment: macOS darwin/arm64, Docker client and server `29.8.0`, image
@@ -209,16 +263,23 @@ python -m pytest -q -m sandbox tests/macp/integration/test_tool_timeout.py \
 python -m pytest -q -m sandbox tests/macp/integration
 ```
 
-**39 passed, 41 deselected** — the 25 above plus the 12 week-2
-isolation cases and 2 broker cases. No container with
-`label=macp.sandbox=1` remains afterwards (`0`).
+**46 passed, 440 deselected**. No container with `label=macp.sandbox=1`
+remains afterwards (`0`). The larger deselected count is the rest of the
+repository, which is not sandbox-marked.
 
 ```bash
 python -m pytest -q
 ```
 
-**1134 passed, 29 skipped, 39 deselected**. The skips are 26 PowerShell-only
-bootstrap cases and 3 Windows-only device-name cases; none is a sandbox pass.
+**2104 passed, 36 skipped, 46 deselected**. The skips are 29 PowerShell-only
+bootstrap cases, 3 Windows-only device-name cases, and 4 integration cases that
+name a missing host prerequisite; none is a sandbox pass. Four cases fail on
+this host for environment reasons, not code: `test_fixture_demo_retention.py`
+(3) and `test_python_export_bridge.py` (1) walk paths under macOS `/var`, which
+is a symlink, and the workspace's own link refusal rejects them. The same four
+fail on a clean `origin/develop` checkout on this machine and pass in a
+`/private/tmp` worktree, so they are recorded here rather than counted as
+sandbox evidence.
 
 | Suite | Cases |
 | --- | --- |
@@ -228,11 +289,12 @@ bootstrap cases and 3 Windows-only device-name cases; none is a sandbox pass.
 | `test_python_inputs.py` | 2 |
 | `test_workspace_quota.py` | 4 |
 | `test_workspace_artifact_scope.py` | 11 |
-| `test_week3_cancellation.py` | 25 |
-| `test_week3_snapshot.py` | 25 |
+| `test_week3_cancellation.py` | 28 |
+| `test_week3_snapshot.py` | 28 |
 | `test_week3_quota.py` | 12 |
-| `test_week3_scope.py` | 10 |
-| `test_week3_inputs.py` | 10 |
+| `test_week3_scope.py` | 14 |
+| `test_week3_inputs.py` | 15 |
+| `test_fixture_port.py` | 43 |
 
 ```bash
 python -m ruff check src/macp tests/macp scripts
@@ -312,6 +374,15 @@ B and D; this column is only what the tool and isolation layer contributes.
 * **`materialize` leaves a partial tree if a write fails.** The caller must
   discard the target; the final verification is what turns that into a failure
   rather than a plausible-looking tree.
+* **Cancellation of the fixture path depends on a catchable signal.** On POSIX
+  the helper installs a SIGTERM token and can report confirmed teardown. On
+  Windows `terminate()` is not catchable, so the helper is stopped and the
+  outcome is `SANDBOX_CANCELLED` with `cleanup_ok=False`: the host learns that
+  teardown is unconfirmed instead of being told it succeeded.
+* **A registrar that fails after the bytes are written leaves them on disk.**
+  The call reports `ARTIFACT_REGISTRATION_FAILED` and no artifact ids; the host
+  must discard the paths. Rolling back a committed batch would need a second
+  transaction that this layer does not own.
 
 ## 8. Requirement trace
 

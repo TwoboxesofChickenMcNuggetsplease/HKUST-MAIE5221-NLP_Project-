@@ -20,7 +20,7 @@ from macp.sandbox.docker import DockerAvailability, SandboxRequest, SandboxRunRe
 from macp.tools.broker import ToolBroker
 from macp.tools.python_tool import default_artifact_id, register_python_tool
 from macp.tools.registry import ToolRegistry
-from macp.tools.workspace import PrivateWorkspace
+from macp.tools.workspace import PrivateWorkspace, WorkspaceError
 
 OPERATION_ID = "operation_" + "7" * 64
 USABLE = DockerAvailability("test", "test", "1.0", True, "")
@@ -248,3 +248,215 @@ def test_a_cancelled_run_reports_whether_cleanup_was_confirmed(
     else:
         assert result.error_code == "SANDBOX_CLEANUP_FAILED"
         assert "could not be confirmed removed" in (result.safe_summary or "")
+
+
+def test_artifact_identity_is_minted_only_after_publication(tmp_path: Path) -> None:
+    """The reviewer's case: a recording minter must not run before the commit.
+
+    Identity preparation and registration both happen inside the commit, after
+    the bytes are on disk. The order is observable, so it is asserted: a minter
+    that registers can then never record an artifact for a call that was
+    cancelled or failed to publish.
+    """
+
+    workspace = _workspace(tmp_path)
+    order: list[str] = []
+    executor = _Executor(artifacts={"out.txt": b"payload"})
+
+    def minter(*, path: str, sha256: str, size: int) -> str:
+        order.append("mint")
+        return default_artifact_id(path=path, sha256=sha256, size=size)
+
+    original_write = workspace.write_bytes_atomic_batch
+
+    def write(contents):
+        order.append("write")
+        return original_write(contents)
+
+    workspace.write_bytes_atomic_batch = write  # type: ignore[method-assign]
+
+    registry = ToolRegistry()
+    register_python_tool(
+        registry,
+        workspace,
+        executor,
+        artifact_minter=minter,
+        artifact_registrar=lambda artifacts: order.append("register"),
+    )
+    result = ToolBroker(registry).dispatch(
+        OPERATION_ID,
+        "python.run",
+        {"path": "main.py", "artifact_paths": ["out.txt"]},
+        {
+            "allowed_tools": ("python.run",),
+            "readable_resources": ("main.py",),
+            "writable_resources": ("out.txt",),
+        },
+    )
+
+    assert result.ok is True, result.safe_summary
+    assert order == ["write", "mint", "register"]
+    assert result.artifact_ids
+    assert workspace.read_bytes("out.txt", max_bytes=1024) == b"payload"
+
+
+def test_a_failed_publication_registers_nothing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    workspace = _workspace(tmp_path)
+    registered: list[Any] = []
+    minted: list[str] = []
+    executor = _Executor(artifacts={"out.txt": b"payload"})
+
+    def boom(_contents):
+        raise WorkspaceError("simulated publish failure")
+
+    monkeypatch.setattr(workspace, "write_bytes_atomic_batch", boom)
+
+    registry = ToolRegistry()
+    register_python_tool(
+        registry,
+        workspace,
+        executor,
+        artifact_minter=lambda **kwargs: (
+            minted.append("called") or default_artifact_id(**kwargs)
+        ),
+        artifact_registrar=lambda artifacts: registered.append(artifacts),
+    )
+    result = ToolBroker(registry).dispatch(
+        OPERATION_ID,
+        "python.run",
+        {"path": "main.py", "artifact_paths": ["out.txt"]},
+        {
+            "allowed_tools": ("python.run",),
+            "readable_resources": ("main.py",),
+            "writable_resources": ("out.txt",),
+        },
+    )
+
+    assert result.ok is False
+    assert result.artifact_ids == ()
+    assert minted == []
+    assert registered == []
+    assert not (tmp_path / "out.txt").exists()
+
+
+def test_a_cancelled_publication_registers_nothing(tmp_path: Path) -> None:
+    """CANCELLED, no file, and — the point — no registry entry."""
+
+    from macp.sandbox.cancel import CancelToken
+
+    workspace = _workspace(tmp_path)
+    token = CancelToken()
+    registered: list[Any] = []
+    minted: list[str] = []
+
+    class CancelDuringRun(_Executor):
+        def run(self, request, *, cancellation=None):
+            token.cancel()
+            return super().run(request, cancellation=cancellation)
+
+    executor = CancelDuringRun(artifacts={"out.txt": b"payload"})
+    registry = ToolRegistry()
+    register_python_tool(
+        registry,
+        workspace,
+        executor,
+        artifact_minter=lambda **kwargs: (
+            minted.append("called") or default_artifact_id(**kwargs)
+        ),
+        artifact_registrar=lambda artifacts: registered.append(artifacts),
+    )
+    result = ToolBroker(registry).dispatch(
+        OPERATION_ID,
+        "python.run",
+        {"path": "main.py", "artifact_paths": ["out.txt"]},
+        {
+            "allowed_tools": ("python.run",),
+            "readable_resources": ("main.py",),
+            "writable_resources": ("out.txt",),
+        },
+        cancellation=token,
+    )
+
+    assert result.ok is False
+    assert result.error_code == "CANCELLED"
+    assert result.artifact_ids == ()
+    assert minted == []
+    assert registered == []
+    assert not (tmp_path / "out.txt").exists()
+
+
+def test_a_timed_out_job_with_unconfirmed_cleanup_is_not_an_ordinary_timeout(
+    tmp_path: Path,
+) -> None:
+    """A possible orphan outranks the timeout code, but stays a timeout."""
+
+    workspace = _workspace(tmp_path)
+
+    class TimeoutWithoutCleanup(_Executor):
+        def run(self, request, *, cancellation=None):
+            return SandboxRunResult(
+                ok=False,
+                exit_code=None,
+                stdout="",
+                stderr="",
+                timed_out=True,
+                duration_ms=1,
+                error_code="SANDBOX_TIMEOUT",
+                cleanup_ok=False,
+            )
+
+    registry = ToolRegistry()
+    register_python_tool(registry, workspace, TimeoutWithoutCleanup())
+    result = ToolBroker(registry).dispatch(
+        OPERATION_ID,
+        "python.run",
+        {"path": "main.py"},
+        {"allowed_tools": ("python.run",), "readable_resources": ("main.py",)},
+    )
+
+    assert result.ok is False
+    assert result.error_code == "SANDBOX_CLEANUP_FAILED"
+    assert result.timed_out is True
+
+
+def test_the_commit_refuses_on_its_own_after_a_stop(tmp_path: Path) -> None:
+    """The decisive check must live in the commit, not only in the broker.
+
+    Driving the handler directly bypasses the broker's fence, so this pins the
+    second line of defence: whatever calls ``commit`` must still observe the
+    stop immediately before the write. Without it a caller that publishes
+    outside the broker would write bytes and register them after a cancel.
+    """
+
+    from macp.sandbox.cancel import CancelToken, cancellation_scope
+    from macp.tools.broker import PublicationCandidate
+
+    workspace = _workspace(tmp_path)
+    token = CancelToken()
+    registered: list[Any] = []
+    minted: list[str] = []
+    registry = ToolRegistry()
+    register_python_tool(
+        registry,
+        workspace,
+        _Executor(artifacts={"out.txt": b"payload"}),
+        artifact_minter=lambda **kwargs: (
+            minted.append("called") or default_artifact_id(**kwargs)
+        ),
+        artifact_registrar=lambda artifacts: registered.append(artifacts),
+    )
+    handler = registry.get_handler("python.run")
+
+    with cancellation_scope(token):
+        candidate = handler(path="main.py", artifact_paths=["out.txt"])
+        assert isinstance(candidate, PublicationCandidate)
+        token.cancel()
+        committed = candidate.commit()
+
+    assert committed.ok is False
+    assert committed.error_code == "CANCELLED"
+    assert minted == []
+    assert registered == []
+    assert not (tmp_path / "out.txt").exists()

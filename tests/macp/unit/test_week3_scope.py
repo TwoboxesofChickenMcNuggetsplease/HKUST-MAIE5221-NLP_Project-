@@ -162,3 +162,126 @@ def test_artifacts_are_returned_as_immutable_copies() -> None:
     )
 
     assert result.stdout == "original"
+
+
+# ---------------------------------------------------------------------------
+# The real Grant contract.
+#
+# The cases above use the compatibility dictionary. A typed ``Grant`` carries
+# host-issued ``ResourceId`` values, while ``artifact.read`` takes an
+# ``ArtifactId``; the two are different namespaces. Without a host resolver the
+# valid typed grant must be denied, and with the intended mapping it must be
+# allowed — otherwise "granted" only ever meant "the dictionary happened to use
+# the same spelling".
+# ---------------------------------------------------------------------------
+
+from datetime import UTC, datetime, timedelta
+
+from macp.contracts.domain import Grant, ScopeRequest
+from macp.runtime.engine import stable_id
+
+_ARTIFACT_RESOURCE = stable_id("resource", "artifact-a")
+
+
+def _typed_grant(
+    *, readable: tuple[str, ...] = (_ARTIFACT_RESOURCE,)
+) -> Grant:
+    scope = ScopeRequest(
+        tool_capabilities=("artifact.read",),
+        readable_resources=readable,
+        writable_resources=(),
+    )
+    return Grant(
+        grant_id=stable_id("grant", "week3-scope"),
+        issuer_id=stable_id("agent", "root"),
+        subject_id=stable_id("agent", "worker"),
+        project_id=stable_id("project", "week3-scope"),
+        run_id=stable_id("run", "week3-scope"),
+        **scope.model_dump(),
+        delegable_subset=scope,
+        expires_at=datetime.now(UTC) + timedelta(minutes=10),
+        policy_version="scope_v1",
+    )
+
+
+def _resolving_broker(*, resolve) -> ToolBroker:
+    registry = ToolRegistry()
+    register_protected_resource_tools(
+        registry,
+        artifacts=_ARTIFACTS,
+        notes=_NOTES,
+        artifact_resource=resolve,
+    )
+    return ToolBroker(registry)
+
+
+def test_a_typed_grant_is_allowed_through_its_host_resolver() -> None:
+    broker = _resolving_broker(
+        resolve=lambda artifact_id: (
+            _ARTIFACT_RESOURCE if artifact_id == "artifact_a" else None
+        )
+    )
+
+    result = broker.dispatch(
+        OPERATION_ID,
+        "artifact.read",
+        {"artifact_id": "artifact_a"},
+        _typed_grant(),
+    )
+
+    assert result.ok is True
+    assert result.stdout == "report body"
+
+
+def test_a_typed_grant_cannot_be_satisfied_by_the_raw_artifact_id() -> None:
+    """No resolver: the artifact id is not the resource id a Grant carries."""
+
+    broker = _resolving_broker(resolve=None)
+
+    result = broker.dispatch(
+        OPERATION_ID,
+        "artifact.read",
+        {"artifact_id": "artifact_a"},
+        _typed_grant(),
+    )
+
+    assert result.ok is False
+    assert result.error_code == ToolErrorCode.UNAUTHORIZED
+    assert result.stdout is None
+
+
+def test_a_typed_grant_naming_another_resource_is_denied() -> None:
+    broker = _resolving_broker(
+        resolve=lambda artifact_id: (
+            _ARTIFACT_RESOURCE if artifact_id == "artifact_a" else None
+        )
+    )
+
+    result = broker.dispatch(
+        OPERATION_ID,
+        "artifact.read",
+        {"artifact_id": "artifact_b"},
+        _typed_grant(),
+    )
+
+    assert result.ok is False
+    assert result.error_code == ToolErrorCode.UNAUTHORIZED
+
+
+def test_a_resolver_that_raises_denies_rather_than_falls_back() -> None:
+    """A broken adapter must not hand the raw id through as authorised."""
+
+    def explode(_artifact_id: str) -> str | None:
+        raise RuntimeError("host registry unavailable")
+
+    broker = _resolving_broker(resolve=explode)
+
+    result = broker.dispatch(
+        OPERATION_ID,
+        "artifact.read",
+        {"artifact_id": "artifact_a"},
+        _typed_grant(),
+    )
+
+    assert result.ok is False
+    assert result.error_code == ToolErrorCode.UNAUTHORIZED

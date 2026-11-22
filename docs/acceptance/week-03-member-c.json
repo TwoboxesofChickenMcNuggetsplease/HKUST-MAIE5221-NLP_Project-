@@ -1,6 +1,6 @@
 {
   "record": "week-03-member-c",
-  "generated_at": "2026-11-22T14:31:11.559930+00:00",
+  "generated_at": "2026-11-22T16:57:50.919139+00:00",
   "host": {
     "platform": "macOS darwin/arm64",
     "docker_client": "29.8.0",
@@ -20,16 +20,16 @@
   },
   "results": {
     "sandbox": {
-      "passed": 39,
+      "passed": 46,
       "failed": 0,
       "skipped": 0,
-      "deselected": 41
+      "deselected": 440
     },
     "offline": {
-      "passed": 1134,
-      "failed": 0,
-      "skipped": 29,
-      "deselected": 39
+      "passed": 2104,
+      "failed": 4,
+      "skipped": 36,
+      "deselected": 46
     }
   },
   "files": [
@@ -70,15 +70,21 @@
       "status": "pass"
     },
     {
+      "path": "tests/macp/integration/test_fixture_port.py",
+      "suite": "none",
+      "cases": 43,
+      "status": "pass"
+    },
+    {
       "path": "tests/macp/unit/test_week3_cancellation.py",
       "suite": "unit",
-      "cases": 25,
+      "cases": 28,
       "status": "pass"
     },
     {
       "path": "tests/macp/unit/test_week3_snapshot.py",
       "suite": "unit",
-      "cases": 25,
+      "cases": 28,
       "status": "pass"
     },
     {
@@ -90,13 +96,13 @@
     {
       "path": "tests/macp/unit/test_week3_scope.py",
       "suite": "unit",
-      "cases": 10,
+      "cases": 14,
       "status": "pass"
     },
     {
       "path": "tests/macp/unit/test_week3_inputs.py",
       "suite": "unit",
-      "cases": 10,
+      "cases": 15,
       "status": "pass"
     }
   ],
@@ -109,5 +115,14 @@
     "Docker acceptance is separate from provider or UI acceptance.",
     "A skip is not a pass; the sandbox selection reported zero skips.",
     "Counts come from this run, not from an earlier commit."
-  ]
+  ],
+  "base": "C merged with origin/develop at a6ce2a6",
+  "environment_failures": {
+    "count": 4,
+    "cases": [
+      "tests/macp/unit/test_fixture_demo_retention.py (3)",
+      "tests/macp/integration/test_python_export_bridge.py (1)"
+    ],
+    "reason": "macOS /var is a symlink; the workspace fixture refuses paths that traverse one. The same cases fail on a clean origin/develop checkout on this host and pass in a /private/tmp worktree, so they are not code regressions."
+  }
 }

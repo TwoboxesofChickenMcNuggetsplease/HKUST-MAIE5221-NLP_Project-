@@ -323,7 +323,7 @@ def run_worker(monkeypatch, data, *, endpoint=ENDPOINT, extra_environment=None, 
         def __init__(self, image, **kwargs):
             self.image, self.options = image, kwargs
 
-        def run(self, request):
+        def run(self, request, *, cancellation=None):
             calls.append((self.image, self.options, request))
             return result if result is not None else captured()
 

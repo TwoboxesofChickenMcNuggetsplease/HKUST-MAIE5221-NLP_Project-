@@ -42,7 +42,7 @@ class BoundaryDouble:
     def availability(self):
         return DockerAvailability("test", "test", None, True)
 
-    def run(self, request):
+    def run(self, request, *, cancellation=None):
         self.calls.append(request)
         return self.outcome
 
@@ -442,8 +442,8 @@ def test_root_boundary_failure_does_not_reuse_the_successful_coder_check(
     tmp_path, week02_no_network
 ):
     class IndependentFailure(BoundaryDouble):
-        def run(self, request):
-            observed = super().run(request)
+        def run(self, request, *, cancellation=None):
+            observed = super().run(request, cancellation=cancellation)
             return (
                 observed
                 if len(self.calls) == 1

@@ -98,16 +98,18 @@ def test_an_absolute_path_is_refused(tmp_path: Path) -> None:
     assert result.error_code == "PATH_REJECTED"
 
 
-def test_a_symlink_out_of_the_workspace_is_refused(
-    tmp_path: Path, request: pytest.FixtureRequest
-) -> None:
+def test_a_symlink_out_of_the_workspace_is_refused(tmp_path: Path) -> None:
     workspace = _workspace(tmp_path)
     outside = tmp_path / "outside.txt"
     outside.write_text(_SECRET, encoding="utf-8")
     try:
         (workspace.root / "link.txt").symlink_to(outside)
-    except (OSError, NotImplementedError):  # pragma: no cover - platform dependent
-        request.node.add_marker(pytest.mark.skip(reason="symlinks unavailable"))
+    except (OSError, NotImplementedError) as exc:  # platform dependent
+        # Windows without Developer Mode returns WinError 1314 here. Adding a
+        # marker to a running test does not stop it, so the assertions below
+        # would run against a link that was never created and report a
+        # misleading WORKSPACE_ERROR. Skip the case outright.
+        pytest.skip(f"symlinks unavailable: {exc}")
     broker = _file_broker(workspace)
 
     result = broker.dispatch(

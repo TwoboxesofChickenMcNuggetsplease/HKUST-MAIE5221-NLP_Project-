@@ -46,12 +46,22 @@ def labelled_containers() -> Callable[[], list[str]]:
     """
 
     def read() -> list[str]:
+        # A query that failed says nothing about the daemon. Treating empty
+        # stdout as "no containers" would turn a broken check into a clean
+        # result, so a non-zero status raises. Callers compare the returned
+        # container IDs as sets: a count cannot tell a leak from a restart.
         completed = subprocess.run(
             ["docker", "ps", "-aq", "--filter", "label=macp.sandbox=1"],
             capture_output=True,
             text=True,
             check=False,
+            timeout=30,
         )
+        if completed.returncode != 0:
+            raise RuntimeError(
+                "docker ps failed; a residual-container check cannot be "
+                f"trusted: {completed.stderr.strip()}"
+            )
         return completed.stdout.split()
 
     return read
