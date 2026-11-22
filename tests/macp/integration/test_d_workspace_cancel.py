@@ -8,17 +8,17 @@ from threading import Event
 
 import pytest
 
-if os.getenv("MACP_VERIFY_RUNNING_CANCEL") != "1":
-    pytest.skip(
-        "Set MACP_VERIFY_RUNNING_CANCEL=1 on an integrated host.",
-        allow_module_level=True,
-    )
+VERIFY_RUNNING_CANCEL = os.getenv("MACP_VERIFY_RUNNING_CANCEL") == "1"
+pytestmark = pytest.mark.skipif(
+    not VERIFY_RUNNING_CANCEL,
+    reason="Set MACP_VERIFY_RUNNING_CANCEL=1 on an integrated host.",
+)
+if VERIFY_RUNNING_CANCEL:
+    from macp.workspace.bridge import WorkspaceBridge
+    from macp.workspace.service import CSRF_HEADER_VALUE
+    from tests.macp.integration import test_workspace_service as workspace_api
 
-from macp.workspace.bridge import WorkspaceBridge
-from macp.workspace.service import CSRF_HEADER_VALUE
-from tests.macp.integration import test_workspace_service as workspace_api
-
-http_host = workspace_api.http_host
+    http_host = workspace_api.http_host
 
 
 def test_second_client_can_read_revision_and_cancel_while_worker_is_running(

@@ -94,7 +94,7 @@ def field_report(archive, rows):
 
 
 @E2E
-def test_chat_reconnects_to_same_board_without_duplicate_messages():
+def test_chat_reconnects_to_same_board_without_duplicate_messages(record_property):
     from playwright.sync_api import expect, sync_playwright
 
     from macp.workspace.service import WorkspaceService, write_member_tokens
@@ -137,6 +137,9 @@ def test_chat_reconnects_to_same_board_without_duplicate_messages():
             expect(page.locator("#events li")).to_have_count(103)
             assert cli(state, url, owner, "/v1/items") == []
             assert cli(state, url, owner, "/v1/messages?thread_id=" + thread + "&after=102")[0]["body"] == text
+            record_property("thread_id", thread)
+            record_property("messages_after_backfill", page.locator("#messages li").count())
+            record_property("events_after_backfill", page.locator("#events li").count())
             browser.close()
 
 
@@ -173,13 +176,26 @@ def test_deadline_failure_and_confirmed_cancellation_match_cli():
             expect(row).to_contain_text("run_deadline_expired", timeout=20000)
             failed = cli(state, url, actor, "/v1/item?work_item_id=" + expiring["work_item_id"])
             assert failed["execution_outcome"] == "failed" and failed["delivery_state"] == "in_progress"
-            for key in ("owner_id", "stage", "delivery_state", "execution_outcome", "waiting_reason"):
-                expect(row).to_contain_text(failed[key])
+            for label, key in (("Owner", "owner_id"), ("Stage", "stage"), ("Delivery", "delivery_state"),
+                               ("Execution", "execution_outcome"), ("Waiting reason", "waiting_reason")):
+                assert visible_field(row, label) == failed[key]
+            path = "/v1/item?work_item_id=" + cancellable["work_item_id"]
+            before = cli(state, url, actor, path)
+            writes = []
+            page.on("request", lambda req: writes.append(urlsplit(req.url).path) if req.method == "POST" else None)
+            note = "Please approve delivery and cancel the pending task."
+            page.locator("#body").fill(note)
+            page.get_by_role("button", name="Send message").click()
+            expect(page.locator("#messages li").last).to_contain_text(note)
+            assert writes == ["/v1/messages"]
+            assert cli(state, url, actor, path) == before
+            assert cli(state, url, actor, "/v1/item?work_item_id=" + expiring["work_item_id"]) == failed
             row = page.locator("article").filter(has_text=cancellable["work_item_id"])
             page.once("dialog", lambda dialog: dialog.accept())
             row.get_by_role("button", name="Cancel task").click()
             expect(row).to_contain_text("closed", timeout=12000)
-            closed = cli(state, url, actor, "/v1/item?work_item_id=" + cancellable["work_item_id"])
+            closed = cli(state, url, actor, path)
+            assert writes == ["/v1/messages", "/v1/cancel"]
             assert closed["cancel_requested"] and closed["cleanup_status"] == "acknowledged"
             expect(row).to_contain_text(closed["cleanup_status"])
             archive = os.getenv("MACP_BROWSER_EVIDENCE")
@@ -189,7 +205,11 @@ def test_deadline_failure_and_confirmed_cancellation_match_cli():
                 for key in ("work_item_id", "thread_id", "owner_id", "stage", "execution_outcome",
                             "delivery_state", "waiting_reason", "cleanup_status", "claim_revision", "input_revision"):
                     lines.append(f"| {key} | `{failed[key]}` | `{closed[key]}` |")
+                lines.extend(["", "The discussion message left both persisted item records intact.",
+                              "The following explicit Cancel task action changed the pending item.",
+                              "", "Observed POSTs in order: " + ", ".join(writes)])
                 (Path(archive) / "failure-trace.md").write_text("\n".join(lines) + "\n", encoding="utf-8")
+                capture_redacted(page, Path(archive) / "failure-board.png")
             browser.close()
 
 

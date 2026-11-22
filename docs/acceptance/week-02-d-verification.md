@@ -1,11 +1,9 @@
 # Member D Week 2 verification after A's merge
 
-**RFT-05: backend passed; original-run browser comparison pending.**
-A's accepted run is `run_7032ef0e7d2a43938dc77f255ad312a8`. Its private
-database, vault, member credentials and original receipts are on A's host.
-D's machine has no browser observation for that run. The two actual Coder
-and root checks and the 15 required Docker isolation cases passed in A's
-backend record. [A's same-run handoff](https://github.com/TwoboxesofChickenMcNuggetsplease/HKUST-MAIE5221-NLP_Project-/blob/bcdec7b9a781cab0bb7d800e72b9a18ceb1172d5/docs/acceptance/week-02-member-a.md#L83)
+**RFT-05 passed on A's original retained run.** A recorded the real Docker
+repair and 15 required isolation checks, then reopened that same run in
+Chrome on the owning machine. D verified the returned receipt, all 22 field
+comparisons and both masked screenshots. [A's backend record](https://github.com/TwoboxesofChickenMcNuggetsplease/HKUST-MAIE5221-NLP_Project-/blob/bcdec7b9a781cab0bb7d800e72b9a18ceb1172d5/docs/acceptance/week-02-member-a.md#L83)
 
 The D handoff uses a worktree based directly on develop merge `bcdec7b`.
 Use the [startup and browser verification commands](workspace-view-handoff.md)
@@ -14,6 +12,51 @@ the browser. Each attempt writes a new `result.md` and a `fields.md`. A
 successful run additionally records masked screenshots for both members
 and a trace from the authenticated projections. A missing prerequisite,
 skipped test or discrepancy cannot produce a pass.
+
+## Owner-host browser receipt
+
+A recorded PASS at 2026-11-22 08:53:44.546071 UTC on page commit
+`56ec25a0f67cacf7495f080eecefbdc872b9e0c6`, included in D commit
+`8bd5649`. Both views show the same work item and event cursor 22. The
+owner sees the patch and distinct Coder and root checks. The ordinary
+member sees the shared result and a private-evidence denial. The field
+values below matched the expected column in all 22 rows. D also compared
+the fixed identifiers and Docker image with A's recorded backend values.
+
+| Rendered field | Matched value on A's original run |
+| --- | --- |
+| Work item | `workitem_214c1c72ab6149dfae5bb940e6f670dc` |
+| Execution | `succeeded` |
+| Delivery | `in_progress` |
+| Run | `run_7032ef0e7d2a43938dc77f255ad312a8` |
+| Run status | `succeeded` |
+| Human acceptance | `No` |
+| Candidate | `snapshot_c19fdcbe58b446fd94399e65c8bfe514` |
+| Candidate hash | `eedb8c5e07b077cb0efbd7f6d224c7afdd4af71dbf20cf53d3cf86142288fdbf` |
+| Patch | `artifact_e248369f21ef4d988c261bd9613689ca` |
+| Patch hash | `46cb3b3694110ce2a2c6c8b8eade0b33f6e51d2eea29df45f97a1fb7cf2b02ff` |
+| Coder check | `operation_c452795ff07e6faf98e9553c7973aeeb3b55204716408d101cd5c6998b8fb3d6` |
+| Root check | `operation_d458d67a4ae334551b452bd166cb064ef7b61e499785dfc502e1cc8cde8ebe06` |
+| Coder exit | `0` |
+| Root exit | `0` |
+| Coder image | `sha256:2e46f2e0f1e74d8bf85b1dbb11b55ba00a0656556f8ed736ca281eccd98583f5` |
+| Root image | `sha256:2e46f2e0f1e74d8bf85b1dbb11b55ba00a0656556f8ed736ca281eccd98583f5` |
+| Shared runtime_coding_stage | `accepted` |
+| Shared runtime_coding_stage backend | `docker` |
+| Shared runtime_root_validation | `accepted` |
+| Shared runtime_root_validation backend | `docker` |
+| Member shared delivery | `in_progress` |
+| Member private detail | `Evidence is private.` |
+
+A supplied `result.md`, `fields.md` and two masked PNGs in
+`RFT-05-A-original-run-view.zip`. The archive SHA-256 is
+`b388defd723427865ada5bc6d6b37465e7cefa2d35647aac0ca62ccf909afda7`.
+D reviewed the [owner screenshot](../../.macp/a-original-rft05-b388defd/owner-view.png)
+and [member screenshot](../../.macp/a-original-rft05-b388defd/member-view.png)
+and preserved both with the [returned field table](../../.macp/a-original-rft05-b388defd/fields.md)
+and [owner-host result](../../.macp/a-original-rft05-b388defd/result.md) locally.
+A ran the browser check on its original database. D reviewed that handoff
+without executing a new demo. Reproduction uses the [existing-state instructions](workspace-view-handoff.md).
 
 ## Week 2 card coverage
 

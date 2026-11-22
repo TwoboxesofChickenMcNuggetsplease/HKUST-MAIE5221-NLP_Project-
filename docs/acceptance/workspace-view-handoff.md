@@ -4,8 +4,8 @@ The page at `56ec25a` is based on develop merge `bcdec7b9a781cab0bb7d800e72b9a18
 which includes A PR #19. The board lists authorized items. Selecting a task
 reads its state from `/v1/item`, polls `/v1/events` with a sequence cursor and
 reads protected checks and patch references from `/v1/evidence`. The local
-browser comparison used D's retained run. Full RFT-05 awaits the browser
-comparison on A's original run.
+browser comparison used D's retained run. A then passed the same-run browser
+check on its original state. [Accepted fields and masked views](week-02-d-verification.md#owner-host-browser-receipt)
 
 API contract: [authenticated endpoints, line 115](https://github.com/TwoboxesofChickenMcNuggetsplease/HKUST-MAIE5221-NLP_Project-/blob/bcdec7b9a781cab0bb7d800e72b9a18ceb1172d5/docs/acceptance/week-02-member-a-api.md#L115).
 Original evidence: [same-run handoff, line 83](https://github.com/TwoboxesofChickenMcNuggetsplease/HKUST-MAIE5221-NLP_Project-/blob/bcdec7b9a781cab0bb7d800e72b9a18ceb1172d5/docs/acceptance/week-02-member-a.md#L83).
@@ -98,4 +98,4 @@ The state DB, vault and credentials are outside that evidence directory.
 The post-merge browser readback is in `.macp/w23-release-mwrjs2v2/final/`
 on D's machine. It includes masked screenshots, the expected and observed
 fields, and the event and failure traces. The [Week 2 verification](week-02-d-verification.md)
-records the remaining owner-host check and the scope of D's integration run.
+records A's completed owner-host check and the scope of D's integration run.

@@ -1,8 +1,44 @@
 # Week 2 Member D Acceptance
 
+**RFT-05 passed.** A returned the browser result for the original retained run at
+08:53 UTC on November 22. D matched all 22 fields and reviewed both members'
+masked views. [Original-run acceptance and field values](week-02-d-verification.md#owner-host-browser-receipt)
+
+## Published D run on November 22
+
+On `8bd5649`, the GitHub-hosted Linux Docker job recorded **15 passed,
+5 failed and 1 skipped**. The real `inclusive-sum` workspace test passed
+through A's fixture host. That test reads the independent Coder and root
+observations and confirms that human delivery acceptance is false. Both base
+jobs passed on Ubuntu and Windows. The workflow concluded with the five Docker
+failures listed below. [Docker
+job and artifact](https://github.com/TwoboxesofChickenMcNuggetsplease/HKUST-MAIE5221-NLP_Project-/actions/runs/45004533358/job/137153057637)
+
+| D diagnostic | Observed result |
+| --- | --- |
+| Four controls using the generic `python.run` broker | Inner pytest exited 4 for every candidate. The tool stages its script; granting read access to the other fixture files does not send them to the job. No public test ran. |
+| Generic text export into the v1 evaluator | The job wrote the expected bytes. The content-derived identifier failed the v1 artifact ID validator. The evaluator has no trusted publication receipt for this export. |
+| Independent executor check | Supplying the manifest-verified candidate and its public test directly to C's Docker executor produced exit 0 for both correct solutions and 1 for both incorrect solutions. Named public-test results and successful cleanup were observed in all four cases. This diagnostic checked the fixtures and the executor only. |
+| Isolated C PR #20 comparison | On C `964fc54`, the same five generic broker tests failed in 8.46 s. Fetching that tip alone does not resolve these observations. |
+
+The Docker run also included one collection-level skip from D's opt-in HTTP
+cancellation module. Moving its opt-in condition to a test marker yielded
+one genuine Docker pass and one HTTP deselection in the focused rerun.
+Explicit HTTP selection still reproduced the in-flight cancellation failure.
+The five broker diagnostics and their assertions remain in the suite.
+
+The remote image was `sha256:f8e788ab4241d104e75cff0448d36af6e8f67f690b976d88ed0cc337fd2ead7e`.
+The independent local runs used image
+`sha256:f72aa41caef0d837e98cd95092d8ab23bfcb0fa80bb7c414d2c7f1905d514449`.
+The local [pytest evidence on C](../../.macp/ci-45004533358/pr20-controls.xml)
+and [direct executor readback](../../.macp/ci-45004533358/direct-controls.txt)
+record the separate invocations. The generic path needs an agreed multi-file
+input and a trusted export-to-v1 mapping before it can certify both pilot
+fixtures. The fixed A host already supplies these bindings for its own repair.
+
 ## Post-merge handoff on develop `bcdec7b`
 
-**Backend passed; the original-run browser comparison is pending on A's machine.**
+This earlier handoff preceded A's original-run browser return.
 The [Week 2 D verification](week-02-d-verification.md) maps the role card
 to actual test results, trace measurements, fixture hashes and published CI.
 The [workbench handoff](workspace-view-handoff.md) gives the commands for
@@ -18,12 +54,11 @@ comparison](../../.macp/w23-release-mwrjs2v2/final/fields.md),
 [masked member screenshot](../../.macp/w23-release-mwrjs2v2/final/member-view.png)
 and [failure trace](../../.macp/w23-release-mwrjs2v2/final/failure-trace.md)
 are local evidence. For A's original run the [field checklist](../../.macp/w23-release-mwrjs2v2/original-run-56ec25a/fields.md)
-records each browser value as unverified because the original state is on A's host.
+records the earlier unverified values from D's machine before A returned the receipt.
 
 The D thread and task page is implemented. Chrome and the CLI agreed on the
 same locally retained, Docker-verified repair, its patch and both independent
-checks. A's original retained run still needs its rendered comparison on A's
-host. The [view handoff](workspace-view-handoff.md) contains the entry point,
+checks. A subsequently verified its original retained run on its own host. The [view handoff](workspace-view-handoff.md) contains the entry point,
 observed results and replay commands.
 
 The three-file D handoff patch also applied cleanly to an isolated copy of

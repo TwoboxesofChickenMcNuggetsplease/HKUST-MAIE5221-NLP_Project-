@@ -11,7 +11,7 @@ The post-merge regression used A's merged source and the current B/C/D
 integration snapshot. It passed 2,067 default tests with 16 skips and 43
 deselections. The typed failure, cancellation and event-backfill browser
 checks ran separately. The [Week 2 D record](week-02-d-verification.md)
-identifies the host, fixture, measurements and outstanding original-run gate.
+identifies the host, fixture, measurements and the completed original-run browser comparison.
 
 ## November 22 runtime and release decision
 
@@ -21,11 +21,11 @@ identifies the host, fixture, measurements and outstanding original-run gate.
 | RFT-02 | Passed. The same teammate received two work items with distinct runtime identities and private contexts. | None for the Week 2 identity gate. |
 | RFT-03 | Passed. Two authenticated members shared a thread before admission, replay returned the same post, and unauthorized reads and sender overrides were rejected. D's two browser sessions also displayed the shared result. | The original-run browser check is tracked under RFT-05. |
 | RFT-04 | Passed. Two authenticated clients competed for one claim and one admitted run. Replaying a request reused its result; changing the request could not replace its budget. | None for the Week 2 claim gate. |
-| RFT-05 | A's backend passed. D's browser matched 22 fields and access checks on D's own retained run. | Compare the rendered view on A's original run on its owning host. |
+| RFT-05 | Passed on A's original retained run. The backend gate passed and both rendered roles matched all 22 comparisons on page commit `56ec25a`. | Closed. See the [owner-host receipt](week-02-d-verification.md#owner-host-browser-receipt). |
 | RFT-06 to RFT-08 | Not run end to end. D's reporter can represent candidate-bound stages, revisions and frozen notes. | B's Reviewer, bounded rework and notes, and A's human revision and review commands are required. |
 | RFT-09 | Passed on the root/Coder host. Three host-process exits recovered the work, and two consumers racing on actual stage and result receipts published each once. | See the recovery observations below for the deterministic worker and check scope. |
 | RFT-10 | Failed for cancellation during active dispatch through the public HTTP service. Four separate real Docker cancellation checks passed. | A's host must accept control requests while work runs. Then repeat the public cancellation test with C's running executor and verify cleanup and late-result handling together. |
-| RFT-11 | D's retained successful repair, typed failure, settled cancellation, access denial and reconnect matched CLI state in the browser checks. | Check human correction and candidate-bound delivery in the workbench when A exposes those operations. |
+| RFT-11 | Passed for the specified UI/CLI parity, reconnect and discussion-text checks. The browser showed the persisted owner, stage, candidate, checks and failure. | The wider Week 3 workbench still needs human correction and candidate-bound delivery review when A exposes those commands. |
 | RFT-12 | Zero paired trials. | Execute both modes on the frozen fixtures after the pipeline is available. |
 
 For RFT-01 through RFT-04, the [per-gate readback](../../.macp/week23-gates-mwrl4i16/integrated.txt)
@@ -109,6 +109,28 @@ python -m pytest -q -m sandbox tests/macp/integration/test_tool_cancellation.py
 The source combines develop `bcdec7b` (A PR #19), B `1b458e4`, C
 `964fc54` and D `9d98570` with local D work. The two D integration tests
 require A's service and test fixtures. D alone skips them.
+
+### RFT-11 browser and CLI
+
+A's [original-run field comparison](week-02-d-verification.md#owner-host-browser-receipt)
+covers the successful candidate, patch, independent checks and both access roles.
+In two further Chrome tests against disposable hosts, the reconnecting client
+read 103 messages and 103 events after a peer posted during disconnection.
+For a task with a real expired deadline, the displayed owner, stage, delivery,
+execution and failure reason matched the persisted CLI fields exactly.
+
+With two tasks present, a participant posted a discussion message asking for
+approval and cancellation. The browser sent only `POST /v1/messages`, and both
+persisted item records compared equal across all JSON fields.
+Clicking **Cancel task** then sent `POST /v1/cancel`; the CLI and browser both
+showed the pending item closed and cleanup acknowledged. The two tests passed
+in 37.51 seconds with zero skips. [JUnit](../../.macp/workbench-week3-mwrm35mf/junit.xml)
+and [field and request readback](../../.macp/workbench-week3-mwrm35mf/failure-trace.md).
+
+The Linux base workflow selects these two disposable-host tests explicitly.
+It checks that both executed and includes the workflow-generated evidence in
+the component artifact. A's original-run screenshots stay on the owning and
+receiving machines.
 
 ### Pilot status
 

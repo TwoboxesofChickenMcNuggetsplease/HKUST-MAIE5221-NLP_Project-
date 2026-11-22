@@ -5,7 +5,10 @@
 A PR #19 and C's November 22 updates enabled an independent real-Docker
 repair with a rendered thread, task board and authenticated evidence. Both
 roles and CLI parity were exercised on D's local retained Run. The original
-A Run remains on its owning host. The [D handoff](workspace-view-handoff.md)
+A run also passed the owner-host browser comparison on November 22. D verified
+all 22 field and access checks and both screenshots. [RFT-05 receipt](week-02-d-verification.md#owner-host-browser-receipt)
+
+The [D handoff](workspace-view-handoff.md)
 contains the page, role-specific results and original-run replay commands.
 The historical generic C tool checks below cover a separate execution path.
 
