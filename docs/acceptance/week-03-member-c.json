@@ -1,0 +1,113 @@
+{
+  "record": "week-03-member-c",
+  "generated_at": "2026-11-22T14:31:11.559930+00:00",
+  "host": {
+    "platform": "macOS darwin/arm64",
+    "docker_client": "29.8.0",
+    "docker_server": "29.8.0",
+    "image": "macp-sandbox:week2",
+    "image_digest": "sha256:d72efc3afe58399e4a1e36c055c0512547417e7cd56c89ef75201f7f76c47dcd",
+    "residual_containers": 0
+  },
+  "commands": {
+    "sandbox": "python -m pytest -q -m sandbox tests/macp/integration",
+    "offline": "python -m pytest -q",
+    "lint": [
+      "python -m ruff check src/macp tests/macp scripts",
+      "python scripts/check_english.py",
+      "python scripts/check_project_artifacts.py"
+    ]
+  },
+  "results": {
+    "sandbox": {
+      "passed": 39,
+      "failed": 0,
+      "skipped": 0,
+      "deselected": 41
+    },
+    "offline": {
+      "passed": 1132,
+      "failed": 0,
+      "skipped": 29,
+      "deselected": 39
+    }
+  },
+  "files": [
+    {
+      "path": "tests/macp/integration/test_tool_timeout.py",
+      "suite": "sandbox",
+      "cases": 4,
+      "status": "pass"
+    },
+    {
+      "path": "tests/macp/integration/test_tool_cancellation.py",
+      "suite": "sandbox",
+      "cases": 4,
+      "status": "pass"
+    },
+    {
+      "path": "tests/macp/integration/test_workspace_escape.py",
+      "suite": "sandbox",
+      "cases": 11,
+      "status": "pass"
+    },
+    {
+      "path": "tests/macp/integration/test_workspace_quota.py",
+      "suite": "sandbox",
+      "cases": 4,
+      "status": "pass"
+    },
+    {
+      "path": "tests/macp/integration/test_python_inputs.py",
+      "suite": "sandbox",
+      "cases": 2,
+      "status": "pass"
+    },
+    {
+      "path": "tests/macp/integration/test_workspace_artifact_scope.py",
+      "suite": "none",
+      "cases": 11,
+      "status": "pass"
+    },
+    {
+      "path": "tests/macp/unit/test_week3_cancellation.py",
+      "suite": "unit",
+      "cases": 23,
+      "status": "pass"
+    },
+    {
+      "path": "tests/macp/unit/test_week3_snapshot.py",
+      "suite": "unit",
+      "cases": 25,
+      "status": "pass"
+    },
+    {
+      "path": "tests/macp/unit/test_week3_quota.py",
+      "suite": "unit",
+      "cases": 12,
+      "status": "pass"
+    },
+    {
+      "path": "tests/macp/unit/test_week3_scope.py",
+      "suite": "unit",
+      "cases": 10,
+      "status": "pass"
+    },
+    {
+      "path": "tests/macp/unit/test_week3_inputs.py",
+      "suite": "unit",
+      "cases": 10,
+      "status": "pass"
+    }
+  ],
+  "not_run": [
+    "linux CI runner",
+    "windows CI runner",
+    "live provider smoke (-m live) \u2014 Member B's scope"
+  ],
+  "notes": [
+    "Docker acceptance is separate from provider or UI acceptance.",
+    "A skip is not a pass; the sandbox selection reported zero skips.",
+    "Counts come from this run, not from an earlier commit."
+  ]
+}

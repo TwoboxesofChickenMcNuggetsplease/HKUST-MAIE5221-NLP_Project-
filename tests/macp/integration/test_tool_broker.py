@@ -38,7 +38,9 @@ class FakeExecutor:
     def availability(self, *, refresh: bool = False) -> DockerAvailability:
         return DockerAvailability("test", "test", "1.0", self.usable, "")
 
-    def run(self, request: SandboxRequest) -> SandboxRunResult:
+    def run(
+        self, request: SandboxRequest, *, cancellation: Any = None
+    ) -> SandboxRunResult:
         self.requests.append(request)
         return self.result
 

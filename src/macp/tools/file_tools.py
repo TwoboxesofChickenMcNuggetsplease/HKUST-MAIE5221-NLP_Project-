@@ -12,10 +12,12 @@ not inside the container. The container only receives a snapshot for the
 
 from __future__ import annotations
 
+from macp.sandbox.cancel import current_token, is_cancelled
 from macp.sandbox.policy import SandboxLimits, SandboxSecurityError
+from macp.tools.broker import PublicationCandidate
 from macp.tools.registry import ResourceBinding, ToolDefinition, ToolRegistry
 from macp.tools.result import ToolResult
-from macp.tools.workspace import PrivateWorkspace, WorkspaceError
+from macp.tools.workspace import PrivateWorkspace, WorkspaceError, WorkspaceQuotaError
 
 __all__ = ["register_file_tools"]
 
@@ -98,7 +100,16 @@ def register_file_tools(
             safe_summary=f"Read {len(data)} bytes.",
         )
 
-    def write_file(path: str, content: str) -> ToolResult:
+    def write_file(
+        path: str, content: str
+    ) -> ToolResult | PublicationCandidate:
+        # A write is the only file operation with a lasting effect. Two checks
+        # bound it: this one refuses an already-cancelled call before doing any
+        # work, and the commit re-checks under the broker's publication lock,
+        # immediately before the bytes change. The second check is the decisive
+        # one — a stop that wins there leaves no changed bytes.
+        if is_cancelled(current_token()):
+            return _failure("CANCELLED", "The operation was cancelled.")
         try:
             # An arbitrary Python string can contain an unpaired surrogate,
             # which strict UTF-8 encoding rejects. That must be a typed failure,
@@ -108,18 +119,53 @@ def register_file_tools(
             return _failure(
                 "INVALID_CONTENT", "Content is not representable as UTF-8."
             )
-        try:
-            workspace.write_bytes(path, encoded)
-        except SandboxSecurityError:
-            return _failure("PATH_REJECTED", f"Path rejected: {path!r}.")
-        except WorkspaceError:
-            return _failure("WORKSPACE_ERROR", f"File not writable: {path!r}.")
-        return ToolResult(
+
+        outcome = ToolResult(
             operation_id="workspace",
             ok=True,
             exit_code=0,
             safe_summary=f"Wrote {len(encoded)} bytes.",
         )
+
+        def commit() -> ToolResult:
+            if is_cancelled(current_token()):
+                return _failure(
+                    "CANCELLED",
+                    "The operation was cancelled before it was published.",
+                )
+            # The quota check walks the tree and can take a while, so the stop
+            # is observed again after it. A cancellation that arrives during
+            # the check therefore still wins, and nothing is written.
+            try:
+                workspace.reserve(path, len(encoded))
+            except SandboxSecurityError:
+                return _failure("PATH_REJECTED", f"Path rejected: {path!r}.")
+            except WorkspaceQuotaError:
+                return _failure(
+                    "QUOTA_EXCEEDED", "The workspace quota is exhausted."
+                )
+            except WorkspaceError:
+                return _failure("WORKSPACE_ERROR", f"File not writable: {path!r}.")
+            if is_cancelled(current_token()):
+                return _failure(
+                    "CANCELLED",
+                    "The operation was cancelled while its quota was checked.",
+                )
+            try:
+                workspace.write_bytes(path, encoded)
+            except SandboxSecurityError:
+                return _failure("PATH_REJECTED", f"Path rejected: {path!r}.")
+            except WorkspaceQuotaError:
+                # Distinguishes "the file is fine but the workspace is full"
+                # from "this path cannot be written", so the caller can act.
+                return _failure(
+                    "QUOTA_EXCEEDED", "The workspace quota is exhausted."
+                )
+            except WorkspaceError:
+                return _failure("WORKSPACE_ERROR", f"File not writable: {path!r}.")
+            return outcome
+
+        return PublicationCandidate(result=outcome, commit=commit)
 
     def list_directory(path: str = ".") -> ToolResult:
         try:
