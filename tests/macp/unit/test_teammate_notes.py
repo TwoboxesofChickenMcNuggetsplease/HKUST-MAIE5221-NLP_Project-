@@ -15,7 +15,7 @@ from macp.adapters.provider_usage import TurnFailure
 from macp.workspace.coder_demo import make_demo_case
 from macp.workspace.corrections import project_turn_inputs
 from macp.workspace.notes import MAX_ACTIVE_NOTES, NoteEdit, NoteScope, TeammateNotes
-from macp.workspace.turns import WorkspaceTurnRunner
+from macp.workspace.turns import TurnReceipt, WorkspaceTurnRunner
 from tests.macp.integration.week03_host import FakeTurnHost, child_binding
 
 
@@ -73,17 +73,26 @@ async def test_confirmed_notes_survive_restart_and_project_into_fresh_session(
     prompt = json.loads(provider.requests[0][-1]["content"])
     data = json.loads(prompt["context"]["assignment"]["objective"])
     assert data["confirmed_teammate_notes"]["notes"][0]["text"] == edit.text
+    receipt = result.receipt.model_dump(mode="json")
+    assert receipt["included_notes"] == [{"note_id": edit.note_id, "version": 1}]
+    assert TurnReceipt.model_validate_json(json.dumps(receipt)) == result.receipt
+    del receipt["included_notes"]  # Previously persisted receipts lack this evidence.
+    legacy = TurnReceipt.model_validate_json(json.dumps(receipt))
+    assert (
+        legacy.included_notes is None and legacy.notes_sha256 == snapshot.content_hash
+    )
     assert "request_approval" not in prompt["allowed_kinds"]
     assert result.inputs.projection.binding.grant == fresh.binding.grant
     assert host.source.fake_tool_dispatch_count == 0
 
 
 @pytest.mark.parametrize(
-    ("character", "expect_omissions"),
+    ("character", "note_count", "expect_omissions"),
     [
-        pytest.param("a", False, id="ascii"),
-        pytest.param("\u4fee", True, id="cjk"),
-        pytest.param("\U0001f680", True, id="supplementary-unicode"),
+        pytest.param("a", MAX_ACTIVE_NOTES, False, id="ascii"),
+        pytest.param("\u4fee", 4, False, id="prior-cjk-reproduction"),
+        pytest.param("\u4fee", MAX_ACTIVE_NOTES, True, id="cjk-overflow"),
+        pytest.param("\U0001f680", MAX_ACTIVE_NOTES, True, id="supplementary-overflow"),
     ],
 )
 @pytest.mark.asyncio
@@ -91,23 +100,28 @@ async def test_note_projection_fits_the_serialized_context_without_losing_correc
     note_setup,
     workspace_demo,
     character: str,
+    note_count: int,
     expect_omissions: bool,
 ):
     _, store, edit, confirmed = note_setup
     drafts = tuple(
         edit.model_copy(update={"note_id": f"note_{i}", "text": character * 512})
-        for i in range(4)
+        for i in range(note_count)
     )
     confirmed.update(drafts)
     notes = store()
     for draft in reversed(drafts):
         assert notes.apply(draft) == 1
+    revised = drafts[0].model_copy(update={"expected_version": 1})
+    confirmed.add(revised)
+    assert notes.apply(revised) == 2
+    current = (revised, *drafts[1:])
 
     reopened = store()
     host = FakeTurnHost(workspace_demo.host)
     snapshot = reopened.snapshot(host.binding)
-    assert snapshot.notes == drafts
-    body = "Retain the empty-input case."
+    assert snapshot.notes == current
+    body = "\u4fee" * 512 if expect_omissions else "Retain the empty-input case."
     correction = host.add_correction(body)
     provider = FakeProvider((workspace_demo.responses[0],))
     worker = WorkspaceTurnRunner(
@@ -132,15 +146,22 @@ async def test_note_projection_fits_the_serialized_context_without_losing_correc
     else:
         assert len(included) == len(drafts)
         assert "omitted_count" not in data
-    assert [(item["id"], item["text"]) for item in included] == [
-        (draft.note_id, draft.text) for draft in drafts[: len(included)]
+    assert [(item["id"], item["version"], item["text"]) for item in included] == [
+        (note.note_id, note.expected_version + 1, note.text)
+        for note in current[: len(included)]
+    ]
+    assert result.receipt.model_dump(mode="json")["included_notes"] == [
+        {"note_id": item["id"], "version": item["version"]} for item in included
     ]
     assert (
         len(result.inputs.projection.context.model_dump_json().encode("utf-8")) <= 12000
     )
 
 
-def test_turn_does_not_require_space_for_note_metadata(note_setup, workspace_demo):
+@pytest.mark.asyncio
+async def test_turn_does_not_require_space_for_note_metadata(
+    note_setup, workspace_demo
+):
     _, store, edit, confirmed = note_setup
     confirmed.add(edit)
     notes = store()
@@ -157,9 +178,54 @@ def test_turn_does_not_require_space_for_note_metadata(note_setup, workspace_dem
 
     baseline = project_turn_inputs(host.binding, host=host).projection.context
     assert len(baseline.model_dump_json().encode("utf-8")) == 12000
-    result = project_turn_inputs(host.binding, host=host, notes=notes)
-    assert result.projection.context == baseline
-    assert result.notes == notes.snapshot(host.binding)
+    snapshot = notes.snapshot(host.binding)
+    provider = FakeProvider((workspace_demo.responses[0],))
+    worker = WorkspaceTurnRunner(
+        host.binding, host.source.validator(), provider, host=host, notes=notes
+    )
+    turn = await worker.run_turn(host.ledger.reserve(host.binding, 0), turn_index=0)
+
+    assert turn.decision is not None and provider.request_count == 1
+    assert turn.inputs.projection.context == baseline
+    assert turn.inputs.notes == snapshot
+    assert turn.receipt.notes_sha256 == snapshot.content_hash
+    assert turn.receipt.notes_version == snapshot.version
+    assert turn.receipt.included_notes == ()
+    prompt = json.loads(provider.requests[0][-1]["content"])
+    assert "confirmed_teammate_notes" not in json.loads(
+        prompt["context"]["assignment"]["objective"]
+    )
+
+
+@pytest.mark.asyncio
+async def test_receipt_does_not_report_notes_as_sent_without_a_provider_attempt(
+    note_setup,
+    workspace_demo,
+):
+    class UnavailableProvider(FakeProvider):
+        async def single_generate_async(
+            self,
+            messages: list[dict],
+            **kwargs: object,
+        ) -> str:
+            raise RuntimeError("Provider unavailable before the request.")
+
+    _, store, edit, confirmed = note_setup
+    confirmed.add(edit)
+    notes = store()
+    assert notes.apply(edit) == 1
+    host = FakeTurnHost(workspace_demo.host)
+    snapshot = notes.snapshot(host.binding)
+    provider = UnavailableProvider((workspace_demo.responses[0],))
+    worker = WorkspaceTurnRunner(
+        host.binding, host.source.validator(), provider, host=host, notes=notes
+    )
+    turn = await worker.run_turn(host.ledger.reserve(host.binding, 0), turn_index=0)
+
+    assert turn.inputs.included_notes
+    assert provider.request_count == 0 and turn.receipt.error_code == "provider_error"
+    assert turn.receipt.notes_sha256 == snapshot.content_hash
+    assert turn.receipt.included_notes is None
 
 
 def test_notes_are_private_to_the_workspace_and_teammate(note_setup, workspace_demo):

@@ -7,7 +7,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Literal, Protocol
 
-from pydantic import model_validator
+from pydantic import Field, model_validator
 
 from macp.adapters.fake import FakeProvider
 from macp.adapters.provider_usage import (
@@ -27,7 +27,7 @@ from macp.workspace.corrections import (
     current_revision,
     project_turn_inputs,
 )
-from macp.workspace.notes import TeammateNotes
+from macp.workspace.notes import MAX_ACTIVE_NOTES, NoteReference, TeammateNotes
 from macp.workspace.review import (
     ReviewDecisionValidator,
     ReviewEvidence,
@@ -35,6 +35,7 @@ from macp.workspace.review import (
     RevisionPair,
 )
 from macp.workspace.teammates import TeammateBinding
+from macp.workspace.turn_context import action_context_budget
 
 
 class WorkspaceTurnHost(ThreadInputHost, Protocol):
@@ -62,6 +63,10 @@ class TurnReceipt(ContractModel):
     error_code: str | None
     model_request: ModelRequestRecord | None
     retry: RetryPlan | None
+    # Empty means a request sent no notes; None means no attempt or legacy evidence.
+    included_notes: tuple[NoteReference, ...] | None = Field(
+        default=None, max_length=MAX_ACTIVE_NOTES
+    )
 
     @model_validator(mode="after")
     def _check_receipt(self) -> TurnReceipt:
@@ -77,6 +82,17 @@ class TurnReceipt(ContractModel):
             )
         ):
             raise ValueError("Receipt metadata does not match the admitted turn.")
+        if self.included_notes is not None:
+            ids = tuple(note.note_id for note in self.included_notes)
+            if (
+                self.model_request is None
+                or not self.model_request.request_attempts
+                or (self.included_notes and self.notes_sha256 is None)
+                or ids != tuple(sorted(set(ids)))
+            ):
+                raise ValueError(
+                    "Receipt note projection does not match a model attempt."
+                )
         return self
 
     def follow_up(
@@ -296,6 +312,7 @@ class WorkspaceTurnRunner:
             notes=self._notes,
             retry=retry,
             after_revision=self._last_revision,
+            action_context_budget=action_context_budget(self._validator),
         )
         agent = build_agent(
             inputs.projection.context.assignment, self.provider, self._validator
@@ -329,13 +346,12 @@ class WorkspaceTurnRunner:
         finally:
             self._in_flight = False
             requested = action.request_records[0] if action.request_records else None
+            attempted = requested is not None and requested.request_attempts > 0
             receipt = TurnReceipt(
                 identity=identity,
                 turn_index=turn_index,
                 input_revision=inputs.input_revision,
-                corrections=inputs.corrections
-                if requested and requested.request_attempts
-                else (),
+                corrections=inputs.corrections if attempted else (),
                 notes_version=inputs.notes.version
                 if inputs.notes is not None
                 else None,
@@ -345,6 +361,7 @@ class WorkspaceTurnRunner:
                 error_code=error_code,
                 model_request=requested,
                 retry=retry,
+                included_notes=inputs.included_notes if attempted else None,
             )
             self._remember(receipt)
         return WorkspaceTurn(inputs, receipt, decision)

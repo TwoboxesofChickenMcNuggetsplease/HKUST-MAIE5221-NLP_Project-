@@ -20,11 +20,15 @@ from macp.workspace.context_adapter import (
     ThreadMessageRef,
     WorkspaceContextHost,
     WorkspaceProjection,
-    project_workspace_context,
 )
-from macp.workspace.notes import NoteSnapshot, TeammateNotes
+from macp.workspace.notes import NoteReference, NoteSnapshot, TeammateNotes
 from macp.workspace.review import ReviewEvidence, RevisionPair, require_current_review
 from macp.workspace.teammates import TeammateBinding
+from macp.workspace.turn_context import (
+    encode_turn_data,
+    project_turn_context,
+    require_action_context_fit,
+)
 
 
 class ThreadInputs(ContractModel):
@@ -53,6 +57,7 @@ class TurnInputs:
     notes: NoteSnapshot | None  # Full authorized snapshot, not the prompt subset.
     review: ReviewEvidence | None
     rework: RevisionPair | None
+    included_notes: tuple[NoteReference, ...] = ()
 
     @property
     def input_revision(self) -> int:
@@ -142,43 +147,36 @@ class _ScopeResolver:
         )
 
 
-def _project_objective(
+def _project_notes(
     context: ProjectedContext,
-    objective: dict[str, object],
     snapshot: NoteSnapshot | None,
-) -> ProjectedContext:
+    action_budget: int | None,
+) -> tuple[ProjectedContext, tuple[NoteReference, ...]]:
+    if snapshot is None:
+        return context, ()
+    objective: dict[str, object] = json.loads(context.assignment.objective)
     artifacts = {artifact.artifact_id: artifact for artifact in context.artifacts}
-
-    def project(data: dict[str, object]) -> ProjectedContext:
+    # The required context already fits. Drop only whole optional notes; even
+    # the empty note envelope may not fit at the exact context boundary.
+    for count in range(len(snapshot.notes), -1, -1):
+        objective["confirmed_teammate_notes"] = snapshot.prompt_data(max_notes=count)
         try:
             assignment = context.assignment.model_copy(
-                update={
-                    "objective": json.dumps(
-                        data, ensure_ascii=True, separators=(",", ":")
-                    )
-                }
+                update={"objective": encode_turn_data(objective)}
             )
         except ValueError:
-            raise TurnFailure("context_limit_exceeded") from None
-        return project_context(assignment, artifacts, context.recent_observations)
-
-    if snapshot is not None:
-        # The frozen projector measures the full encoded context, including JSON
-        # escaping. Drop only whole optional notes, never required turn data.
-        for count in range(len(snapshot.notes), -1, -1):
-            try:
-                return project(
-                    {
-                        **objective,
-                        "confirmed_teammate_notes": snapshot.prompt_data(
-                            max_notes=count
-                        ),
-                    }
-                )
-            except TurnFailure as exc:
-                if exc.code != "context_limit_exceeded":
-                    raise
-    return project(objective)
+            continue
+        try:
+            projected = project_context(
+                assignment, artifacts, context.recent_observations
+            )
+            require_action_context_fit(projected, action_budget)
+        except TurnFailure as exc:
+            if exc.code not in {"context_limit_exceeded", "prompt_limit_exceeded"}:
+                raise
+        else:
+            return projected, tuple(note.reference for note in snapshot.notes[:count])
+    return context, ()
 
 
 def project_turn_inputs(
@@ -190,6 +188,7 @@ def project_turn_inputs(
     rework: RevisionPair | None = None,
     retry: RetryPlan | None = None,
     after_revision: int | None = None,
+    action_context_budget: int | None = None,
 ) -> TurnInputs:
     """Project only host-authorized artifacts, messages and scoped note snapshots."""
     if (binding.teammate.role == "reviewer") != (review is not None) or (
@@ -230,26 +229,9 @@ def project_turn_inputs(
             )
         }
     )
-    projection = project_workspace_context(
-        refreshed,
-        host=_ScopeResolver(host, inputs.corrections, review),
-        messages=inputs.corrections if review is not None else inputs.messages,
-        observation_ids=review.required_check_ids
-        if review is not None
-        else inputs.observation_ids,
-    )
-    acknowledged = tuple(
-        message for message in projection.messages if message.source in pending
-    )
-    if tuple(item.source for item in acknowledged) != pending or any(
-        not item.included or item.truncated for item in acknowledged
-    ):
-        raise TurnFailure("human_correction_not_in_context")
-    snapshot = notes.snapshot(refreshed) if notes is not None else None
-    context = projection.context
-    objective = json.loads(context.assignment.objective)
+    objective_fields: dict[str, object] = {}
     if review is not None:
-        objective["review"] = {
+        objective_fields["review"] = {
             "instructions": (
                 "Review this bound candidate against the checks. Return report_result with "
                 "exactly the given artifact and check IDs. Use partial with bounded findings "
@@ -261,21 +243,42 @@ def project_turn_inputs(
         }
     if rework is not None:
         report = rework.requested_by
-        objective["review_feedback_for_revision"] = {
+        objective_fields["review_feedback_for_revision"] = {
             "candidate_sha256": report.evidence.candidate.content_hash,
             "reviewed_input_revision": report.evidence.input_revision,
             "findings": report.decision.args.remaining_issues,
         }
     if retry is not None and retry.kind == "decision_correction":
-        objective["decision_correction"] = (
+        objective_fields["decision_correction"] = (
             "The prior response was invalid. Return one new JSON decision matching the "
             "schema and current authority; do not copy unvalidated fields from it."
         )
-    context = _project_objective(context, objective, snapshot)
+    projection = project_turn_context(
+        refreshed,
+        host=_ScopeResolver(host, inputs.corrections, review),
+        messages=inputs.corrections if review is not None else inputs.messages,
+        observation_ids=review.required_check_ids
+        if review is not None
+        else inputs.observation_ids,
+        objective_fields=objective_fields,
+    )
+    acknowledged = tuple(
+        message for message in projection.messages if message.source in pending
+    )
+    if tuple(item.source for item in acknowledged) != pending or any(
+        not item.included or item.truncated for item in acknowledged
+    ):
+        raise TurnFailure("human_correction_not_in_context")
+    require_action_context_fit(projection.context, action_context_budget)
+    snapshot = notes.snapshot(refreshed) if notes is not None else None
+    context, included_notes = _project_notes(
+        projection.context, snapshot, action_context_budget
+    )
     return TurnInputs(
-        projection.model_copy(update={"context": context}),
-        acknowledged,
-        snapshot,
-        review,
-        rework,
+        projection=projection.model_copy(update={"context": context}),
+        corrections=acknowledged,
+        notes=snapshot,
+        review=review,
+        rework=rework,
+        included_notes=included_notes,
     )

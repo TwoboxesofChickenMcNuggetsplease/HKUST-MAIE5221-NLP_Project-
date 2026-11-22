@@ -3,6 +3,7 @@
 import asyncio
 import json
 from collections.abc import Sequence
+from hashlib import sha256
 
 import pytest
 
@@ -10,6 +11,7 @@ from macp.adapters.fake import FakeProvider
 from macp.adapters.provider_usage import TurnFailure
 from macp.workspace.coder_demo import demo_id, request_identity
 from macp.workspace.corrections import project_turn_inputs
+from macp.workspace.turn_context import action_context_budget
 from macp.workspace.turns import TurnReceipt, WorkspaceTurnRunner
 from tests.macp.integration.week03_host import FakeTurnHost
 
@@ -59,6 +61,81 @@ async def test_new_revision_reaches_next_turn_with_an_auditable_receipt(
 
 
 @pytest.mark.parametrize(
+    ("character", "count"),
+    [
+        pytest.param("a", 3, id="ascii-control"),
+        pytest.param("\u4fee", 3, id="review-reproduction"),
+        pytest.param("\U0001f680", 2, id="supplementary-unicode"),
+    ],
+)
+@pytest.mark.asyncio
+async def test_full_length_corrections_reach_the_next_turn_without_a_note_store(
+    week03_host: FakeTurnHost,
+    character: str,
+    count: int,
+):
+    host = week03_host
+    bodies = tuple(character * 511 + str(index) for index in range(count))
+    refs = tuple(host.add_correction(body) for body in bodies)
+    worker = coder(host, (read_response(),))
+    turn = await worker.run_turn(host.ledger.reserve(host.binding, 0), turn_index=0)
+
+    assert turn.decision is not None and worker.provider.request_count == 1
+    assert turn.receipt.input_revision == refs[-1].input_revision
+    assert tuple(item.source for item in turn.receipt.corrections) == refs
+    assert all(
+        item.included and not item.truncated for item in turn.receipt.corrections
+    )
+    assert tuple(item.message_sha256 for item in turn.receipt.corrections) == tuple(
+        sha256(host.messages[ref].model_dump_json().encode("utf-8")).hexdigest()
+        for ref in refs
+    )
+    assert turn.receipt.notes_sha256 is None and turn.receipt.included_notes == ()
+    raw_prompt = worker.provider.requests[0][-1]["content"]
+    prompt = json.loads(raw_prompt)
+    context_bytes = len(
+        json.dumps(prompt["context"], ensure_ascii=True, separators=(",", ":"))
+    )
+    assert context_bytes + 32768 - action_context_budget(
+        host.source.validator()
+    ) == len(raw_prompt.encode("utf-8"))
+    objective = json.loads(prompt["context"]["assignment"]["objective"])
+    assert [
+        (message["message_id"], message["input_revision"], message["body"])
+        for message in objective["thread_messages"][-count:]
+    ] == [(ref.message_id, ref.input_revision, body) for ref, body in zip(refs, bodies)]
+    assert "confirmed_teammate_notes" not in objective
+    assert (
+        len(turn.inputs.projection.context.model_dump_json().encode("utf-8")) <= 12000
+    )
+
+
+@pytest.mark.parametrize(
+    ("count", "error"), [(8, "context_limit_exceeded"), (6, "prompt_limit_exceeded")]
+)
+@pytest.mark.asyncio
+async def test_oversized_required_corrections_fail_without_a_request_or_receipt(
+    week03_host: FakeTurnHost,
+    count: int,
+    error: str,
+):
+    host = week03_host
+    refs = tuple(host.add_correction("\u4fee" * 512) for _ in range(count))
+    worker = coder(host, (read_response(),))
+    if error == "prompt_limit_exceeded":
+        # The context alone fits; the frozen Action's larger envelope does not.
+        inputs = project_turn_inputs(host.binding, host=host)
+        assert tuple(item.source for item in inputs.corrections) == refs
+        assert len(inputs.projection.context.model_dump_json().encode("utf-8")) <= 12000
+
+    with pytest.raises(TurnFailure, match=f"^{error}$"):
+        await worker.run_turn(host.ledger.reserve(host.binding, 0), turn_index=0)
+
+    assert worker.provider.request_count == 0
+    assert not worker.receipts and not host.authorized_phases
+
+
+@pytest.mark.parametrize(
     "invalid", ["missing", "unauthorized", "agent", "artifact", "oversize", "absent"]
 )
 @pytest.mark.asyncio
@@ -100,6 +177,25 @@ async def test_unsafe_or_incomplete_revision_does_not_make_a_request(
     with pytest.raises(TurnFailure, match=error):
         await worker.run_turn(host.ledger.reserve(host.binding, 0), turn_index=0)
     assert worker.provider.request_count == 0
+
+
+@pytest.mark.asyncio
+async def test_context_still_authorizes_thread_history_outside_the_preview(
+    week03_host: FakeTurnHost,
+):
+    host = week03_host
+    initial = host.refs[0]
+    host.messages[initial] = host.messages[initial].model_copy(
+        update={"recipient_ids": (demo_id("agent", 999),)}
+    )
+    for _ in range(8):
+        host.add_correction("Keep previous checks in place.")
+    worker = coder(host, (read_response(),))
+
+    with pytest.raises(TurnFailure, match="message_scope_mismatch"):
+        await worker.run_turn(host.ledger.reserve(host.binding, 0), turn_index=0)
+
+    assert worker.provider.request_count == 0 and not worker.receipts
 
 
 @pytest.mark.asyncio

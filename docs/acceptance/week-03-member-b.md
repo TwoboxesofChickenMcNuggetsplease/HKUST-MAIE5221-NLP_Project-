@@ -35,8 +35,9 @@ fixtures, contracts, policy, migrations, and existing CLI are unchanged.
 - `load_thread_inputs` returns the current revision and selected authorized
   messages, including each pending correction after the given receipt cursor.
   Keep the original assignment binding on restart and restore its turn history.
-  The runner does not truncate new corrections silently: the v1 limits support
-  up to eight pending messages of 512 characters each within the context budget.
+  The runner does not truncate new corrections silently. The count limit is eight
+  pending messages of up to 512 characters each. The whole required projection
+  must also fit the encoded context and Action prompt budgets.
 - Before any request, the host must persist and verify admission and a reservation
   on the original root ledger. The request/result callback validates current
   authority, candidate release, input revision and retry lineage; verify again
@@ -118,3 +119,51 @@ python scripts/check_week02_b_baseline.py --sync-record docs/acceptance/week-03-
 
 Real Docker, Chrome, live providers, and GitHub CI on the updated branch were
 not run in this local follow-up.
+
+## PR #22 follow-up: correction encoding and note receipts (2026-11-23)
+
+The [follow-up review of `d021d82`][pr22-follow-up] against `develop` at `a6ce2a6`
+raised a remaining RFT-07 issue and a separate RFT-08 evidence request.
+
+- **RFT-07:** The Week 3 path now serializes the inner context JSON using UTF-8
+  before measuring the existing 12,000-byte context cap. Three consecutive
+  confirmed corrections of 512 CJK characters each, without a note store,
+  produced a 6,165-byte context and a 27,924-byte Action prompt. One fake request
+  included all three bodies, and the receipt recorded all three source hashes
+  and the final revision. The frozen Week 2 projector and Action are unchanged.
+  The Action's separate 32,768-byte prompt cap still applies: six such messages
+  fit the context but exceeded the full prompt (`prompt_limit_exceeded`), and
+  eight exceeded the context (`context_limit_exceeded`). Neither rejection sent
+  a request, advanced the receipt history, or silently dropped a correction.
+- **RFT-08:** The stored note snapshot version and hash still identify the full
+  authorized snapshot. `TurnReceipt.included_notes` now records only the IDs
+  and versions present in the attempted request. An empty list means the request
+  contained no note entries; null means no request was attempted or the receipt
+  predates this evidence. Optional notes are omitted whole and in stable order
+  when necessary to fit **both** byte budgets, including when even the note
+  envelope cannot fit. SQLite history and snapshot hashes are unchanged.
+- **Earlier review:** The note-overflow regressions still require the next
+  turn to succeed with all required data, and all three integration fixtures
+  remain registered. These checks do not change RFT-06 review or rework rules.
+
+Local Windows/Python 3.11.15 evidence is under
+`.macp/week-03-member-b/pr22-follow-up-20261123/`. Verification was offline with
+package-index access disabled.
+
+| Check | Observed result | Local evidence |
+| --- | --- | --- |
+| Regressions before the fix | 2 passed and 9 failed, including both CJK correction reproductions and the missing note receipt evidence. The ASCII correction control and oversized-context rejection already passed. | `before.log`, `before.xml` |
+| Initial UTF-8 projection | 46 passed and 3 failed at the frozen Action prompt cap. The final implementation preflights that cap as well as the context cap, dropping only optional notes. | `focused-first-pass.log`, `focused-first-pass.xml` |
+| Exact reproduction and byte-limit diagnostics | One request and three acknowledgements for the three-message case. No requests or receipts for the six- and eight-message cases. | `context-sizes.log` |
+| Focused Week 3 suites | 51 passed in 4.30 seconds. | `focused.log`, `focused.xml` |
+| Full offline suite | 2,163 passed, 17 skipped, and 46 deselected in 842.87 seconds, with no failures. Four JUnit property warnings were retained. | `full.log`, `full.xml` |
+| Team integration | 14 passed in 4.21 seconds. | `team.log`, `team.xml` |
+| Frozen context, Action, and single-turn runner | 104 tests passed in 1.74 seconds. | `week02.log`, `week02.xml` |
+| Static and pinned baseline checks | Ruff, English text, distribution configuration checks, and `git diff --check` passed. The cumulative sync check verified all 503 original files and frozen v1 files. | `static.log` |
+| Fixture registration | `sandbox_executor`, `labelled_containers`, and `week03_host` were available. | `fixtures.log` |
+
+The offline adapter checks do not establish production host admission or final
+acceptance of RFT-06/07/08. Real Docker, Chrome, DeepSeek/HKGAI, and GitHub CI
+were not run for these local changes.
+
+[pr22-follow-up]: https://github.com/TwoboxesofChickenMcNuggetsplease/HKUST-MAIE5221-NLP_Project-/pull/22#issuecomment-7082777647

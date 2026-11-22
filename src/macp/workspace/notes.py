@@ -16,6 +16,7 @@ from macp.contracts.domain import (
     ContractModel,
     MessageId,
     NonNegativeInt,
+    PositiveInt,
     Sha256,
     UserId,
 )
@@ -37,6 +38,13 @@ class NoteScope(ContractModel):
         )
 
 
+class NoteReference(ContractModel):
+    """Identity of the exact note version included in a projected context."""
+
+    note_id: WorkspaceKey
+    version: PositiveInt
+
+
 class NoteEdit(ContractModel):
     """The host must authorize the exact text and human confirmation, not just an ID."""
 
@@ -46,6 +54,10 @@ class NoteEdit(ContractModel):
     confirmed_by: UserId
     source_message_id: MessageId
     text: NoteText | None  # None is an explicit withdrawal, not a deletion.
+
+    @property
+    def reference(self) -> NoteReference:
+        return NoteReference(note_id=self.note_id, version=self.expected_version + 1)
 
 
 class NoteSnapshot(ContractModel):
@@ -79,7 +91,7 @@ class NoteSnapshot(ContractModel):
             "notes": [
                 {
                     "id": note.note_id,
-                    "version": note.expected_version + 1,
+                    "version": note.reference.version,
                     "sha256": _digest(note.model_dump_json()),
                     "text": note.text,
                 }
