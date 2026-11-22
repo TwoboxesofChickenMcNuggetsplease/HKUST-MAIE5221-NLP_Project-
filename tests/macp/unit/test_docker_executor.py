@@ -320,7 +320,9 @@ class _FakeExecProcess:
 
     def wait(self, timeout: float | None = None) -> int:
         self.wait_calls += 1
-        if self.timeout and self.wait_calls == 1:
+        # A job that never finishes: every poll observes the same thing. The
+        # executor's budget, not the fake's patience, decides when it stops.
+        if self.timeout:
             self.events.append("client-wait-timeout")
             raise subprocess.TimeoutExpired("docker exec", timeout)
         self.events.append("client-wait")
@@ -332,6 +334,9 @@ class _FakeExecProcess:
     def kill(self) -> None:
         self.events.append("client-kill")
         self.returncode = -9
+        # A killed client is no longer "still running": a later wait must
+        # return, exactly as the real Popen does after SIGKILL.
+        self.timeout = False
 
 
 class _CountingBytesIO(io.BytesIO):
@@ -408,7 +413,10 @@ def test_foreground_exec_removes_container_before_client_cleanup_on_timeout(
 
     executor._remove = remove  # type: ignore[method-assign]
     result = executor._execute(
-        "macp-0123456789ab", _request(), SandboxLimits(), _future_deadline()
+        "macp-0123456789ab",
+        _request(),
+        SandboxLimits(timeout_seconds=0.05),
+        _future_deadline(),
     )
 
     assert result.timed_out is True
@@ -437,7 +445,9 @@ def test_stream_read_failure_keeps_the_run_outcome_classification(
     executor._start = lambda *args: None  # type: ignore[method-assign]
     executor._remove = lambda name: True  # type: ignore[method-assign]
 
-    result = executor.run(_request())
+    result = executor.run(
+        _request(limits=SandboxLimits(timeout_seconds=0.05))
+    )
 
     assert result.ok is False
     assert result.error_code == (

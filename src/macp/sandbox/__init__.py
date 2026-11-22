@@ -1,10 +1,19 @@
-"""Sandbox isolation primitives: path policy and Docker execution.
+"""Sandbox isolation primitives: path policy, cancellation, Docker execution.
 
 Importing this package performs no I/O and starts no container. The path
-policy is deterministic and safe to unit test without Docker; the executor
-only calls the daemon when :meth:`DockerExecutor.run` is invoked.
+policy and the cancellation token are deterministic and safe to unit test
+without Docker; the executor only calls the daemon when
+:meth:`DockerExecutor.run` is invoked.
 """
 
+from macp.sandbox.cancel import (
+    CancellationToken,
+    CancelToken,
+    NullToken,
+    cancellation_scope,
+    current_token,
+    is_cancelled,
+)
 from macp.sandbox.docker import (
     DockerAvailability,
     DockerExecutor,
@@ -21,12 +30,18 @@ from macp.sandbox.policy import (
 
 __all__ = [
     "MAX_WORKSPACE_PATH_LENGTH",
+    "CancelToken",
+    "CancellationToken",
     "DockerAvailability",
     "DockerExecutor",
+    "NullToken",
     "SandboxLimits",
     "SandboxRequest",
     "SandboxRunResult",
     "SandboxSecurityError",
+    "cancellation_scope",
+    "current_token",
+    "is_cancelled",
     "probe_docker",
     "validate_workspace_path",
 ]
