@@ -88,35 +88,38 @@ slow prerequisite runs. Step 8 refuses before any effect.
 ### 3.3 Python tool
 
 * Requires `python.run` authority and a usable executor.
-* Snapshots the workspace (symlinks skipped, total bounded by `workspace_mb`).
+* Stages only the authorized script as input (bounded by `workspace_mb`).
 * Command is an argv vector; the container runs `python -I -B /workspace/<path>`.
-* Exported artifacts are re-validated and written back with the same
-  `O_NOFOLLOW` path.
+* Executor output is snapshotted and scope-checked against declared artifact
+  paths. The broker re-checks live authority at publication, then the workspace
+  commits the validated artifact batch atomically.
 * Artifact ids are deterministic: `artifact_` plus the first 32 hex digits of
   SHA-256 over path and content.
 
 ### 3.4 Executor lifecycle
 
 ```
-probe -> create -> start -> exec -i (stdin) -> release gate -> wait(status)
-      -> status -> collect streams -> export -> release gate -> rm -f
+probe -> create idle container -> start -> exec -i (stage input)
+      -> foreground docker exec (bounded host stream readers)
+      -> export declared artifacts -> rm -f
 ```
 
 The order is not cosmetic; two earlier attempts failed in a real runtime
 because of it.
 
 * **create**: named `macp-<12 hex>`, label `macp.sandbox=1`.
+  The container's idle `sleep infinity` process keeps its tmpfs mounts alive
+  between input staging and the foreground execution.
 * **flags**: `--read-only`, `--init`, `--cap-drop=ALL`,
   `--security-opt=no-new-privileges`, `--network=none`,
   `--user=65534:65534`, `--pids-limit=128`, `--cpus=1.0`,
   `--memory=512m`, `--memory-swap=512m`,
   `--tmpfs=/workspace:rw,size=64m,mode=0700,uid/gid=65534,nosuid,nodev,noexec`,
   `--tmpfs=/tmp:rw,size=16m,mode=1777,nosuid,nodev,noexec`,
-  `--tmpfs=/run:rw,size=64k,mode=0700,uid/gid=65534,nosuid,nodev,noexec`,
   `--log-driver=local --log-opt=max-size=1m --log-opt=max-file=1 --log-opt=compress=false`.
 * **why staging happens after start**: the writable `tmpfs` only exists while
-  the container runs. The entry process waits for `/run/.macp.ready` before it
-  executes the command, which gives the host a window to write the input.
+  the container runs. The idle process keeps it mounted while the host stages
+  the authorized script.
 * **why `exec` and not `cp`**: `docker cp` resolves a container path on the
   daemon side against the container root filesystem, where a `tmpfs` mount does
   not appear, so it reads and writes the wrong filesystem — it reports "no such
@@ -124,25 +127,20 @@ because of it.
   `docker exec` runs in the container's mount namespace and sees the same tmpfs
   the job sees. Staging is `sh -c 'umask 077; mkdir -p -- "$1" && cat > "$2"'`
   with the bytes on stdin and the path as an argv element, never as shell text.
-* **why collect before teardown**: `/tmp` and `/workspace` are tmpfs mounts and
-  disappear when the container stops. The entry process records the exit status
-  in `/run/.macp.status` and then holds the container open until the host has
-  read both streams and the exported artifacts, so collection always happens
-  against a live container.
-* **streams**: the gate runs the argv with `>/tmp/.macp.out 2>/tmp/.macp.err`,
-  separated and bounded by the 16 MiB `/tmp` tmpfs. The command is passed as
-  argv, never interpolated. Output within the buffer is truncated to
-  `max_output_chars` and the job still succeeds; output beyond it is stopped by
-  the filesystem, so the job fails with its own exit status while the captured
-  prefix is still returned.
-* **control plane**: the gate's ready/done/status files live on a separate
-  64 KiB tmpfs at `/run`, not in `/tmp`. Sharing the output budget let a 20 MiB
-  flood fill the buffer, fail the status write, and report the run as
-  `SANDBOX_WAIT_FAILED` with no output — an infrastructure error invented by a
-  chatty program, and the only evidence discarded with it.
-* **timeout**: a timeout in *any* step — create, copy, start, or wait — is
+* **streams and status**: the workload runs as a foreground `docker exec` with
+  its stdout and stderr drained concurrently into bounded host buffers. Docker's
+  exec exit status is authoritative; the job cannot forge it through a shared
+  status file. Streams are retained up to the output cap while readers continue
+  draining, so a full buffer cannot block the job.
+* **why collect before teardown**: `/workspace` is tmpfs and disappears when
+  the container stops, so declared artifacts are exported after normal
+  completion but before teardown. Stream bytes have already been captured by
+  the host readers.
+* **timeout**: a timeout in *any* step — create, copy, start, or foreground run — is
   reported as `SANDBOX_TIMEOUT` with `timed_out=True`. Losing that flag made a
-  hung daemon indistinguishable from a crashed command.
+  hung daemon indistinguishable from a crashed command. When execution itself
+  times out, the host force-removes the container before joining readers or
+  performing other diagnostics; no artifacts are published.
 * **cleanup**: `docker rm -f` is attempted whenever a create was attempted, not
   only when it succeeded, because a client timeout can leave a container the
   daemon already made. Teardown is reconciled by the name we assigned: if `rm`
@@ -388,20 +386,17 @@ broker and the executor — the path a model actually takes — not through mock
 | Look for `/var/run/docker.sock` or `/Users` | Both absent |
 | Open a TCP connection | Refused |
 
-**One more defect, found by that sweep.** A 20 MiB stdout flood filled the
-16 MiB `/tmp`, so the *status* write failed too: the run came back as
-`SANDBOX_WAIT_FAILED` with empty output. A chatty program could turn its own
-misbehaviour into an apparent infrastructure error, and the only evidence went
-with the message.
+**Superseded collector design.** An earlier gate-based implementation wrote
+streams to `/tmp` and recorded status in a separate `/run` tmpfs. A 20 MiB
+stdout flood filled `/tmp` and exposed why output and control state should not
+share an untrusted filesystem budget. That gate/status design was subsequently
+removed: the current foreground `docker exec` supplies the exit status directly
+and streams stdout/stderr through bounded host-side readers. No `/run` tmpfs or
+workload-writable status file is part of the current lifecycle.
 
-| Change | Reason |
-| --- | --- |
-| Gate files (`ready`/`done`/`status`) moved to a 64 KiB tmpfs at `/run` | Control state must not share a budget with untrusted output |
-| A failed status read no longer aborts the run | The streams are still evidence; the result reports `SANDBOX_WAIT_FAILED` *and* the captured output |
-
-Measured boundary after the fix: 15 MiB of output succeeds and is truncated to
-`max_output_chars`; 17 MiB and 20 MiB fail with the interpreter's exit status
-while the 4000-character prefix is still returned and the status is readable.
+The host readers retain at most `max_output_chars` worth of output per stream
+while continuing to drain the pipes. A large-output regression checks that the
+retained prefix is bounded without making a captured status file authoritative.
 
 **Requirement trace for week 2, C** (the card in
 `docs/team_execution_and_acceptance.md`):
@@ -479,32 +474,59 @@ replaced by `_read_file` when the transfer channel moved to `exec`.
 | Separate stdout/stderr, exit code, duration, timeout, artifact ids | Met | executor and `ToolResult`; `test_week2_boundaries.py` |
 | Refuse when controls are missing; no host fallback | Met | `TOOL_UNAVAILABLE`, `SANDBOX_UNAVAILABLE` |
 
+### 5.1 PR #17 follow-up (2026-11-22)
+
+The changes below address the follow-up findings on the previously merged
+`C` -> `develop` PR. The historical counts and Docker observations in §§4.4-4.5
+describe the earlier implementation and are not fresh evidence for these
+changes.
+
+| Finding | Change | Offline regression |
+| --- | --- | --- |
+| Workload could continue after its deadline; status came from a file writable by the job | Run the workload as foreground `docker exec`; use Docker's exec exit status. On timeout, force-remove the container before joining output readers or collecting artifacts. | `test_docker_executor.py`; delayed-reader case in `test_workspace_isolation.py` |
+| Stream collection failure could replace a known timeout | Preserve timeout as the primary outcome; stream failures after normal completion return `SANDBOX_TRANSFER_FAILED`. | `test_docker_executor.py::test_stream_read_failure_keeps_the_run_outcome_classification` |
+| Typed `Grant` resource IDs did not match path-based tool parameters | Resolve workspace paths through host-owned `ResourceBinding` resolvers before typed-grant checks. | `test_pr17_followup.py::test_typed_grant_resolves_workspace_path_to_host_resource_id` |
+| Python executor received files beyond the granted input | Stage only the requested script and snapshot executor artifacts against declared output paths. | `test_pr17_followup.py` |
+| Authority could change during execution before write-back | Defer publication to the broker; re-read grant and generation, check deadline/cancellation, and commit under the shared publication lock. | `test_pr17_followup.py`, `test_week2_scope_and_fence.py` |
+| A later invalid artifact could leave earlier output overwritten | Preflight the full batch and rollback installed outputs on commit failure; reject ancestor/descendant destination conflicts. | `test_pr17_followup.py` |
+
+Fresh verification on this Windows host:
+
+```text
+tests/macp/unit: 1138 passed, 11 skipped
+PR17/Docker/scope focus: 73 passed
+week-2 boundary focus: 19 passed, 2 skipped
+ruff: passed
+git diff --check: passed
+```
+
+The 14 real-Docker integration cases were **not run**: the Docker daemon's
+Windows named pipe was unavailable. In particular, the delayed-reader container
+removal regression is checked in but has not been observed against a live
+daemon on this host.
+
 ## 6. Not run and known limits
 
-* **Real container isolation — not run.** Daemon unavailable; image not built.
-  Every `-m sandbox` check is unexecuted, not passing.
-  *Superseded 2026-11-21: the daemon and image were provided on this host, the
-  suite ran, and all ten checks passed — see §4.4. The item is kept because it
-  was true at hand-over.*
+* **Real container isolation — not re-run after the PR #17 follow-up.** On
+  2026-11-22 the daemon's Windows named pipe was unavailable, so all 14 current
+  `-m sandbox` cases were skipped, not passed. A prior lifecycle passed ten
+  checks on 2026-11-21; that historical result does not verify the foreground
+  exec changes in §5.1.
 * **Digest pinning — not done.** The image tag is `macp-sandbox:week2`; the
   digest must be recorded when it is first built.
 * **Durable artifact storage — not done.** Exported bytes are written back to
   the private workspace; storing them as immutable artifacts is the shared
   store's job.
 * **Deadline is admission, not interruption for host handlers.** A handler
-  already running is not killed by the broker. The container path is different:
-  the wait step is bounded and a timeout kills the container.
-* **Docker lifecycle changed after the runtime review and has not been re-run
-  on this host.** The unit suite pins the order and the failure classification;
-  the acceptance claim still depends on the reviewer's environment.
-  *Superseded 2026-11-21: the cycle was re-run here after the transfer channel
-  changed, and the ten checks passed — see §4.4.*
+  already running is not killed by the broker. The Docker workload is a
+  foreground exec and timeout force-removes its container before local reader
+  cleanup; the regression is implemented but live-daemon verification is
+  pending.
 * **Windows junction behaviour** is not exercised by the sandbox suite; the
   path policy rejects escapes lexically on every platform.
-* **Output beyond the 16 MiB buffer fails the job.** The prefix is returned and
-  the status is readable, but a program that writes more than the buffer is
-  reported as failed rather than silently truncated to success. Raising the
-  buffer moves the boundary; it does not remove it.
+* **Output is drained into bounded host buffers.** Each stream retains at most
+  the configured character cap while the reader continues draining. A large
+  output stream does not by itself change the workload's exit status.
 * **A symlinked artifact is followed inside the container.** If a job declares
   `out.txt` and makes it a link to a path in its own container, the exported
   bytes are that target's. Nothing on the host is reachable this way — the link

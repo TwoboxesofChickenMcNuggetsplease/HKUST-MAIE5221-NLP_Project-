@@ -17,7 +17,7 @@ is started, and no credentials are read. Wiring happens explicitly in the
 runtime composition root.
 """
 
-from macp.tools.broker import ToolBroker, ToolErrorCode
+from macp.tools.broker import PublicationCandidate, ToolBroker, ToolErrorCode
 from macp.tools.file_tools import register_file_tools
 from macp.tools.python_tool import register_python_tool
 from macp.tools.registry import (
@@ -33,6 +33,7 @@ __all__ = [
     "MAX_SAFE_SUMMARY_CHARS",
     "MAX_STREAM_CHARS",
     "PrivateWorkspace",
+    "PublicationCandidate",
     "RegisteredTool",
     "ToolBroker",
     "ToolDefinition",

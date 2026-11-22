@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import os
 import subprocess
+import threading
 from collections.abc import Iterator
 from pathlib import Path
 
@@ -128,11 +129,106 @@ def test_workspace_quota_is_enforced(executor: DockerExecutor) -> None:
 
 
 def test_timeout_kills_the_container(executor: DockerExecutor) -> None:
-    result = _run(executor, "import time; time.sleep(30)", timeout=1.0)
+    script = (
+        "import signal, subprocess, sys, time\n"
+        "subprocess.Popen([sys.executable, '-c', "
+        "'import signal,time; signal.signal(signal.SIGTERM, signal.SIG_IGN); "
+        "time.sleep(30)'])\n"
+        "time.sleep(30)\n"
+    )
+    before = _labelled_containers()
+
+    result = _run(executor, script, timeout=1.0)
+
+    after = _labelled_containers()
 
     assert result.ok is False
     assert result.timed_out is True
     assert result.error_code == "SANDBOX_TIMEOUT"
+    assert len(after) <= len(before)
+
+
+def test_timeout_preserves_live_output_and_stops_workload(
+    executor: DockerExecutor,
+) -> None:
+    """Retain live bounded output while stopping the command at its deadline."""
+
+    script = (
+        "import time\n"
+        "print('started', flush=True)\n"
+        "time.sleep(5)\n"
+        "print('finished', flush=True)\n"
+    )
+    result = _run(executor, script, timeout=2.0)
+
+    assert result.error_code == "SANDBOX_TIMEOUT"
+    assert result.timed_out is True
+    assert "started" in result.stdout
+    assert "finished" not in result.stdout
+
+
+def test_timeout_removes_container_before_waiting_for_output_readers(
+    executor: DockerExecutor, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Daemon cleanup must precede joining slow local pipe readers."""
+
+    readers_started = threading.Event()
+    release_readers = threading.Event()
+    container_removed = threading.Event()
+    removal_results: list[bool] = []
+    results: list[SandboxRunResult] = []
+    failures: list[Exception] = []
+    original_drain = DockerExecutor._drain_output
+    original_remove = executor._remove
+
+    def delayed_drain(pipe, retained, byte_cap, read_errors) -> None:
+        readers_started.set()
+        release_readers.wait()
+        original_drain(pipe, retained, byte_cap, read_errors)
+
+    def observe_remove(name: str) -> bool:
+        try:
+            removed = original_remove(name)
+            inspected = subprocess.run(
+                ["docker", "inspect", name],
+                capture_output=True,
+                check=False,
+                timeout=5,
+            )
+            removal_results.append(removed and inspected.returncode != 0)
+            return removed
+        finally:
+            container_removed.set()
+
+    monkeypatch.setattr(
+        DockerExecutor, "_drain_output", staticmethod(delayed_drain)
+    )
+    monkeypatch.setattr(executor, "_remove", observe_remove)
+
+    def run() -> None:
+        try:
+            results.append(
+                _run(executor, "import time; time.sleep(30)", timeout=1.0)
+            )
+        except Exception as exc:  # noqa: BLE001  # pragma: no cover - relay to test thread
+            failures.append(exc)
+
+    worker = threading.Thread(target=run)
+    worker.start()
+    try:
+        assert readers_started.wait(timeout=10)
+        assert container_removed.wait(timeout=15)
+        assert removal_results == [True]
+        assert release_readers.is_set() is False
+    finally:
+        release_readers.set()
+        worker.join(timeout=15)
+
+    assert not worker.is_alive()
+    assert failures == []
+    assert len(results) == 1
+    assert results[0].error_code == "SANDBOX_TIMEOUT"
+    assert results[0].timed_out is True
 
 
 def test_container_is_removed_after_the_run(executor: DockerExecutor) -> None:
@@ -178,24 +274,18 @@ def test_stdout_and_stderr_are_captured_separately(
     assert "to-stderr" in result.stderr
 
 
-def test_output_that_exhausts_the_buffer_still_reports_a_status(
+def test_large_stdout_is_bounded_without_changing_exit_status(
     executor: DockerExecutor,
 ) -> None:
-    """The status file must not live on the tmpfs the output fills.
-
-    A 20 MiB flood fills the 16 MiB ``/tmp``. Before the control plane had its
-    own mount, the status write failed too: the run came back as
-    ``SANDBOX_WAIT_FAILED`` with empty output, which is indistinguishable from a
-    daemon failure and throws away the evidence the job produced.
-    """
+    """A large stream is drained but only its bounded prefix is retained."""
 
     script = "import sys\nsys.stdout.write('a' * (20 * 1024 * 1024))\n"
 
     result = _run(executor, script, timeout=60.0)
 
-    assert result.error_code != "SANDBOX_WAIT_FAILED"
-    assert result.exit_code is not None
-    assert result.ok is False
+    assert result.ok is True
+    assert result.exit_code == 0
+    assert result.error_code is None
     assert result.stdout.startswith("a")
     assert len(result.stdout) <= 4000
 

@@ -394,12 +394,12 @@ Model-generated code is treated as **untrusted and potentially adversarial**. It
 | CPU / memory / PID caps | Container | Implemented, not run | `--cpus`, `--memory`, `--pids-limit` in `_resource_flags` |
 | Network disabled | Container | Implemented, not run | `--network=none` |
 | Capability drop | Container | Implemented, not run | `--cap-drop=ALL`, `--security-opt=no-new-privileges` |
-| Timeout + kill | Launcher | Implemented, not run | `_wait` kills on deadline; `test_week2_boundaries.py` |
+| Timeout + container stop | Launcher | Implemented, not run | Foreground exec timeout force-removes container before stream-reader cleanup; `test_docker_executor.py` |
 | Artifact export validation | Launcher | Implemented | `_export`, `_read_file`; Section 3.5 |
-| Staging after start (tmpfs mounted) | Launcher | Implemented, not run | gate script; `test_docker_executor.py` order case |
-| Collection before teardown | Launcher | Implemented, not run | `test_docker_executor.py` order case |
+| Staging after start (tmpfs mounted) | Launcher | Implemented, not run | Idle container; `test_docker_executor.py` order case |
+| Artifact collection before teardown | Launcher | Implemented, not run | Normal completion exports before removal; `test_docker_executor.py` order case |
 | Transfer failure is not empty output | Launcher | Implemented | `test_docker_executor.py` |
-| Timeout flag for every step | Launcher | Implemented | `test_docker_executor.py` (create/copy/start/wait) |
+| Timeout flag for every step | Launcher | Implemented | `test_docker_executor.py` (create/copy/start/run) |
 | Teardown reconciled by container name | Launcher | Implemented | `test_docker_executor.py` (absent, ambiguous) |
 | Bounded read of an exported file | Launcher | Implemented | `_read_file` (100 KB artifact capped, `ARTIFACT_REJECTED` one byte over) |
 | Transfer runs inside the container mount namespace | Launcher | Implemented | `test_docker_executor.py` (`exec`, not `cp`: `cp` reads the rootfs and misses the tmpfs) |
@@ -418,14 +418,20 @@ Model-generated code is treated as **untrusted and potentially adversarial**. It
 | Cleanup failure is not success | Python tool | Implemented | `test_week2_boundaries.py` (`SANDBOX_CLEANUP_FAILED`) |
 | Lone surrogate in file content | File tool | Implemented | `test_week2_boundaries.py` (`INVALID_CONTENT`) |
 | Input staged per file, no archive buffer | Launcher | Implemented | `_staging_plan` + `exec -i` (`umask 077`); every name validated before the first write |
-| Control status survives a full output buffer | Launcher | Implemented | `--tmpfs=/run` (64 KiB) holds `ready`/`done`/`status`; `test_workspace_isolation.py` (20 MiB flood) |
+| Exit status is independent of workload identity | Launcher | Implemented, not run | Foreground `docker exec` status; no workload-writable status file; `test_docker_executor.py` |
+| Timeout stops workload before diagnostics | Launcher | Implemented, not run | Immediate forced container removal; `test_docker_executor.py` |
+| Typed grant paths resolve to host ResourceIds | Broker | Implemented | `test_pr17_followup.py` |
+| Live grant, generation, cancellation, and deadline gate publication | Broker | Implemented | `test_pr17_followup.py`, `test_week2_scope_and_fence.py` |
+| Only declared script input is staged and only declared outputs publish | Python tool | Implemented | `test_pr17_followup.py` |
 
 The launcher and container rows marked *not run* describe the state before a
 daemon was available on the acceptance host. On 2026-11-21 the image was built
 and the `sandbox` suite ran against Docker 29.8.0: all ten checks passed —
 non-root identity, read-only root, disabled network, the tmpfs quota, the
 timeout kill, cleanup, artifact export, and stream separation (week-2 record,
-§4.4). One host is not a matrix; the Linux and Windows runners still owe their
+§4.4). This result predates the 2026-11-22 foreground-exec timeout changes;
+those changes are covered by offline regressions but still need a live daemon
+run. One host is not a matrix; the Linux and Windows runners still owe their
 own confirmation.
 
 ### 5.5 Explicit non-goals for week 1
