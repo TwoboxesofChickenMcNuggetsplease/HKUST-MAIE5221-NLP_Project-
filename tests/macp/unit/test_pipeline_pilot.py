@@ -553,6 +553,44 @@ def test_root_check_cannot_accept_an_earlier_rework_candidate(config):
         report_with(config, trial.model_copy(update={"run": run}))
 
 
+@pytest.mark.parametrize("verdict,exit_code", [("rejected", 1), ("inconclusive", None)])
+def test_accepted_report_requires_final_coder_verification(config, verdict, exit_code):
+    trial = executed(config, "coder_reviewer", rework=True)
+    payload = report_with(config, trial).model_dump(mode="json")
+    team = payload["trials"][1]
+    coder = team["run"]["attempts"][-2]
+    coder["acceptance"] = verdict
+    observed = {"ok": False, "exit_code": exit_code}
+    coder["handoff"]["checks"][0].update(observed)
+    team["pipeline"]["operations"][-2]["observation"].update(observed)
+    with pytest.raises(ValidationError, match="final coding verdict"):
+        PilotReport.model_validate_json(json.dumps(payload))
+
+    team["outcome"] = verdict
+    report = PilotReport.model_validate_json(json.dumps(payload))
+    assert report.metrics()["coder_reviewer"]["outcomes"][verdict] == 1
+
+
+@pytest.mark.parametrize("receiver,source", [(0, 1), (1, 0)])
+def test_final_checks_require_separate_coder_and_root_observations(
+    config, receiver, source
+):
+    trial = executed(config, "coder_reviewer")
+    payload = report_with(config, trial).model_dump(mode="json")
+    team = payload["trials"][1]
+    attempts = team["run"]["attempts"]
+    own = attempts[receiver]["handoff"]["checks"][0]
+    cited = attempts[source]["handoff"]["checks"][0]
+    attempts[receiver]["handoff"]["checks"] = [cited]
+    with pytest.raises(ValidationError, match="own candidate check"):
+        PilotReport.model_validate_json(json.dumps(payload))
+
+    attempts[receiver]["handoff"]["checks"].append(own)
+    report = PilotReport.model_validate_json(json.dumps(payload))
+    recorded = report.trials[1]
+    assert recorded.pipeline.root_metrics(recorded.run)["observed_tool_calls"] == 3
+
+
 def test_completed_agent_without_model_evidence_is_not_accepted(config):
     trial = executed(config, "coder_reviewer")
     run = trial.run.model_copy(update={"usage": trial.run.usage[:-1]})

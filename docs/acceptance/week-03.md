@@ -13,6 +13,65 @@ deselections. The typed failure, cancellation and event-backfill browser
 checks ran separately. The [Week 2 D record](week-02-d-verification.md)
 identifies the host, fixture, measurements and the completed original-run browser comparison.
 
+## Clean checkout and browser reproduction
+
+D commit `010721e592d344fa423c1208bd6fb867d0fd40d5` was cloned into an
+empty directory and installed into a new Python 3.11.7 environment using the
+README setup and Playwright 1.65.2. Git reported a clean checkout before
+installation. With `PYTHONPATH` cleared, the installed package resolved to
+that clone. All 62 Git blobs in B's frozen v1 list match their baseline commit.
+On disk 61 of 62 also match the manifest's raw hashes; the policy file has
+the previously recorded line-ending difference.
+
+| Check | Measured result |
+| --- | --- |
+| `python -m macp.workspace demo --provider fake` | Exit 0. Run `run_59888862be89412b88e572b8d07d12c5` reached `waiting_for_human` after one request and zero tools. |
+| Fresh `inclusive-sum` with real Docker | Work item `workitem_cb5717ae28a24ae2b2def4dde1e3066b`, run `run_2e64170478374d57ab7859c6ed0ad987`. Six scripted model requests, four tool requests, 22 events. Submission to root validation took 6.744940 s. Coder and root checks exited 0 in 2,242 and 1,117 ms. |
+| Installed workbench and CLI | All five view-module tests passed in 46.51 s with no skips. The two roles matched all 22 expected fields on this new run. Execution was `succeeded`, delivery was `in_progress`, and human acceptance was false. |
+| Published commit CI | Ubuntu and Windows base jobs passed. Both Linux Chrome checks ran. The separate Docker job had 15 passes and five failures with zero skips. Four generic fixture controls could not load their public tests; one exported artifact ID failed validation. [Workflow and artifacts](https://github.com/TwoboxesofChickenMcNuggetsplease/HKUST-MAIE5221-NLP_Project-/actions/runs/45006445343) |
+
+The first retained-state attempt on the project drive exited 1 during the
+Windows token-file permissions check. A fresh state directory in the user's
+local temp directory passed the check. The checkout and dependencies stayed
+the same. The run used no live provider or human delivery decision.
+The [22 browser comparisons](../../.macp/r23-mwrmr52y/browser/fields.md),
+[event and timing trace](../../.macp/r23-mwrmr52y/browser/host-trace.md) and
+[command results](../../.macp/r23-mwrmr52y/execution.md) are on D's machine.
+
+To reproduce from a clean checkout, complete the README development setup and
+install Chrome. Set `$image` to the ID of the reviewed local sandbox image.
+The image used here was `sha256:f72aa41caef0d837e98cd95092d8ab23bfcb0fa80bb7c414d2c7f1905d514449`.
+
+```powershell
+python -m pip install playwright==1.65.2
+python -m macp.workspace demo --provider fake
+$state = Join-Path $env:TEMP ("macp-check-" + [guid]::NewGuid().ToString("N"))
+$evidence = New-Item -ItemType Directory -Path (Join-Path '.macp' ([guid]::NewGuid().ToString("N"))) -Force
+$env:MACP_RETAINED_DEMO = Join-Path $evidence.FullName 'repair.txt'
+python -m macp.workspace demo --provider fake --fixture inclusive-sum --image $image --retain-state $state |
+    Out-File -Encoding utf8 $env:MACP_RETAINED_DEMO
+if ($LASTEXITCODE -ne 0) { throw 'The Docker repair did not pass.' }
+$env:MACP_WORKBENCH_E2E = '1'
+$env:MACP_BROWSER_EVIDENCE = $evidence.FullName
+python -m pytest -q -o junit_family=legacy tests/macp/e2e/test_workspace_views.py --junitxml="$env:MACP_BROWSER_EVIDENCE/junit.xml"
+```
+
+### Final candidate checks in the pilot report
+
+Four report-input regressions reproduced false acceptance of a rejected or
+inconclusive final coding attempt and of a root or Coder citing only the other
+attempt's operation. The local D fix requires the final coding verdict to pass
+and the two completing attempts to cite their own observations. Supporting
+references may be shared and count once. All 36 fixed-pipeline report tests
+passed. These simulated input cases add zero executed pilot trials.
+[Regression results](../../.macp/r23-mwrmr52y/verdict-after.xml)
+
+On the D working tree based on `010721e`, `python -m pytest -q tests/macp`
+passed 2,006 cases in 596.01 s, with 16 skips and 20 deselected Docker cases.
+The D component recorder passed all 185 selected cases. Ruff and the project
+artifact checker passed. [Offline JUnit](../../.macp/r23-mwrmr52y/d-offline.xml)
+and [component receipt](../../.macp/d-evidence/d-components-10ff6385e7cb4729bc1e181739b87f70/report.md).
+
 ## November 22 runtime and release decision
 
 | Gate | Result on the integrated source | Remaining work |

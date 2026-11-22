@@ -57,6 +57,12 @@ coding checks must inspect the exact final candidate. Review is advisory; its
 prose cannot replace the independent root verdict. Proven request/token/wall
 budget exhaustion prevents acceptance, including usage from failed attempts.
 
+The final Coder must have a trusted accepted verdict. Its completing attempt
+and the completing root attempt must each cite a candidate check attributed to
+that attempt. Both handoffs may also cite the same supporting observation.
+The report counts that operation once. Rejected and inconclusive trials retain
+the observed check outcomes in the report.
+
 Failures can stop at a prefix of the planned pipeline, including the coordinator
 before any child runs. Such executions stay in the denominator without invented
 children or successful reviews. Missing usage or raw evidence does not turn a
@@ -101,9 +107,12 @@ memory or the workspace interface, and does not establish statistical significan
 
 ## Remaining external prerequisites
 
-At the November 22 branch check, A had no runnable workspace service/scheduler
-and B deferred Reviewer execution. C's implemented Docker suite passed all 12
-cases. The host still needs trustworthy execution status and artifact identifiers
-accepted by A and D. Paired trials require these interfaces, raw run evidence
-and an approved live configuration for model-performance measurements.
-Workbench and browser acceptance await the working backend.
+A's workspace and the original inclusive-sum Docker repair passed the
+[same-run browser comparison](week-02-d-verification.md#owner-host-browser-receipt).
+The published D commit `010721e` also passed both CI Chrome cases. Its generic
+Docker checks still report four missing public-test inputs and one incompatible
+export ID. B defers Reviewer execution, and A's current host offers one
+root-plus-Coder fixture. A single-agent mode and a fixed Coder-Reviewer mode
+over the same fixtures, checks and budget remain prerequisites for paired
+trials. Model-performance measurements require an approved live configuration.
+[Current release results](week-03.md)

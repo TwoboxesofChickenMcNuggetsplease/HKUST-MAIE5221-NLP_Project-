@@ -189,7 +189,7 @@ class PipelineEvidence(ContractModel):
             key = item.observation.operation_id
             if key in operations:
                 raise ValueError("A tool operation cannot be counted twice.")
-            operations[key] = item.observation
+            operations[key] = item
         if self.tool_coverage_complete:
             for attempt in run.attempts:
                 for check in (
@@ -198,7 +198,8 @@ class PipelineEvidence(ContractModel):
                     observed_check = OperationObservation.model_validate(
                         check.model_dump(exclude={"checked_snapshot"})
                     )
-                    if operations.get(check.operation_id) != observed_check:
+                    recorded = operations.get(check.operation_id)
+                    if recorded is None or recorded.observation != observed_check:
                         raise ValueError(
                             "Complete tool coverage must include every captured check."
                         )
@@ -255,6 +256,21 @@ class PipelineEvidence(ContractModel):
                 raise ValueError(
                     "Completed agent stages require observed model requests for the completing attempt."
                 )
+            if stage in final_stages and stage.role != "reviewer":
+                if (
+                    stage.role in {"coder", "single"}
+                    and attempt.acceptance != "accepted"
+                ):
+                    raise ValueError(
+                        "An accepted trial requires an accepted final coding verdict."
+                    )
+                if not any(
+                    operations[check.operation_id].attempt_id == attempt.attempt_id
+                    for check in attempt.handoff.checks
+                ):
+                    raise ValueError(
+                        "Each completing verifier must cite its own candidate check."
+                    )
             if stage.role in {"single", "coder"}:
                 if stage.output_candidate is None or not attempt.handoff.checks:
                     raise ValueError(
