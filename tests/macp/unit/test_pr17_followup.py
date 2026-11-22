@@ -217,9 +217,9 @@ def test_python_commits_the_snapshot_used_for_artifact_ids(tmp_path: Path) -> No
     )
     write_batch = workspace.write_bytes_atomic_batch
 
-    def mutate_then_write(contents: Mapping[str, bytes]) -> None:
+    def mutate_then_write(contents: Mapping[str, bytes], **kwargs) -> None:
         artifacts["out.txt"] = b"changed after validation"
-        write_batch(contents)
+        write_batch(contents, **kwargs)
 
     workspace.write_bytes_atomic_batch = mutate_then_write  # type: ignore[method-assign]
 

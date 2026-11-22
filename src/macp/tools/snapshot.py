@@ -206,7 +206,7 @@ class WorkspaceSnapshot:
         try:
             # The same strict read as capture: if the tree cannot be read in
             # full, the answer is "unreadable", never "no drift".
-            current = workspace.snapshot(strict=True)
+            current = workspace.snapshot(strict=True, consistent=True)
         except (WorkspaceError, WorkspaceQuotaError):
             return ("unreadable:<workspace>",)
 
@@ -253,7 +253,10 @@ class WorkspaceSnapshot:
         if len(self.entries) > target.limits.max_workspace_files:
             raise SnapshotError("The snapshot exceeds the target file limit.")
         if not overwrite:
-            existing = target.file_count()
+            try:
+                existing = target.file_count()
+            except WorkspaceError as exc:
+                raise SnapshotError("The target inventory cannot be verified.") from exc
             if existing:
                 raise SnapshotError(
                     f"The target workspace is not empty ({existing} files)."
@@ -284,7 +287,7 @@ def capture(workspace: PrivateWorkspace) -> WorkspaceSnapshot:
     # Strict: a candidate that silently dropped an unreadable file would
     # compare equal to itself later and look exact.
     try:
-        files = workspace.snapshot(strict=True)
+        files = workspace.snapshot(strict=True, consistent=True)
     except WorkspaceQuotaError as exc:
         raise SnapshotError("The workspace exceeds its quota.") from exc
     except WorkspaceError as exc:
@@ -368,9 +371,18 @@ def from_manifest(
         raise SnapshotError("The transported files do not match the manifest.")
 
     frozen = tuple(sorted(entries, key=lambda entry: entry.path))
+    # Validate before copying: ``bytes([1, 2, 3])`` succeeds, so converting
+    # first would let a list of integers pose as the matching file content and
+    # only be rejected (if at all) after the immutable copy existed.
+    checked: dict[str, bytes] = {}
+    for path in seen:
+        raw = files[path]
+        if not isinstance(raw, (bytes, bytearray)):
+            raise SnapshotError("The transported snapshot content must be bytes.")
+        checked[path] = bytes(raw)
     return WorkspaceSnapshot(
         entries=frozen,
-        files={path: bytes(files[path]) for path in seen},
+        files=checked,
         total_bytes=total_bytes,
         digest=digest,
     )

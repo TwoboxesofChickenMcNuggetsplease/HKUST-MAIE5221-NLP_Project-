@@ -7,6 +7,7 @@ and check that a rewrite does not double-count an existing file.
 
 from __future__ import annotations
 
+import os
 from pathlib import Path
 from typing import Any
 
@@ -202,12 +203,13 @@ def test_concurrent_writes_cannot_both_pass_the_same_quota(tmp_path: Path) -> No
     assert workspace.file_count() == 1
 
 
-def test_a_batch_and_a_single_write_share_the_same_budget(tmp_path: Path) -> None:
+def test_reopened_workspace_shares_the_budget_with_the_batch_writer(tmp_path: Path) -> None:
     workspace = _workspace(tmp_path, workspace_mb=1)
+    reopened = PrivateWorkspace(workspace.root, limits=workspace.limits)
 
     failures = _race(
         lambda: workspace.write_bytes("a.bin", b"a" * 600_000),
-        lambda: workspace.write_bytes_atomic_batch({"b.bin": b"b" * 600_000}),
+        lambda: reopened.write_bytes_atomic_batch({"b.bin": b"b" * 600_000}),
     )
 
     assert len(failures) == 1
@@ -216,3 +218,39 @@ def test_a_batch_and_a_single_write_share_the_same_budget(tmp_path: Path) -> Non
     assert workspace.file_count() == 1
     names = sorted(p.name for p in workspace.root.iterdir())
     assert names in (["a.bin"], ["b.bin"])
+
+
+@pytest.mark.parametrize("fault", ["unreadable directory", "unreadable entry", "vanished entry"])
+def test_incomplete_inventory_prevents_writes(tmp_path, monkeypatch, fault) -> None:
+    workspace = _workspace(tmp_path)
+    workspace.write_bytes("deep/old.bin", b"existing")
+    if fault == "unreadable directory":
+        scandir = os.scandir
+
+        def deny_directory(path):
+            if path == str(workspace.root / "deep"):
+                raise PermissionError("Workspace directory unavailable.")
+            return scandir(path)
+
+        monkeypatch.setattr(os, "scandir", deny_directory)
+    else:
+        lstat = Path.lstat
+
+        def deny_entry(path):
+            if path == workspace.root / "deep/old.bin":
+                error = FileNotFoundError if fault == "vanished entry" else PermissionError
+                raise error("Workspace entry unavailable.")
+            return lstat(path)
+
+        monkeypatch.setattr(Path, "lstat", deny_entry)
+
+    with pytest.raises(WorkspaceError, match="cannot be (enumerated|inspected)"):
+        workspace.usage_bytes()
+    with pytest.raises(WorkspaceError, match="cannot be (enumerated|inspected)"):
+        workspace.file_count()
+    with pytest.raises(WorkspaceError):
+        workspace.write_bytes("single.bin", b"new")
+    with pytest.raises(WorkspaceError):
+        workspace.write_bytes_atomic_batch({"batch.bin": b"new"})
+    assert not (workspace.root / "single.bin").exists()
+    assert not (workspace.root / "batch.bin").exists()

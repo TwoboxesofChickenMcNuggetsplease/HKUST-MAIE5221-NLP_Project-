@@ -11,6 +11,7 @@ from __future__ import annotations
 import json
 import os
 import sys
+import threading
 from pathlib import Path
 from typing import Any
 
@@ -351,3 +352,107 @@ def test_verify_reports_an_unreadable_tree_instead_of_no_drift(
     )
 
     assert snapshot.verify_against(source) == ("unreadable:<workspace>",)
+
+
+def test_materialize_refuses_a_target_with_an_unreadable_inventory(tmp_path, monkeypatch) -> None:
+    source = _workspace(tmp_path, "coder")
+    source.write_bytes("a.txt", b"content")
+    snapshot = capture(source)
+    target = _workspace(tmp_path, "reviewer")
+
+    def unreadable():
+        raise WorkspaceError("Target inventory unavailable.")
+
+    monkeypatch.setattr(target, "file_count", unreadable)
+    with pytest.raises(SnapshotError, match="inventory cannot be verified"):
+        snapshot.materialize(target)
+    assert list(target.root.iterdir()) == []
+
+
+def test_capture_from_another_instance_waits_for_a_batch_rollback(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The reviewer's case: capture lands between two renames, then the batch fails.
+
+    ``write_bytes_atomic_batch`` is rollback-safe but not a multi-file atomic
+    snapshot. After the first ``os.replace`` the tree holds new bytes for one
+    destination and old bytes for the other; if a later rename fails, that
+    half-applied state is rolled back. A capture taken in that window would keep
+    the uncommitted state forever, so capture must wait for the batch.
+    """
+
+    workspace = _workspace(tmp_path, "coder")
+    workspace.write_bytes("a.txt", b"old-a")
+    workspace.write_bytes("b.txt", b"old-b")
+    reopened = PrivateWorkspace(workspace.root, limits=workspace.limits)
+    half_committed = threading.Event()
+    allow_failure = threading.Event()
+    real_replace = os.replace
+
+    def replace(src, dst, *args, **kwargs):
+        source = Path(src).name
+        target = Path(dst).name
+        # Fail while installing the *second* destination, after the first has
+        # already been replaced: exactly the half-committed tree.
+        if target == "b.txt" and ".macp" in source:
+            half_committed.set()
+            assert allow_failure.wait(5)
+            raise OSError("simulated rename failure")
+        return real_replace(src, dst, *args, **kwargs)
+
+    monkeypatch.setattr(os, "replace", replace)
+
+    outcome: dict[str, object] = {}
+
+    def publish() -> None:
+        try:
+            workspace.write_bytes_atomic_batch({"a.txt": b"new-a", "b.txt": b"new-b"})
+        except Exception as exc:  # noqa: BLE001 - the test asserts the rollback
+            outcome["error"] = exc
+
+    writer = threading.Thread(target=publish, daemon=True)
+    writer.start()
+    assert half_committed.wait(5), "the batch never reached the second rename"
+
+    captured: dict[str, object] = {}
+
+    def take() -> None:
+        try:
+            captured["snapshot"] = capture(reopened)
+        except Exception as exc:  # noqa: BLE001 - reported below
+            captured["error"] = exc
+
+    reader = threading.Thread(target=take, daemon=True)
+    reader.start()
+    reader.join(0.4)
+    assert reader.is_alive(), "capture returned a half-applied tree"
+
+    allow_failure.set()
+    writer.join(5)
+    reader.join(5)
+
+    assert "error" in outcome, "the batch was expected to fail and roll back"
+    snapshot = captured.get("snapshot")
+    assert snapshot is not None, captured.get("error")
+    assert snapshot.content("a.txt") == b"old-a"
+    assert snapshot.content("b.txt") == b"old-b"
+    assert {entry.path for entry in snapshot.entries} == {"a.txt", "b.txt"}
+    assert workspace.read_bytes("a.txt") == b"old-a"
+
+
+def test_transported_content_must_be_bytes_not_an_integer_list(
+    tmp_path: Path,
+) -> None:
+    """``bytes([1, 2, 3])`` must not pose as the matching file content.
+
+    Converting before validating accepts any iterable of small integers; the
+    immutable copy then exists and the entry hash agrees, so nothing downstream
+    can tell it apart from a genuine byte string.
+    """
+
+    source = _workspace(tmp_path, "coder")
+    source.write_bytes("a.txt", b"\x01\x02\x03")
+    snapshot = capture(source)
+
+    with pytest.raises(SnapshotError):
+        from_manifest(snapshot.manifest(), {"a.txt": [1, 2, 3]})

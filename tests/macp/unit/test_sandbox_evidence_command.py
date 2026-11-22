@@ -15,7 +15,7 @@ RECORDER = runpy.run_path(str(SCRIPT))
 @pytest.mark.parametrize(
     "scenario",
     ("pass", "failure", "skip", "setup_error", "teardown_error", "missing", "zero",
-     "wrong_module", "missing_repair", "wrong_repair_module", "missing_publication"),
+     "wrong_module", "missing_repair", "wrong_repair_module", "missing_publication", "missing_fixture_cancel"),
 )
 def test_real_pytest_report_cannot_hide_incomplete_sandbox_cases(tmp_path, scenario):
     names = sorted(RECORDER["REQUIRED_CASES"])
@@ -53,6 +53,11 @@ def test_real_pytest_report_cannot_hide_incomplete_sandbox_cases(tmp_path, scena
         if scenario != "missing_publication":
             repair_tests += "def test_published_report_reference_reaches_evaluator(): pass\n"
         (tmp_path / repair_module).write_text(repair_tests, encoding="utf-8")
+        if scenario != "missing_fixture_cancel":
+            (tmp_path / "test_fixture_port.py").write_text(
+                "import pytest\npytestmark = pytest.mark.sandbox\n"
+                f"def {RECORDER['REQUIRED_FIXTURE_CANCEL_CASE']}(): pass\n", encoding="utf-8",
+            )
     report = tmp_path / "junit.xml"
     result = subprocess.run(
         [sys.executable, "-m", "pytest", "-q", "-m", "sandbox and not live", str(tmp_path), "--junitxml", str(report)],
@@ -63,6 +68,9 @@ def test_real_pytest_report_cannot_hide_incomplete_sandbox_cases(tmp_path, scena
     if scenario == "missing_publication":
         assert result.returncode == 0
         assert counts["missing_required_cases"] == ["test_published_report_reference_reaches_evaluator"]
+    if scenario == "missing_fixture_cancel":
+        assert result.returncode == 0
+        assert counts["missing_required_cases"] == [RECORDER["REQUIRED_FIXTURE_CANCEL_CASE"]]
     if scenario == "skip":
         assert counts["skipped"] == 1
     if scenario == "teardown_error":

@@ -431,6 +431,10 @@ Model-generated code is treated as **untrusted and potentially adversarial**. It
 | Quota accounting is serialised with the write | Workspace | Implemented | `test_week3_quota.py` (two concurrent races) |
 | Reviewer capture is strict about unreadable files | Snapshot | Implemented | `test_week3_snapshot.py` (capture and verify) |
 | Declared inputs need their own read grant | Python tool | Implemented, run | `test_python_inputs.py`, `test_week3_inputs.py` |
+| Reviewer capture sees only committed bytes | Workspace | Implemented | `test_week3_snapshot.py::test_capture_never_observes_a_batch_that_is_rolled_back` |
+| Artifact registration cannot precede publication | Python tool | Implemented | `test_week3_inputs.py` (order, failure, cancel, direct commit) |
+| The fixture python.exec path forwards the stop to the executor | Runtime port | Implemented | `test_fixture_port.py::test_in_flight_python_exec_cancellation_reaches_the_executor` |
+| A failed `docker ps` is not read as zero containers | Test harness | Implemented | `tests/macp/integration/conftest.py` raises |
 | Exit status is independent of workload identity | Launcher | Implemented, not run | Foreground `docker exec` status; no workload-writable status file; `test_docker_executor.py` |
 | Timeout stops workload before diagnostics | Launcher | Implemented, not run | Immediate forced container removal; `test_docker_executor.py` |
 | Typed grant paths resolve to host ResourceIds | Broker | Implemented | `test_pr17_followup.py` |

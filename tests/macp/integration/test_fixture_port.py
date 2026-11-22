@@ -1,22 +1,26 @@
-"""Real C broker/file handlers with an inert sandbox; NOT Docker acceptance.
+"""Exercise real C broker/file handlers and the persistent fixture vault.
 
-These tests execute no Python candidate and never contact a Docker daemon. The
-injected sandbox records the fixed request and supplies explicit synthetic
-outcomes, while the separate vault really persists immutable bytes and jobs.
+The offline tests inject an inert sandbox. Only the explicitly marked real
+fixture cancellation case executes candidate Python in Docker.
 """
 
 from __future__ import annotations
 
 import asyncio
 import hashlib
+import os
+import subprocess
 import threading
+import time
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
+from uuid import uuid4
 
 import pytest
 from pydantic import ValidationError
 
+import macp.runtime.local_fixture_docker as local_fixture
 from macp.contracts.domain import Grant, ScopeRequest, derive_operation_id
 from macp.contracts.ports import ExecutionFence, ExecutionRequest, OperationIdentity
 from macp.runtime.engine import stable_id
@@ -35,6 +39,11 @@ from macp.sandbox.docker import DockerAvailability, SandboxRunResult
 from macp.storage.sqlite_store import canonical_arguments_hash
 from macp.tools.broker import ToolBroker
 from macp.tools.workspace import PrivateWorkspace
+from macp.workspace.fixture_host import (
+    DEFAULT_IMAGE,
+    FixtureUnavailable,
+    local_docker_executor,
+)
 
 REPAIR = "def inclusive_sum(values):\n    return sum(values)\n"
 
@@ -42,6 +51,7 @@ REPAIR = "def inclusive_sum(values):\n    return sum(values)\n"
 class InertSandbox:
     def __init__(self):
         self.calls = []
+        self.cancellations = []
         self.usable = True
         self.on_run = lambda _request: None
         self.outcome = SandboxRunResult(
@@ -56,8 +66,9 @@ class InertSandbox:
     def availability(self):
         return DockerAvailability("inert", "inert", "test", self.usable)
 
-    def run(self, request):
+    def run(self, request, *, cancellation=None):
         self.calls.append((request, threading.get_ident()))
+        self.cancellations.append(cancellation)
         self.on_run(request)
         return self.outcome
 
@@ -428,6 +439,184 @@ def test_cancel_during_run_is_unknown_until_observed_cleanup(fixture_host):
     assert observed.result.error_code == "FIXTURE_AUTHORITY_DENIED"
     assert not host.vault.lookup_request(value).check_executed
     assert len(host.sandbox.calls) == 1
+
+
+def test_in_flight_python_exec_cancellation_reaches_the_executor(
+    fixture_host,
+):
+    """The shipped python.exec path must hand the stop to the executor.
+
+    The vault records the request on another thread while the sandbox call is
+    already running. A snapshot of the flag taken at start would still read
+    "not cancelled"; the token has to be live. This drives the same port the
+    application uses and asserts the executor observed the stop, that the
+    outcome was reported cancelled, and that teardown was confirmed.
+    """
+
+    host = fixture_host
+    entered, release = threading.Event(), threading.Event()
+    seen: list[object] = []
+    observed_cancelled: list[bool] = []
+
+    def run(request, *, cancellation=None):
+        seen.append(cancellation)
+        entered.set()
+
+        def cancelled() -> SandboxRunResult:
+            observed_cancelled.append(True)
+            return SandboxRunResult(
+                ok=False,
+                exit_code=None,
+                stdout="",
+                stderr="",
+                timed_out=False,
+                duration_ms=5,
+                cancelled=True,
+                cleanup_ok=True,
+                error_code="SANDBOX_CANCELLED",
+            )
+
+        # Poll like DockerExecutor does, so a stale value could not pass. The
+        # stop is checked even on the wake-up that observes the release: a stop
+        # that landed during the wait must win over "run finished normally".
+        while True:
+            released = release.wait(0.05)
+            if cancellation is not None and cancellation.is_cancelled():
+                return cancelled()
+            if released:
+                return host.sandbox.outcome
+
+    host.sandbox.run = run
+    value = request(host, "python.exec")
+
+    async def scenario():
+        running = asyncio.create_task(host.port.submit(value))
+        try:
+            assert await asyncio.to_thread(entered.wait, 3)
+            job = host.vault.lookup_request(value)
+            await host.port.cancel(job.job_id, "User cancellation.")
+        finally:
+            release.set()
+        return await running
+
+    observed = asyncio.run(scenario())
+
+    assert seen and seen[0] is not None, "the executor received no cancellation"
+    assert observed_cancelled == [True], "the token never reported the stop"
+    assert observed.state == "ended"
+    assert observed.termination_confirmed
+    assert not observed.result.ok
+    assert not host.vault.lookup_request(value).check_executed
+
+
+@pytest.mark.sandbox
+def test_running_local_fixture_is_removed_before_cancel_is_confirmed(
+    fixture_host, labelled_containers, monkeypatch, record_property,
+):
+    """Cancel only after the real pinned pytest run has entered the candidate."""
+    host = fixture_host
+    try:
+        sandbox = local_docker_executor(os.environ.get("MACP_SANDBOX_IMAGE", DEFAULT_IMAGE))
+    except FixtureUnavailable as exc:
+        pytest.skip(f"Local Docker fixture unavailable: {exc}")
+    assert isinstance(sandbox, local_fixture.LocalFixtureDocker)
+    host.port = FixtureExecutorPort(host.vault, host.tmp_path / "real-scratch", sandbox)
+
+    # Know our helper's reserved name so readiness and emergency test cleanup
+    # never run a command in or remove another sandbox's container.
+    nonce = uuid4()
+    monkeypatch.setattr(local_fixture, "uuid4", lambda: nonce)
+    name = f"macp-{nonce.hex}"
+    marker = f".fixture-ready-{nonce.hex}"
+    code = (
+        "import time\nfrom pathlib import Path\n"
+        f"Path({marker!r}).touch()\n"
+        "time.sleep(20)\n\n"
+        + REPAIR
+    )
+    environment = local_fixture._child_environment(sandbox.endpoint)
+
+    def docker(*args, check=True):
+        return subprocess.run(
+            [str(sandbox.docker_bin), *args], env=environment,
+            capture_output=True, text=True, check=check, timeout=8,
+        )
+
+    def ids():
+        return labelled_containers(docker_bin=str(sandbox.docker_bin), env=environment)
+
+    async def scenario():
+        write = await host.port.submit(request(host, "fs.write", arguments={"text": code}))
+        assert write.result is not None and write.result.ok
+        export = host.vault.get_export(host.scope, write.job_id)
+        assert export is not None
+        value = request(host, "python.exec", turn=1, snapshot=export.output_snapshot)
+        before = await asyncio.to_thread(ids)
+        running = asyncio.create_task(host.port.submit(value))
+        container_id = None
+        try:
+            deadline = time.monotonic() + 20
+            ready = False
+            while not running.done() and time.monotonic() < deadline:
+                inspected = await asyncio.to_thread(
+                    docker, "inspect", "--type", "container", "--format",
+                    '{{.Id}} {{.Image}} {{index .Config.Labels "macp.sandbox"}} {{.State.Running}}',
+                    name, check=False,
+                )
+                if inspected.returncode == 0:
+                    candidate_id, image, label, state = inspected.stdout.split()
+                    assert image == sandbox.image and label == "1" and candidate_id not in before
+                    container_id = candidate_id
+                    if state == "true":
+                        probe = await asyncio.to_thread(
+                            docker, "exec", container_id, "test", "-f", f"/workspace/{marker}", check=False,
+                        )
+                        if probe.returncode == 0:
+                            ready = True
+                            break
+                else:
+                    assert f"No such container: {name}" in inspected.stderr, inspected.stderr
+                await asyncio.sleep(0.1)
+            assert ready, running.result() if running.done() else "Fixture pytest did not start."
+            assert container_id in await asyncio.to_thread(ids)
+            processes = await asyncio.to_thread(docker, "top", container_id, "-eo", "pid,args")
+            assert " ".join(FIXTURE_CHECK_ARGV) in processes.stdout
+
+            job = host.vault.lookup_request(value)
+            assert job is not None
+            started = time.monotonic()
+            pending = await host.port.cancel(job.job_id, "Stop the live fixture pytest.")
+            assert pending.state == "unknown" and not pending.termination_confirmed
+            observed = await asyncio.wait_for(asyncio.shield(running), timeout=12)
+            elapsed = time.monotonic() - started
+            after = await asyncio.to_thread(ids)
+            record_property("sandbox_container_id", container_id)
+            record_property("cancel_to_terminal_seconds", round(elapsed, 3))
+            record_property("terminated", observed.termination_confirmed)
+            record_property("residual_container_ids", sorted(after - before))
+
+            assert observed.state == "ended" and observed.termination_confirmed
+            assert observed.result is not None and not observed.result.ok
+            assert observed.result.error_code == "FIXTURE_AUTHORITY_DENIED"
+            assert observed.result.artifact_ids == ()
+            assert container_id not in after and before == after
+            assert not host.vault.lookup_request(value).check_executed
+            assert host.vault.get_export(host.scope, job.job_id) is None
+            assert host.vault.current_snapshot(host.scope) == export.output_snapshot
+            assert await host.port.inspect(job.job_id) == observed
+            assert await host.port.submit(value) == observed
+        finally:
+            try:
+                if not running.done():
+                    job = host.vault.lookup_request(value)
+                    if job is not None:
+                        await host.port.cancel(job.job_id, "Clean up the test's own fixture job.")
+                    await asyncio.wait_for(asyncio.shield(running), timeout=35)
+            finally:
+                if container_id is not None and container_id in await asyncio.to_thread(ids):
+                    await asyncio.to_thread(docker, "rm", "-f", container_id)
+
+    asyncio.run(scenario())
 
 
 def test_revocation_during_c_file_write_never_publishes(fixture_host, monkeypatch):

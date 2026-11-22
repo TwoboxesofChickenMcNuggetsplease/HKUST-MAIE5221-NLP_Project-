@@ -10,10 +10,15 @@ never runs the script on the host.
 from __future__ import annotations
 
 import hashlib
+import logging
 import os
 from collections.abc import Callable, Mapping
+from dataclasses import dataclass
 from typing import Any
 
+from pydantic import TypeAdapter
+
+from macp.contracts.domain import ArtifactId
 from macp.sandbox.cancel import current_token, is_cancelled
 from macp.sandbox.docker import DockerExecutor, SandboxRequest
 from macp.sandbox.policy import SandboxLimits, SandboxSecurityError
@@ -24,6 +29,8 @@ from macp.tools.workspace import (
     PrivateWorkspace,
     WorkspaceError,
     WorkspaceQuotaError,
+    WorkspaceRollbackError,
+    WorkspaceWriteCancelled,
 )
 
 __all__ = ["register_python_tool"]
@@ -55,7 +62,26 @@ _SCHEMA = {
 }
 
 
+@dataclass(frozen=True, slots=True)
+class MintedArtifact:
+    """Identity and byte evidence for an authorised artifact destination."""
+
+    path: str
+    sha256: str
+    size: int
+    artifact_id: str
+
+
 ArtifactMinter = Callable[..., str]
+ArtifactRegistrar = Callable[[tuple[MintedArtifact, ...]], None]
+_ARTIFACT_ID = TypeAdapter(ArtifactId)
+_LOGGER = logging.getLogger(__name__)
+
+
+class _RegistrationFailed(Exception):
+    def __init__(self, *, compensated: bool) -> None:
+        super().__init__("The artifact registry rejected the batch.")
+        self.compensated = compensated
 
 
 def default_artifact_id(*, path: str, sha256: str, size: int) -> str:
@@ -199,15 +225,25 @@ def register_python_tool(
     limits: SandboxLimits | None = None,
     name: str = "python.run",
     artifact_minter: ArtifactMinter = default_artifact_id,
+    artifact_registrar: ArtifactRegistrar | None = None,
+    artifact_registration_rollback: ArtifactRegistrar | None = None,
 ) -> None:
     """Register a tool that runs one workspace script in the sandbox.
 
     Args:
-        artifact_minter: Maps an exported artifact to an ``ArtifactId``. The
-            default is deterministic; a host that keeps an artifact registry
-            passes its own so the id returned here is the id it registered.
+        artifact_minter: Pure ID calculation. IDs are validated before writing
+            any artifact, after the broker authorises publication.
+        artifact_registrar: Optional host hook called only after all bytes are
+            installed. Use an atomic registry operation where possible.
+        artifact_registration_rollback: Optional host compensation for a failed
+            registrar. Restore only the changes made by this batch, preserving
+            any pre-existing records. It must raise if it cannot confirm that.
+            Without confirmation, a registrar exception leaves registry state
+            unconfirmed even though the filesystem batch is rolled back.
     """
 
+    if artifact_registration_rollback is not None and artifact_registrar is None:
+        raise ValueError("Artifact registration rollback requires a registrar.")
     effective = limits or workspace.limits
 
     def run_python(
@@ -354,9 +390,10 @@ def register_python_tool(
                 error_code="CANCELLED",
             )
 
-        if not result.ok:
-            return _tool_result(result, artifact_ids=(), summary="Sandbox job failed.")
-
+        # An unconfirmed teardown outranks the job's own verdict: a timed-out
+        # job whose container might still be running must not look like an
+        # ordinary timeout, or the host would start replacement work beside a
+        # possible orphan. ``timed_out`` is preserved by ``_tool_result``.
         if cleanup_ok is not True:
             return _tool_result(
                 result,
@@ -364,6 +401,9 @@ def register_python_tool(
                 summary="The sandbox container could not be removed.",
                 error_code="SANDBOX_CLEANUP_FAILED",
             )
+
+        if not result.ok:
+            return _tool_result(result, artifact_ids=(), summary="Sandbox job failed.")
 
         returned, rejection = _snapshot_artifacts(
             workspace,
@@ -387,14 +427,6 @@ def register_python_tool(
                 error_code="ARTIFACT_REJECTED",
             )
 
-        artifact_ids = tuple(
-            artifact_minter(
-                path=relative,
-                sha256=hashlib.sha256(content).hexdigest(),
-                size=len(content),
-            )
-            for relative, content in returned.items()
-        )
         missing = tuple(getattr(result, "missing_artifacts", ()))
         summary = (
             f"Sandbox job completed; {len(missing)} declared artifact(s) were "
@@ -402,36 +434,94 @@ def register_python_tool(
             if missing
             else "Sandbox job completed."
         )
+        # None of these bytes or references are published by the handler.
         candidate = _tool_result(
             result,
-            artifact_ids=artifact_ids,
+            artifact_ids=(),
             summary=summary,
         )
 
         def commit() -> ToolResult:
-            # Decisive check: it runs under the broker's publication lock,
-            # immediately before the bytes change. A stop that wins here leaves
-            # the workspace untouched and returns no artifact ids.
-            if is_cancelled(current_token()):
+            token = current_token()
+
+            def cancelled() -> ToolResult:
                 return _tool_result(
-                    result,
-                    artifact_ids=(),
+                    result, artifact_ids=(), error_code="CANCELLED",
                     summary="The job was cancelled before its artifacts were published.",
-                    error_code="CANCELLED",
                 )
-            # All destinations have already been checked above.  The workspace
-            # transaction stages and atomically commits the whole mapping, so
-            # a late failure cannot leave an earlier artifact overwritten.
+
+            if is_cancelled(token):
+                return cancelled()
             try:
-                workspace.write_bytes_atomic_batch(returned)
-            except (SandboxSecurityError, WorkspaceQuotaError, WorkspaceError):
+                prepared: list[MintedArtifact] = []
+                for relative, content in returned.items():
+                    digest = hashlib.sha256(content).hexdigest()
+                    artifact_id = _ARTIFACT_ID.validate_python(artifact_minter(
+                        path=relative, sha256=digest, size=len(content),
+                    ))
+                    prepared.append(MintedArtifact(relative, digest, len(content), artifact_id))
+                minted = tuple(prepared)
+                ids = tuple(artifact.artifact_id for artifact in minted)
+                if len(set(ids)) != len(ids):
+                    raise ValueError("Artifact identifiers must be unique within a batch.")
+            except Exception:  # noqa: BLE001 - a faulty trusted minter must not publish
                 return _tool_result(
-                    result,
-                    artifact_ids=(),
-                    summary="Returned artifacts could not be published.",
-                    error_code="ARTIFACT_REJECTED",
+                    result, artifact_ids=(), error_code="ARTIFACT_ID_INVALID",
+                    summary="Artifact identifiers could not be prepared; nothing was published.",
                 )
-            return candidate
+
+            def register() -> None:
+                assert artifact_registrar is not None
+                try:
+                    artifact_registrar(minted)
+                except Exception as exc:
+                    if artifact_registration_rollback is None:
+                        raise _RegistrationFailed(compensated=False) from exc
+                    try:
+                        artifact_registration_rollback(minted)
+                    except Exception as rollback_exc:
+                        raise _RegistrationFailed(compensated=False) from rollback_exc
+                    raise _RegistrationFailed(compensated=True) from exc
+
+            def report_uncertain(code: str, message: str) -> ToolResult:
+                paths = tuple(artifact.path for artifact in minted)
+                _LOGGER.error(
+                    message,
+                    extra={"artifact_paths": paths, "candidate_artifact_ids": ids},
+                )
+                return _tool_result(
+                    result, artifact_ids=(), error_code=code,
+                    summary=f"{message} Affected paths: {', '.join(paths)}.",
+                )
+
+            try:
+                workspace.write_bytes_atomic_batch(
+                    returned, cancellation=token,
+                    after_install=register if minted and artifact_registrar is not None else None,
+                )
+            except WorkspaceWriteCancelled:
+                return cancelled()
+            except WorkspaceRollbackError:
+                return report_uncertain(
+                    "ARTIFACT_ROLLBACK_FAILED",
+                    "Workspace rollback is incomplete; reconcile the batch before retrying.",
+                )
+            except _RegistrationFailed as exc:
+                if not exc.compensated:
+                    return report_uncertain(
+                        "ARTIFACT_REGISTRATION_UNCERTAIN",
+                        "Workspace changes were rolled back; registry state is unconfirmed.",
+                    )
+                return _tool_result(
+                    result, artifact_ids=(), error_code="ARTIFACT_REGISTRATION_FAILED",
+                    summary="Registration failed; the registry and workspace were rolled back.",
+                )
+            except (SandboxSecurityError, WorkspaceError):
+                return _tool_result(
+                    result, artifact_ids=(), error_code="ARTIFACT_REJECTED",
+                    summary="Returned artifacts could not be published.",
+                )
+            return _tool_result(result, artifact_ids=ids, summary=summary)
 
         return PublicationCandidate(result=candidate, commit=commit)
 

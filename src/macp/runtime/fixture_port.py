@@ -126,6 +126,29 @@ def _clip(value: str | None, limit: int) -> str | None:
     return raw[: limit - len(marker)].decode("utf-8", errors="ignore") + marker.decode()
 
 
+class _VaultCancelToken:
+    """Live view of one job's stop flag, handed to the sandbox executor.
+
+    ``cancel()`` runs on another thread while ``run`` is already inside Docker,
+    so the executor must read the vault on every poll instead of receiving a
+    value captured at start. A job that disappeared, was cancelled, or has
+    already reached a terminal state must not keep running.
+    """
+
+    __slots__ = ("_job_id", "_vault")
+
+    def __init__(self, vault: FixtureVault, job_id: str) -> None:
+        self._vault = vault
+        self._job_id = job_id
+
+    def is_cancelled(self) -> bool:
+        job = self._vault.find_job(self._job_id)
+        return job is None or job.cancel_requested or job.state == "terminal"
+
+    def __repr__(self) -> str:
+        return f"_VaultCancelToken(job_id={self._job_id!r})"
+
+
 class FixtureExecutorPort:
     """Durable idempotent async facade; no runtime DB or model callbacks.
 
@@ -321,7 +344,12 @@ class FixtureExecutorPort:
                             limits, timeout_seconds=min(limits.timeout_seconds, left)
                         ),
                         artifact_paths=(),
-                    )
+                    ),
+                    # The vault records the stop; without this the executor
+                    # would keep polling nothing and the job would run to
+                    # completion before anyone noticed. Rejection of a late
+                    # result is not termination of a running job.
+                    cancellation=_VaultCancelToken(self.vault, job.job_id),
                 )
                 if (
                     not isinstance(observed, SandboxRunResult)

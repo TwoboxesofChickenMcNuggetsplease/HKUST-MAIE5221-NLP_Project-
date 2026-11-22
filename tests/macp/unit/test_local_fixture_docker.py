@@ -8,6 +8,7 @@ import json
 import os
 import subprocess
 import sys
+import time
 from dataclasses import asdict, replace
 from pathlib import Path
 from types import SimpleNamespace
@@ -20,12 +21,14 @@ from macp.runtime.local_fixture_docker import (
     LocalFixtureDocker,
     LocalFixtureDockerError,
 )
+from macp.sandbox.cancel import CancelToken, is_cancelled
 from macp.sandbox.docker import DockerAvailability, SandboxRequest, SandboxRunResult
 from macp.sandbox.policy import SandboxLimits
 
 IMAGE = "sha256:" + "a" * 64
 ENDPOINT = "npipe:////./pipe/dockerDesktopLinuxEngine" if os.name == "nt" else "unix:///var/run/docker.sock"
 AVAILABILITY = DockerAvailability("client", "server", "1.45", True)
+CONTAINER_ID = "b" * 64
 FIXTURE = Path(__file__).resolve().parents[2] / "data/repair_fixtures/inclusive-sum"
 
 
@@ -35,7 +38,12 @@ def forbidden(*args, **kwargs):
 
 @pytest.fixture(autouse=True)
 def no_real_execution(monkeypatch):
+    def absent(argv, **options):
+        assert argv[1:5] == ["inspect", "--type", "container", "--format"]
+        return subprocess.CompletedProcess(argv, 1, b"", b"No such container")
+
     monkeypatch.setattr(subject.subprocess, "Popen", forbidden)
+    monkeypatch.setattr(subject.subprocess, "run", absent)
     monkeypatch.setattr(subject, "DockerExecutor", forbidden)
 
 
@@ -77,9 +85,10 @@ def payload(sandbox, value=None):
 
 
 class FakeProcess:
-    def __init__(self, argv, options, *, response=None, timeout=False, returncode=0):
+    def __init__(self, argv, options, *, response=None, on_send=None, timeout=False, returncode=0):
         self.argv, self.options = argv, options
         self.response, self.timeout, self.target_returncode = response, timeout, returncode
+        self.on_send = on_send
         self.stdin = io.BytesIO()
         self.returncode = None
         self.kills, self.waits, self.calls = 0, [], []
@@ -87,6 +96,8 @@ class FakeProcess:
     def communicate(self, *, input, timeout):
         decoded = json.loads(input)
         self.calls.append((decoded, timeout))
+        if self.on_send is not None:
+            self.on_send(Path(self.argv[5]))
         if self.timeout:
             raise subprocess.TimeoutExpired(self.argv, timeout)
         output = (
@@ -245,6 +256,8 @@ def test_helper_is_fixed_isolated_and_endpoint_pinned(monkeypatch, sandbox):
     process = calls[0]
     assert process.argv[:4] == [sys.executable, "-I", "-c", subject._BOOTSTRAP]
     assert Path(process.argv[4]) == Path(subject.__file__).resolve().parents[2]
+    stop = Path(process.argv[5])
+    assert stop.is_absolute() and stop.name == "stop" and not stop.parent.exists()
     assert process.options["shell"] is False and process.options["close_fds"] is True
     assert process.options["env"]["DOCKER_HOST"] == ENDPOINT
     assert "DOCKER_CONTEXT" not in process.options["env"]
@@ -255,6 +268,119 @@ def test_helper_is_fixed_isolated_and_endpoint_pinned(monkeypatch, sandbox):
     assert {name: base64.b64decode(content) for name, content in sent["files"].items()} == value.files
     assert process.kills == 0 and process.waits == [2] and process.stdin.closed
     assert dict(os.environ) == before
+
+
+def test_pre_cancelled_request_never_starts_a_helper(monkeypatch, sandbox):
+    calls = fake_process(monkeypatch)
+    token = CancelToken()
+    token.cancel()
+
+    result = sandbox.run(request(), cancellation=token)
+
+    assert result.cancelled and result.cleanup_ok and not result.ok
+    assert result.error_code == "SANDBOX_CANCELLED"
+    assert calls == []
+
+
+@pytest.mark.parametrize("helper_reports_cancel", [True, False])
+def test_cancellation_waits_for_child_teardown_receipt(monkeypatch, sandbox, helper_reports_cancel):
+    token = CancelToken()
+    observations = []
+    monkeypatch.setattr(subject, "_HELPER_POLL_SECONDS", 0.01)
+
+    def wait_for_stop(stop):
+        assert not stop.exists()
+        token.cancel()
+        deadline = time.monotonic() + 2
+        while not stop.exists() and time.monotonic() < deadline:
+            time.sleep(0.01)
+        assert stop.exists()
+        observations.append("stop observed")
+        # Reconciliation is not instantaneous. The parent must wait instead
+        # of killing the helper before it can send the teardown receipt.
+        time.sleep(0.10)
+        observations.append("teardown complete")
+
+    receipt = (
+        captured(ok=False, cancelled=True, error_code="SANDBOX_CANCELLED")
+        if helper_reports_cancel else captured()
+    )
+    calls = fake_process(
+        monkeypatch, on_send=wait_for_stop,
+        response=lambda sent: {"nonce": sent["nonce"], "result": subject._outcome(receipt).model_dump()},
+    )
+
+    result = sandbox.run(request(), cancellation=token)
+
+    assert observations == ["stop observed", "teardown complete"]
+    assert result.cancelled and result.cleanup_ok and not result.ok
+    assert result.error_code == "SANDBOX_CANCELLED"
+    assert len(calls) == 1 and calls[0].kills == 0
+
+
+def test_cancellation_during_receipt_read_cannot_publish_success(monkeypatch, sandbox):
+    token = CancelToken()
+    fake_process(monkeypatch)
+    read = subject._read_receipt
+
+    def cancel_after_exit(*args):
+        token.cancel()
+        return read(*args)
+
+    monkeypatch.setattr(subject, "_read_receipt", cancel_after_exit)
+    result = sandbox.run(request(), cancellation=token)
+
+    assert result.cancelled and result.cleanup_ok and not result.ok
+
+
+@pytest.mark.parametrize("failure", ["exit", "timeout"])
+def test_lost_helper_reconciles_only_verified_full_id_on_fixed_daemon(monkeypatch, sandbox, failure):
+    monkeypatch.setenv("DOCKER_CONTEXT", "unrelated")
+    processes = fake_process(monkeypatch, timeout=failure == "timeout", returncode=1)
+    docker_calls = []
+
+    def docker(argv, **options):
+        name = f"macp-{processes[0].calls[0][0]['nonce']}"
+        assert argv[0] == str(sandbox.docker_bin)
+        assert options["shell"] is False and options["timeout"] == subject._TEARDOWN_SECONDS
+        assert options["env"]["DOCKER_HOST"] == ENDPOINT
+        assert "DOCKER_CONTEXT" not in options["env"]
+        docker_calls.append(argv[1:])
+        if argv[1] == "inspect":
+            assert argv[-1] == name
+            return subprocess.CompletedProcess(
+                argv, 0, f"{CONTAINER_ID} {IMAGE} /{name} 1\n".encode("ascii"), b"",
+            )
+        assert argv[1:] == ["rm", "-f", CONTAINER_ID]
+        return subprocess.CompletedProcess(argv, 0, b"", b"")
+
+    monkeypatch.setattr(subject.subprocess, "run", docker)
+    result = sandbox.run(request())
+
+    assert result.cleanup_ok and not result.ok
+    assert result.timed_out is (failure == "timeout")
+    assert [argv[0] for argv in docker_calls] == ["inspect", "rm"]
+
+
+@pytest.mark.parametrize("mismatch", ["id", "name", "image", "label", "timeout"])
+def test_lost_helper_leaves_unverified_container_alone(monkeypatch, sandbox, mismatch):
+    fake_process(monkeypatch, returncode=1)
+    docker_calls = []
+
+    def docker(argv, **options):
+        docker_calls.append(argv[1])
+        assert argv[1] == "inspect"
+        if mismatch == "timeout":
+            raise subprocess.TimeoutExpired(argv, options["timeout"])
+        fields = {"id": CONTAINER_ID, "image": IMAGE, "name": f"/{argv[-1]}", "label": "1"}
+        fields[mismatch] = "unverified"
+        return subprocess.CompletedProcess(argv, 0, " ".join(fields.values()).encode("ascii"), b"")
+
+    monkeypatch.setattr(subject.subprocess, "run", docker)
+    result = sandbox.run(request())
+
+    assert not result.ok and not result.cleanup_ok
+    assert docker_calls == ["inspect"]
 
 
 def test_helper_timeout_is_unknown_and_never_retried(monkeypatch, sandbox):
@@ -290,6 +416,7 @@ def test_cleanup_errors_cannot_mask_unknown_outcome(monkeypatch, sandbox):
     lambda sent: {"nonce": "wrong", "result": {}}, lambda sent: {}, lambda sent: [],
     lambda sent: {"nonce": sent["nonce"], "result": {**subject._outcome(captured()).model_dump(), "ok": "true"}},
     lambda sent: {"nonce": sent["nonce"], "result": {**subject._outcome(captured()).model_dump(), "exit_code": 1}},
+    lambda sent: {"nonce": sent["nonce"], "result": {**subject._outcome(captured()).model_dump(), "cancelled": True}},
     lambda sent: {"nonce": sent["nonce"], "result": {**subject._outcome(captured()).model_dump(), "stdout": "x" * 4001}},
     lambda sent: {"nonce": sent["nonce"], "result": {**subject._outcome(captured()).model_dump(), "unexpected": True}},
 ])
@@ -306,7 +433,7 @@ def test_child_nonzero_does_not_trust_an_apparent_receipt(monkeypatch, sandbox):
     assert result.error_code == "LOCAL_FIXTURE_HELPER_FAILED" and not result.cleanup_ok
 
 
-def run_worker(monkeypatch, data, *, endpoint=ENDPOINT, extra_environment=None, result=None):
+def run_worker(monkeypatch, data, stop, *, endpoint=ENDPOINT, extra_environment=None, result=None):
     for key in list(os.environ):
         if key.upper().startswith("DOCKER_"):
             monkeypatch.delenv(key)
@@ -323,29 +450,34 @@ def run_worker(monkeypatch, data, *, endpoint=ENDPOINT, extra_environment=None, 
         def __init__(self, image, **kwargs):
             self.image, self.options = image, kwargs
 
-        def run(self, request):
-            calls.append((self.image, self.options, request))
+        def _run_named(self, request, *, name, cancellation=None):
+            calls.append((self.image, self.options, request, name, is_cancelled(cancellation)))
             return result if result is not None else captured()
 
     monkeypatch.setattr(subject, "DockerExecutor", CapturingDocker)
-    status = subject._worker_main()
+    status = subject._worker_main(stop)
     return status, json.loads(stdout.getvalue()), calls
 
 
-def test_worker_only_dispatches_pinned_files_to_c(monkeypatch, sandbox):
+@pytest.mark.parametrize("stop_requested", [False, True])
+def test_worker_only_dispatches_pinned_files_to_c(monkeypatch, sandbox, tmp_path, stop_requested):
     data = payload(sandbox)
-    status, reply, calls = run_worker(monkeypatch, data)
+    stop = tmp_path / "stop"
+    if stop_requested:
+        stop.touch()
+    status, reply, calls = run_worker(monkeypatch, data, stop)
     assert status == 0 and reply == {"nonce": data["nonce"], "result": subject._outcome(captured()).model_dump()}
     assert len(calls) == 1
-    image, options, received = calls[0]
+    image, options, received, name, cancelled = calls[0]
+    assert name == f"macp-{data['nonce']}" and cancelled is stop_requested
     assert image == IMAGE and options == {"docker_bin": str(sandbox.docker_bin), "availability": AVAILABILITY}
     assert received.command == subject._ARGV and received.files == request().files
     assert received.artifact_paths == () and received.limits.workspace_mb == 16
 
 
-def test_worker_retains_uncertain_cleanup_and_clips_streams(monkeypatch, sandbox):
+def test_worker_retains_uncertain_cleanup_and_clips_streams(monkeypatch, sandbox, tmp_path):
     result = captured(ok=False, cleanup_ok=False, stdout="x" * 9000, stderr="y" * 9000, error_code="CLEANUP_FAILED")
-    status, reply, calls = run_worker(monkeypatch, payload(sandbox), result=result)
+    status, reply, calls = run_worker(monkeypatch, payload(sandbox), tmp_path / "stop", result=result)
     assert status == 0 and len(calls) == 1
     assert reply["result"]["cleanup_ok"] is False
     assert len(reply["result"]["stdout"]) == 4000 and reply["result"]["stdout"].endswith("[truncated]")
@@ -356,8 +488,8 @@ def test_worker_retains_uncertain_cleanup_and_clips_streams(monkeypatch, sandbox
     {"endpoint": "tcp://changed:2375"}, {"extra_environment": {"DOCKER_CONTEXT": "changed"}},
     {"extra_environment": {"DOCKER_TLS_VERIFY": "1"}},
 ])
-def test_worker_refuses_nonfixed_environment_before_c(monkeypatch, sandbox, options):
-    status, reply, calls = run_worker(monkeypatch, payload(sandbox), **options)
+def test_worker_refuses_nonfixed_environment_before_c(monkeypatch, sandbox, options, tmp_path):
+    status, reply, calls = run_worker(monkeypatch, payload(sandbox), tmp_path / "stop", **options)
     assert status == 0 and calls == [] and not reply["result"]["cleanup_ok"]
 
 
@@ -368,17 +500,17 @@ def test_worker_refuses_nonfixed_environment_before_c(monkeypatch, sandbox, opti
     lambda value: value["files"].update({CALCULATOR_PATH: "invalid%base64"}),
     lambda value: value["limits"].update({"network_enabled": True}),
 ])
-def test_worker_revalidates_wire_request_before_c(monkeypatch, sandbox, alter):
+def test_worker_revalidates_wire_request_before_c(monkeypatch, sandbox, alter, tmp_path):
     data = payload(sandbox)
     alter(data)
-    status, reply, calls = run_worker(monkeypatch, data)
+    status, reply, calls = run_worker(monkeypatch, data, tmp_path / "stop")
     assert status == 0 and calls == []
     assert not reply["result"]["ok"] and not reply["result"]["cleanup_ok"]
 
 
 @pytest.mark.parametrize("raw", [b"{}", b"not-json", b"x" * (subject._MAX_INPUT + 1)])
-def test_worker_rejects_malformed_and_oversized_input(monkeypatch, raw):
-    status, reply, calls = run_worker(monkeypatch, raw)
+def test_worker_rejects_malformed_and_oversized_input(monkeypatch, raw, tmp_path):
+    status, reply, calls = run_worker(monkeypatch, raw, tmp_path / "stop")
     assert status == 0 and calls == [] and not reply["result"]["cleanup_ok"]
 
 
@@ -386,7 +518,7 @@ def test_worker_rejects_malformed_and_oversized_input(monkeypatch, raw):
     captured(artifacts={"unexpected": b"x"}), captured(missing_artifacts=("unexpected",)),
     captured(ok=True, exit_code=1), captured(stdout=b"not-text"),
 ])
-def test_worker_rejects_invalid_c_result_without_retry(monkeypatch, sandbox, result):
-    status, reply, calls = run_worker(monkeypatch, payload(sandbox), result=result)
+def test_worker_rejects_invalid_c_result_without_retry(monkeypatch, sandbox, result, tmp_path):
+    status, reply, calls = run_worker(monkeypatch, payload(sandbox), tmp_path / "stop", result=result)
     assert status == 0 and len(calls) == 1
     assert not reply["result"]["ok"] and not reply["result"]["cleanup_ok"]
