@@ -1,8 +1,5 @@
 """Shared fixtures for integration tests that need a real Docker daemon.
 
-The week-2 isolation suite keeps its own module-scoped fixture; new week-3
-suites share this one so the probe and the image check live in one place.
-
 An unexecuted check is reported as *not run*: when the daemon or the image is
 missing the fixture skips, it never silently passes.
 """
@@ -10,6 +7,7 @@ missing the fixture skips, it never silently passes.
 from __future__ import annotations
 
 import os
+import re
 import subprocess
 from collections.abc import Callable
 
@@ -31,6 +29,7 @@ def sandbox_executor() -> DockerExecutor:
         ["docker", "image", "inspect", IMAGE],
         capture_output=True,
         check=False,
+        timeout=30,
     )
     if probe.returncode != 0:
         pytest.skip(f"sandbox image {IMAGE!r} is not built")
@@ -38,20 +37,21 @@ def sandbox_executor() -> DockerExecutor:
 
 
 @pytest.fixture()
-def labelled_containers() -> Callable[[], list[str]]:
+def labelled_containers() -> Callable[..., set[str]]:
     """Reader for every container the sandbox created, running or not.
 
     Teardown is judged by the label rather than by the process a test happens
     to know about: a leaked container is exactly what a name-based check misses.
     """
 
-    def read() -> list[str]:
+    def read(*, docker_bin: str = "docker", env: dict[str, str] | None = None) -> set[str]:
         # A query that failed says nothing about the daemon. Treating empty
         # stdout as "no containers" would turn a broken check into a clean
         # result, so a non-zero status raises. Callers compare the returned
         # container IDs as sets: a count cannot tell a leak from a restart.
         completed = subprocess.run(
-            ["docker", "ps", "-aq", "--filter", "label=macp.sandbox=1"],
+            [docker_bin, "ps", "-aq", "--no-trunc", "--filter", "label=macp.sandbox=1"],
+            env=env,
             capture_output=True,
             text=True,
             check=False,
@@ -62,6 +62,9 @@ def labelled_containers() -> Callable[[], list[str]]:
                 "docker ps failed; a residual-container check cannot be "
                 f"trusted: {completed.stderr.strip()}"
             )
-        return completed.stdout.split()
+        ids = set(completed.stdout.split())
+        if any(re.fullmatch(r"[0-9a-f]{64}", item) is None for item in ids):
+            raise RuntimeError("docker ps did not return full container IDs.")
+        return ids
 
     return read

@@ -15,10 +15,8 @@ Then run:
 
 from __future__ import annotations
 
-import os
-import subprocess
 import threading
-from collections.abc import Iterator
+from collections.abc import Callable
 from pathlib import Path
 
 import pytest
@@ -27,29 +25,15 @@ from macp.sandbox.docker import (
     DockerExecutor,
     SandboxRequest,
     SandboxRunResult,
-    probe_docker,
 )
 from macp.sandbox.policy import SandboxLimits
 from macp.tools.workspace import PrivateWorkspace
 
 pytestmark = pytest.mark.sandbox
 
-IMAGE = os.environ.get("MACP_SANDBOX_IMAGE", "macp-sandbox:week2")
-
-
 @pytest.fixture(scope="module")
-def executor() -> Iterator[DockerExecutor]:
-    availability = probe_docker()
-    if not availability.usable:
-        pytest.skip(f"docker daemon unavailable: {availability.reason}")
-    probe = subprocess.run(
-        ["docker", "image", "inspect", IMAGE],
-        capture_output=True,
-        check=False,
-    )
-    if probe.returncode != 0:
-        pytest.skip(f"sandbox image {IMAGE!r} is not built")
-    yield DockerExecutor(IMAGE)
+def executor(sandbox_executor: DockerExecutor) -> DockerExecutor:
+    return sandbox_executor
 
 
 def _run(
@@ -128,7 +112,9 @@ def test_workspace_quota_is_enforced(executor: DockerExecutor) -> None:
     assert "quota" in result.stdout
 
 
-def test_timeout_kills_the_container(executor: DockerExecutor) -> None:
+def test_timeout_kills_the_container(
+    executor: DockerExecutor, labelled_containers: Callable[[], set[str]],
+) -> None:
     script = (
         "import signal, subprocess, sys, time\n"
         "subprocess.Popen([sys.executable, '-c', "
@@ -136,16 +122,17 @@ def test_timeout_kills_the_container(executor: DockerExecutor) -> None:
         "time.sleep(30)'])\n"
         "time.sleep(30)\n"
     )
-    before = _labelled_containers()
+    before = labelled_containers()
 
     result = _run(executor, script, timeout=1.0)
 
-    after = _labelled_containers()
+    after = labelled_containers()
 
     assert result.ok is False
     assert result.timed_out is True
     assert result.error_code == "SANDBOX_TIMEOUT"
-    assert len(after) <= len(before)
+    assert result.cleanup_ok is True
+    assert after == before
 
 
 def test_timeout_preserves_live_output_and_stops_workload(
@@ -168,7 +155,8 @@ def test_timeout_preserves_live_output_and_stops_workload(
 
 
 def test_timeout_removes_container_before_waiting_for_output_readers(
-    executor: DockerExecutor, monkeypatch: pytest.MonkeyPatch
+    executor: DockerExecutor, monkeypatch: pytest.MonkeyPatch,
+    labelled_containers: Callable[[], set[str]],
 ) -> None:
     """Daemon cleanup must precede joining slow local pipe readers."""
 
@@ -180,22 +168,17 @@ def test_timeout_removes_container_before_waiting_for_output_readers(
     failures: list[Exception] = []
     original_drain = DockerExecutor._drain_output
     original_remove = executor._remove
+    before = labelled_containers()
 
     def delayed_drain(pipe, retained, byte_cap, read_errors) -> None:
         readers_started.set()
         release_readers.wait()
         original_drain(pipe, retained, byte_cap, read_errors)
 
-    def observe_remove(name: str) -> bool:
+    def observe_remove(name: str, **options) -> bool:
         try:
-            removed = original_remove(name)
-            inspected = subprocess.run(
-                ["docker", "inspect", name],
-                capture_output=True,
-                check=False,
-                timeout=5,
-            )
-            removal_results.append(removed and inspected.returncode != 0)
+            removed = original_remove(name, **options)
+            removal_results.append(removed and labelled_containers() == before)
             return removed
         finally:
             container_removed.set()
@@ -231,22 +214,14 @@ def test_timeout_removes_container_before_waiting_for_output_readers(
     assert results[0].timed_out is True
 
 
-def test_container_is_removed_after_the_run(executor: DockerExecutor) -> None:
-    before = subprocess.run(
-        ["docker", "ps", "-aq", "--filter", "label=macp.sandbox=1"],
-        capture_output=True,
-        text=True,
-        check=False,
-    ).stdout.split()
-    _run(executor, "print('done')")
-    after = subprocess.run(
-        ["docker", "ps", "-aq", "--filter", "label=macp.sandbox=1"],
-        capture_output=True,
-        text=True,
-        check=False,
-    ).stdout.split()
+def test_container_is_removed_after_the_run(
+    executor: DockerExecutor, labelled_containers: Callable[[], set[str]],
+) -> None:
+    before = labelled_containers()
+    result = _run(executor, "print('done')")
 
-    assert len(after) <= len(before)
+    assert result.ok and result.cleanup_ok
+    assert labelled_containers() == before
 
 
 def test_declared_artifact_is_exported(executor: DockerExecutor) -> None:
@@ -295,18 +270,8 @@ def test_large_stdout_is_bounded_without_changing_exit_status(
 # ---------------------------------------------------------------------------
 
 
-def _labelled_containers() -> list[str]:
-    completed = subprocess.run(
-        ["docker", "ps", "-aq", "--filter", "label=macp.sandbox=1"],
-        capture_output=True,
-        text=True,
-        check=False,
-    )
-    return completed.stdout.split()
-
-
 def test_broker_stages_a_script_and_exports_artifacts(
-    executor: DockerExecutor, tmp_path: Path
+    executor: DockerExecutor, tmp_path: Path, labelled_containers: Callable[[], set[str]],
 ) -> None:
     """The end-to-end case a real tool call takes.
 
@@ -333,7 +298,7 @@ def test_broker_stages_a_script_and_exports_artifacts(
     python_tool.register_python_tool(registry, workspace, executor)
     broker = ToolBroker(registry)
 
-    before = _labelled_containers()
+    before = labelled_containers()
     result = broker.dispatch(
         "operation_" + "a" * 64,
         "python.run",
@@ -344,7 +309,7 @@ def test_broker_stages_a_script_and_exports_artifacts(
             "writable_resources": ("out.txt",),
         },
     )
-    after = _labelled_containers()
+    after = labelled_containers()
 
     assert result.ok is True, result.stderr
     assert "out-marker" in result.stdout
@@ -352,7 +317,7 @@ def test_broker_stages_a_script_and_exports_artifacts(
     assert "err-marker" in result.stderr
     assert workspace.read_bytes("out.txt") == b"artifact-body"
     assert result.artifact_ids
-    assert len(after) <= len(before)
+    assert after == before
 
 
 def test_an_artifact_over_the_cap_is_rejected_and_not_written(
@@ -397,7 +362,7 @@ def test_an_artifact_over_the_cap_is_rejected_and_not_written(
 
 
 def test_broker_timeout_reports_and_cleans_up(
-    executor: DockerExecutor, tmp_path: Path
+    executor: DockerExecutor, tmp_path: Path, labelled_containers: Callable[[], set[str]],
 ) -> None:
     """A timed-out job must report the timeout and leave no container."""
 
@@ -415,16 +380,16 @@ def test_broker_timeout_reports_and_cleans_up(
     )
     broker = ToolBroker(registry)
 
-    before = _labelled_containers()
+    before = labelled_containers()
     result = broker.dispatch(
         "operation_" + "b" * 64,
         "python.run",
         {"path": "main.py"},
         {"allowed_tools": ("python.run",), "readable_resources": ("main.py",)},
     )
-    after = _labelled_containers()
+    after = labelled_containers()
 
     assert result.ok is False
     assert result.timed_out is True
     assert result.error_code == "SANDBOX_TIMEOUT"
-    assert len(after) <= len(before)
+    assert after == before

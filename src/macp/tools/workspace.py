@@ -20,9 +20,11 @@ import os
 import stat
 import threading
 import uuid
-from collections.abc import Callable, Mapping
+from _thread import RLock
+from collections.abc import Callable, Iterator, Mapping
 from pathlib import Path
 from typing import Any
+from weakref import WeakValueDictionary
 
 from macp.sandbox.cancel import CancellationToken, is_cancelled
 from macp.sandbox.policy import (
@@ -36,6 +38,7 @@ __all__ = [
     "PrivateWorkspace",
     "WorkspaceError",
     "WorkspaceQuotaError",
+    "WorkspaceRollbackError",
     "WorkspaceWriteCancelled",
 ]
 
@@ -44,6 +47,11 @@ _MAX_LIST_ENTRIES = 1000
 #: Read chunk size. The total is bounded by the caller's limit; the chunk only
 #: keeps a single allocation small.
 _READ_CHUNK = 64 * 1024
+
+# A reviewer can reopen an existing root through a different wrapper. Keep
+# one live in-process lock per resolved root without retaining retired roots.
+_ROOT_LOCKS: WeakValueDictionary[str, RLock] = WeakValueDictionary()
+_ROOT_LOCKS_GUARD = threading.Lock()
 
 
 class WorkspaceError(Exception):
@@ -55,7 +63,7 @@ class WorkspaceError(Exception):
 
 
 class WorkspaceWriteCancelled(WorkspaceError):
-    """A stop was observed before the target file was opened for writing."""
+    """A stop was observed before any destination file was changed."""
 
 
 class WorkspaceQuotaError(WorkspaceError):
@@ -66,13 +74,16 @@ class WorkspaceQuotaError(WorkspaceError):
     """
 
 
+class WorkspaceRollbackError(WorkspaceError):
+    """A batch failed and one or more original destinations could not be restored."""
+
+
 def _serialised(method: Callable[..., None]) -> Callable[..., None]:
     """Run a write with the workspace lock held.
 
     Quota accounting is a read-modify-write over the whole tree: the check and
     the write must be one critical section, or two concurrent writers both pass
-    the same check. The lock is per workspace and re-entrant, because a batch
-    commit may call the single-file path.
+    the same check. Writers and consistent readers share the resolved root lock.
     """
 
     @functools.wraps(method)
@@ -136,12 +147,12 @@ class PrivateWorkspace:
                     raise WorkspaceError("A resource id cannot be empty.")
                 self._resource_ids[canonical] = resource
 
-        # Quota accounting is a read-modify-write over the whole tree, so the
-        # check and the write have to be one critical section per workspace.
-        # Without this, two concurrent 600 KiB writes both pass a 1 MiB check
-        # and the tree ends at 1.2 MiB. Re-entrant because a batch commit calls
-        # the single-file path internally.
-        self._write_lock = threading.RLock()
+        key = os.path.normcase(os.fspath(resolved))
+        with _ROOT_LOCKS_GUARD:
+            lock = _ROOT_LOCKS.get(key)
+            if lock is None:
+                lock = _ROOT_LOCKS[key] = RLock()
+            self._write_lock = lock
 
     @property
     def root(self) -> Path:
@@ -290,56 +301,30 @@ class PrivateWorkspace:
         finally:
             os.close(descriptor)
 
-    def usage_bytes(self) -> int:
-        """Total size of the regular files currently in the workspace.
+    def _regular_file_stats(self) -> Iterator[os.stat_result]:
+        """Inventory regular files without mistaking unreadable entries for absence."""
 
-        Symlinks are not followed and therefore contribute nothing. A vanished
-        entry is skipped rather than failing the measurement.
-        """
+        def unreadable(error: OSError) -> None:
+            raise WorkspaceError("The workspace directory cannot be enumerated.") from error
 
-        total = 0
-        for directory, child_dirs, filenames in os.walk(
-            self._root, followlinks=False
+        for directory, _, filenames in os.walk(
+            self._root, onerror=unreadable, followlinks=False
         ):
-            child_dirs[:] = [
-                name
-                for name in child_dirs
-                if not (Path(directory) / name).is_symlink()
-            ]
             for name in filenames:
-                path = Path(directory) / name
-                if path.is_symlink():
-                    continue
                 try:
-                    info = path.stat()
-                except OSError:
-                    continue
+                    info = (Path(directory) / name).lstat()
+                except OSError as exc:
+                    raise WorkspaceError("A workspace entry cannot be inspected.") from exc
                 if stat.S_ISREG(info.st_mode):
-                    total += info.st_size
-        return total
+                    yield info
+
+    def usage_bytes(self) -> int:
+        """Return the size of the regular files, or fail if inventory is incomplete."""
+        return sum(info.st_size for info in self._regular_file_stats())
 
     def file_count(self) -> int:
-        """Number of regular files in the workspace."""
-
-        count = 0
-        for directory, child_dirs, filenames in os.walk(
-            self._root, followlinks=False
-        ):
-            child_dirs[:] = [
-                name
-                for name in child_dirs
-                if not (Path(directory) / name).is_symlink()
-            ]
-            for name in filenames:
-                path = Path(directory) / name
-                if path.is_symlink():
-                    continue
-                try:
-                    if stat.S_ISREG(path.stat().st_mode):
-                        count += 1
-                except OSError:
-                    continue
-        return count
+        """Count the regular files, or fail if inventory is incomplete."""
+        return sum(1 for _ in self._regular_file_stats())
 
     def reserve(self, relative: str, size: int) -> None:
         """Check that writing ``size`` bytes to ``relative`` fits the quota.
@@ -366,8 +351,10 @@ class PrivateWorkspace:
         existing = 0
         try:
             info = path.lstat()
-        except OSError:
+        except FileNotFoundError:
             info = None
+        except OSError as exc:
+            raise WorkspaceError("The destination cannot be inspected.") from exc
         if info is not None and stat.S_ISREG(info.st_mode):
             existing = info.st_size
         elif info is not None and stat.S_ISLNK(info.st_mode):
@@ -473,16 +460,28 @@ class PrivateWorkspace:
         self.write_bytes_atomic_batch({relative: content})
 
     @_serialised
-    def write_bytes_atomic_batch(self, contents: Mapping[str, bytes]) -> None:
+    def write_bytes_atomic_batch(
+        self,
+        contents: Mapping[str, bytes],
+        *,
+        cancellation: CancellationToken | None = None,
+        after_install: Callable[[], None] | None = None,
+    ) -> None:
         """Publish a set of files as one host-side write-back transaction.
 
         Every destination and byte budget is checked before creating a
         directory, staging a file, or moving a destination. New bytes are
         staged in private siblings, then committed with atomic ``os.replace``
         calls. Existing destinations are moved to private backups so a failure
-        in a later rename can restore all earlier files.
+        in a later rename can restore all earlier files. A stop is checked after
+        preflight and again before the first destination is changed.
 
-        This is rollback-safe, not a multi-file atomic snapshot: another reader
+        The optional trusted ``after_install`` hook runs under the root lock
+        after every file is installed but before backups are discarded. If it
+        raises, the filesystem batch rolls back. The hook must handle its own
+        external effects and must not mutate the workspace.
+
+        This is rollback-safe, not a multi-file atomic snapshot: an unlocked reader
         can observe a prefix of the batch while the individual renames run.
         Created parent directories may remain after a failed commit. If the OS
         refuses rollback, the original is retained at its private backup path
@@ -568,8 +567,7 @@ class PrivateWorkspace:
 
         # A batch that fits on its own can still push the whole tree over its
         # budget, so the projection includes what the workspace already holds.
-        # Like the single-file check this is not atomic with the commit; it is
-        # the last cheap point before any filesystem mutation.
+        # The root lock protects this projection through the entire commit.
         projected = self.usage_bytes() - replaced + total
         if projected > limit:
             raise WorkspaceQuotaError(
@@ -594,6 +592,9 @@ class PrivateWorkspace:
                 if parent == self._root:
                     break
 
+        # The quota scan and path checks can block; no mutation happened yet.
+        if is_cancelled(cancellation):
+            raise WorkspaceWriteCancelled()
         # Stable order makes commit and rollback deterministic.
         targets.sort(key=lambda item: item[0])
         staged: list[tuple[Path, Path, bytes]] = []
@@ -655,6 +656,10 @@ class PrivateWorkspace:
                     if descriptor >= 0:
                         os.close(descriptor)
 
+            # Staging can also take time. From this point on the commit either
+            # succeeds or rolls back; a late stop cannot relabel a publication.
+            if is_cancelled(cancellation):
+                raise WorkspaceWriteCancelled()
             for candidate, path, _ in staged:
                 backup: Path | None = None
                 try:
@@ -678,6 +683,8 @@ class PrivateWorkspace:
                 transactions.append(transaction)
                 os.replace(candidate, path)
                 transaction["installed"] = True
+            if after_install is not None:
+                after_install()
         except BaseException as exc:
             rollback_errors: list[OSError] = []
             for transaction in reversed(transactions):
@@ -701,11 +708,11 @@ class PrivateWorkspace:
             for candidate, _, _ in staged:
                 try:
                     candidate.unlink(missing_ok=True)
-                except OSError:
-                    pass
+                except OSError as rollback_exc:
+                    rollback_errors.append(rollback_exc)
 
             if rollback_errors:
-                raise WorkspaceError(
+                raise WorkspaceRollbackError(
                     "The artifact batch failed and rollback was incomplete; "
                     "original data remains in a private backup when available."
                 ) from exc

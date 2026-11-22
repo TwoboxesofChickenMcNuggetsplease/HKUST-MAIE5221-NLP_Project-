@@ -354,7 +354,22 @@ def test_verify_reports_an_unreadable_tree_instead_of_no_drift(
     assert snapshot.verify_against(source) == ("unreadable:<workspace>",)
 
 
-def test_capture_never_observes_a_batch_that_is_rolled_back(
+def test_materialize_refuses_a_target_with_an_unreadable_inventory(tmp_path, monkeypatch) -> None:
+    source = _workspace(tmp_path, "coder")
+    source.write_bytes("a.txt", b"content")
+    snapshot = capture(source)
+    target = _workspace(tmp_path, "reviewer")
+
+    def unreadable():
+        raise WorkspaceError("Target inventory unavailable.")
+
+    monkeypatch.setattr(target, "file_count", unreadable)
+    with pytest.raises(SnapshotError, match="inventory cannot be verified"):
+        snapshot.materialize(target)
+    assert list(target.root.iterdir()) == []
+
+
+def test_capture_from_another_instance_waits_for_a_batch_rollback(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """The reviewer's case: capture lands between two renames, then the batch fails.
@@ -369,6 +384,7 @@ def test_capture_never_observes_a_batch_that_is_rolled_back(
     workspace = _workspace(tmp_path, "coder")
     workspace.write_bytes("a.txt", b"old-a")
     workspace.write_bytes("b.txt", b"old-b")
+    reopened = PrivateWorkspace(workspace.root, limits=workspace.limits)
     half_committed = threading.Event()
     allow_failure = threading.Event()
     real_replace = os.replace
@@ -402,7 +418,7 @@ def test_capture_never_observes_a_batch_that_is_rolled_back(
 
     def take() -> None:
         try:
-            captured["snapshot"] = capture(workspace)
+            captured["snapshot"] = capture(reopened)
         except Exception as exc:  # noqa: BLE001 - reported below
             captured["error"] = exc
 
@@ -420,6 +436,7 @@ def test_capture_never_observes_a_batch_that_is_rolled_back(
     assert snapshot is not None, captured.get("error")
     assert snapshot.content("a.txt") == b"old-a"
     assert snapshot.content("b.txt") == b"old-b"
+    assert {entry.path for entry in snapshot.entries} == {"a.txt", "b.txt"}
     assert workspace.read_bytes("a.txt") == b"old-a"
 
 

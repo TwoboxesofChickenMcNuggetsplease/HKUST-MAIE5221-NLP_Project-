@@ -34,7 +34,7 @@ def _cancel_after(token: CancelToken, delay: float) -> threading.Thread:
 
 def test_cancellation_stops_a_running_container(
     sandbox_executor: DockerExecutor,
-    labelled_containers: Callable[[], list[str]],
+    labelled_containers: Callable[[], set[str]],
 ) -> None:
     before = labelled_containers()
     token = CancelToken()
@@ -57,7 +57,7 @@ def test_cancellation_stops_a_running_container(
     assert result.timed_out is False
     # Well before both the job's own sleep and its 60-second budget.
     assert elapsed < 20.0
-    assert len(labelled_containers()) <= len(before)
+    assert labelled_containers() == before
 
 
 def test_a_cancelled_job_keeps_its_partial_output(
@@ -87,7 +87,7 @@ def test_a_cancelled_job_keeps_its_partial_output(
 
 def test_a_token_cancelled_before_dispatch_creates_no_container(
     sandbox_executor: DockerExecutor,
-    labelled_containers: Callable[[], list[str]],
+    labelled_containers: Callable[[], set[str]],
     tmp_path: Path,
 ) -> None:
     root = tmp_path / "workspace"
@@ -113,12 +113,12 @@ def test_a_token_cancelled_before_dispatch_creates_no_container(
     assert result.ok is False
     assert result.error_code == "CANCELLED"
     assert result.stdout in (None, "")
-    assert len(labelled_containers()) == len(before)
+    assert labelled_containers() == before
 
 
 def test_cancelling_a_run_publishes_no_artifact(
     sandbox_executor: DockerExecutor,
-    labelled_containers: Callable[[], list[str]],
+    labelled_containers: Callable[[], set[str]],
     tmp_path: Path,
 ) -> None:
     """The job writes its output early; the interruption must discard it.
@@ -164,4 +164,4 @@ def test_cancelling_a_run_publishes_no_artifact(
     assert result.error_code == "CANCELLED"
     assert not (root / "out.txt").exists()
     assert elapsed < 30.0
-    assert len(labelled_containers()) <= len(before)
+    assert labelled_containers() == before

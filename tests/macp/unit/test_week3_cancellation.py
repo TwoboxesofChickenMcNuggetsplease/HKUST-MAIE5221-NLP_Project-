@@ -366,6 +366,23 @@ def test_cancelled_before_create_touches_nothing() -> None:
     assert docker.calls == []
 
 
+def test_cancellation_during_create_removes_without_starting() -> None:
+    docker = _Docker()
+    executor = _executor(docker)
+    token = CancelToken()
+    create = executor._create
+
+    def create_then_stop(name, limits):
+        create(name, limits)
+        token.cancel()
+
+    executor._create = create_then_stop  # type: ignore[method-assign]
+    result = executor.run(SandboxRequest(command=_sleep_job()), cancellation=token)
+
+    assert result.cancelled and result.cleanup_ok
+    assert docker.calls == ["create", "remove"]
+
+
 def test_cancellation_stops_the_job_and_removes_the_container(
     local_exec: list[subprocess.Popen[bytes]],
 ) -> None:

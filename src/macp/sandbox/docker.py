@@ -67,7 +67,7 @@ __all__ = [
 
 #: Container names are generated here, never supplied by a model. The pattern
 #: is also used to validate before any ``docker`` call.
-_CONTAINER_NAME = re.compile(r"macp-[0-9a-f]{12}")
+_CONTAINER_NAME = re.compile(r"macp-[0-9a-f]{32}")
 
 #: An image reference is appended to ``docker create`` as one argv element. A
 #: value starting with ``-`` would be parsed as a flag instead of an image, so
@@ -392,10 +392,19 @@ class DockerExecutor:
             request: The argv, input files, limits, and declared artifacts.
             cancellation: Optional token polled while the container runs. A
                 cancelled job is killed, its partial output is still collected,
-                and the result carries ``cancelled=True``. The container is
-                always removed, so no execution process survives the call.
+                and the result carries ``cancelled=True``. Teardown must be
+                confirmed by ``cleanup_ok`` before admitting replacement work.
         """
+        return self._run_named(
+            request, name=f"macp-{uuid.uuid4().hex}", cancellation=cancellation
+        )
 
+    def _run_named(
+        self, request: SandboxRequest, *, name: str, cancellation: Any = None
+    ) -> SandboxRunResult:
+        """Run with an identity reserved by a trusted supervising host."""
+        if _CONTAINER_NAME.fullmatch(name) is None:
+            raise ValueError("Invalid reserved sandbox container name.")
         started = time.perf_counter()
         availability = self.availability()
         if not availability.usable:
@@ -423,7 +432,6 @@ class DockerExecutor:
                 cancelled=True,
             )
 
-        name = f"macp-{uuid.uuid4().hex[:12]}"
         limits = request.limits if request.limits is not None else self._limits
         deadline = datetime.now(timezone.utc) + timedelta(  # noqa: UP017
             seconds=limits.timeout_seconds
@@ -431,7 +439,7 @@ class DockerExecutor:
         artifacts: dict[str, bytes] = {}
         missing: tuple[str, ...] = ()
         result: SandboxRunResult | None = None
-        create_attempted = False
+        create_attempted = create_timed_out = False
         cleaned = True
         cleanup_completed = False
 
@@ -450,7 +458,13 @@ class DockerExecutor:
                 )
 
             create_attempted = True
-            self._create(name, limits)
+            try:
+                self._create(name, limits)
+            except _SandboxTimeout:
+                create_timed_out = True
+                raise
+            if is_cancelled(cancellation):
+                raise _SandboxCancelled()
             # The tmpfs mounts only exist while the container runs, so staging
             # must happen after start. The idle process keeps the mounts alive.
             self._start(name, limits, deadline)
@@ -549,7 +563,9 @@ class DockerExecutor:
         finally:
             # A create that timed out may still have produced a container, so
             # reconcile teardown by the generated name after every attempt.
-            if create_attempted and (not cleanup_completed or not cleaned):
+            if create_timed_out:
+                cleaned = self._remove(name, absence_confirms=False)
+            elif create_attempted and (not cleanup_completed or not cleaned):
                 cleaned = self._remove(name)
 
         if result is None:  # defensive; every branch above assigns
@@ -999,12 +1015,11 @@ class DockerExecutor:
             ) from exc
         return b"".join(chunks), bool(extra)
 
-    def _remove(self, name: str) -> bool:
+    def _remove(self, name: str, *, absence_confirms: bool = True) -> bool:
         """Remove the container, reconciled by the name we assigned.
 
-        ``rm -f`` returning non-zero is not proof that nothing is left: the
-        container may never have been created. The name is the identity, so the
-        decision is made by asking whether that name still exists.
+        When a create request timed out, the daemon may still be handling it.
+        A failed removal followed by absence is not proof in that case.
         """
 
         if _CONTAINER_NAME.fullmatch(name) is None:
@@ -1017,7 +1032,7 @@ class DockerExecutor:
             return False
         if completed.returncode == 0:
             return True
-        return self._container_state(name) is False
+        return absence_confirms and self._container_state(name) is False
 
     def _container_state(self, name: str) -> bool | None:
         """Whether a container with this name exists.
@@ -1038,7 +1053,7 @@ class DockerExecutor:
         if completed.returncode == 0:
             return True
         message = (completed.stderr or b"").decode("utf-8", errors="replace").lower()
-        if "no such" in message:
+        if any(line.endswith(f"no such container: {name}") for line in message.splitlines()):
             return False
         return None
 
