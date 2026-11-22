@@ -13,6 +13,7 @@ import pytest
 from macp.adapters.fake import FakeProvider
 from macp.adapters.provider_usage import TurnFailure
 from macp.workspace.coder_demo import make_demo_case
+from macp.workspace.corrections import project_turn_inputs
 from macp.workspace.notes import MAX_ACTIVE_NOTES, NoteEdit, NoteScope, TeammateNotes
 from macp.workspace.turns import WorkspaceTurnRunner
 from tests.macp.integration.week03_host import FakeTurnHost, child_binding
@@ -75,6 +76,90 @@ async def test_confirmed_notes_survive_restart_and_project_into_fresh_session(
     assert "request_approval" not in prompt["allowed_kinds"]
     assert result.inputs.projection.binding.grant == fresh.binding.grant
     assert host.source.fake_tool_dispatch_count == 0
+
+
+@pytest.mark.parametrize(
+    ("character", "expect_omissions"),
+    [
+        pytest.param("a", False, id="ascii"),
+        pytest.param("\u4fee", True, id="cjk"),
+        pytest.param("\U0001f680", True, id="supplementary-unicode"),
+    ],
+)
+@pytest.mark.asyncio
+async def test_note_projection_fits_the_serialized_context_without_losing_corrections(
+    note_setup,
+    workspace_demo,
+    character: str,
+    expect_omissions: bool,
+):
+    _, store, edit, confirmed = note_setup
+    drafts = tuple(
+        edit.model_copy(update={"note_id": f"note_{i}", "text": character * 512})
+        for i in range(4)
+    )
+    confirmed.update(drafts)
+    notes = store()
+    for draft in reversed(drafts):
+        assert notes.apply(draft) == 1
+
+    reopened = store()
+    host = FakeTurnHost(workspace_demo.host)
+    snapshot = reopened.snapshot(host.binding)
+    assert snapshot.notes == drafts
+    body = "Retain the empty-input case."
+    correction = host.add_correction(body)
+    provider = FakeProvider((workspace_demo.responses[0],))
+    worker = WorkspaceTurnRunner(
+        host.binding, host.source.validator(), provider, host=host, notes=reopened
+    )
+    result = await worker.run_turn(host.ledger.reserve(host.binding, 0), turn_index=0)
+
+    assert result.decision is not None and provider.request_count == 1
+    assert result.receipt.corrections[0].source == correction
+    assert result.receipt.notes_version == snapshot.version
+    assert result.receipt.notes_sha256 == snapshot.content_hash
+    assert reopened.snapshot(host.binding) == snapshot
+    prompt = json.loads(provider.requests[0][-1]["content"])
+    objective = json.loads(prompt["context"]["assignment"]["objective"])
+    assert objective["thread_messages"][-1]["body"] == body
+    data = objective["confirmed_teammate_notes"]
+    assert data["sha256"] == snapshot.content_hash
+    included = data["notes"]
+    if expect_omissions:
+        assert 0 < len(included) < len(drafts)
+        assert data["omitted_count"] == len(drafts) - len(included)
+    else:
+        assert len(included) == len(drafts)
+        assert "omitted_count" not in data
+    assert [(item["id"], item["text"]) for item in included] == [
+        (draft.note_id, draft.text) for draft in drafts[: len(included)]
+    ]
+    assert (
+        len(result.inputs.projection.context.model_dump_json().encode("utf-8")) <= 12000
+    )
+
+
+def test_turn_does_not_require_space_for_note_metadata(note_setup, workspace_demo):
+    _, store, edit, confirmed = note_setup
+    confirmed.add(edit)
+    notes = store()
+    assert notes.apply(edit) == 1
+    host = FakeTurnHost(workspace_demo.host)
+    baseline = project_turn_inputs(host.binding, host=host).projection.context
+    room = 12000 - len(baseline.model_dump_json().encode("utf-8"))
+    task = host.binding.task
+    host.binding = host.binding.model_copy(
+        update={
+            "task": task.model_copy(update={"objective": task.objective + "x" * room})
+        }
+    )
+
+    baseline = project_turn_inputs(host.binding, host=host).projection.context
+    assert len(baseline.model_dump_json().encode("utf-8")) == 12000
+    result = project_turn_inputs(host.binding, host=host, notes=notes)
+    assert result.projection.context == baseline
+    assert result.notes == notes.snapshot(host.binding)
 
 
 def test_notes_are_private_to_the_workspace_and_teammate(note_setup, workspace_demo):

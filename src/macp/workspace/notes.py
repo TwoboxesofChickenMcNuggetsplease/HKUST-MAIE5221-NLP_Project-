@@ -70,8 +70,10 @@ class NoteSnapshot(ContractModel):
     def content_hash(self) -> Sha256:
         return _digest(self.model_dump_json())
 
-    def prompt_data(self) -> dict[str, object]:
-        return {
+    def prompt_data(self, *, max_notes: int = MAX_ACTIVE_NOTES) -> dict[str, object]:
+        """Project whole entries in ID order; the hash identifies the stored snapshot."""
+        selected = self.notes[:max_notes]
+        data: dict[str, object] = {
             "version": self.version,
             "sha256": self.content_hash,
             "notes": [
@@ -81,9 +83,12 @@ class NoteSnapshot(ContractModel):
                     "sha256": _digest(note.model_dump_json()),
                     "text": note.text,
                 }
-                for note in self.notes
+                for note in selected
             ],
         }
+        if len(selected) < len(self.notes):
+            data["omitted_count"] = len(self.notes) - len(selected)
+        return data
 
 
 def _digest(text: str) -> str:

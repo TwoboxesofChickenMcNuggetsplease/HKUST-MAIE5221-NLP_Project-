@@ -14,7 +14,7 @@ from macp.agents.retry_policy import RetryPlan
 from macp.contracts.domain import ArtifactId, ContractModel, NonNegativeInt, OperationId
 from macp.contracts.handoff import OperationObservation
 from macp.contracts.messages import Message
-from macp.messaging.context import ArtifactPreview, project_context
+from macp.messaging.context import ArtifactPreview, ProjectedContext, project_context
 from macp.workspace.context_adapter import (
     MessageProvenance,
     ThreadMessageRef,
@@ -50,7 +50,7 @@ class TurnInputs:
 
     projection: WorkspaceProjection
     corrections: tuple[MessageProvenance, ...]
-    notes: NoteSnapshot | None
+    notes: NoteSnapshot | None  # Full authorized snapshot, not the prompt subset.
     review: ReviewEvidence | None
     rework: RevisionPair | None
 
@@ -142,6 +142,45 @@ class _ScopeResolver:
         )
 
 
+def _project_objective(
+    context: ProjectedContext,
+    objective: dict[str, object],
+    snapshot: NoteSnapshot | None,
+) -> ProjectedContext:
+    artifacts = {artifact.artifact_id: artifact for artifact in context.artifacts}
+
+    def project(data: dict[str, object]) -> ProjectedContext:
+        try:
+            assignment = context.assignment.model_copy(
+                update={
+                    "objective": json.dumps(
+                        data, ensure_ascii=True, separators=(",", ":")
+                    )
+                }
+            )
+        except ValueError:
+            raise TurnFailure("context_limit_exceeded") from None
+        return project_context(assignment, artifacts, context.recent_observations)
+
+    if snapshot is not None:
+        # The frozen projector measures the full encoded context, including JSON
+        # escaping. Drop only whole optional notes, never required turn data.
+        for count in range(len(snapshot.notes), -1, -1):
+            try:
+                return project(
+                    {
+                        **objective,
+                        "confirmed_teammate_notes": snapshot.prompt_data(
+                            max_notes=count
+                        ),
+                    }
+                )
+            except TurnFailure as exc:
+                if exc.code != "context_limit_exceeded":
+                    raise
+    return project(objective)
+
+
 def project_turn_inputs(
     binding: TeammateBinding,
     *,
@@ -209,8 +248,6 @@ def project_turn_inputs(
     snapshot = notes.snapshot(refreshed) if notes is not None else None
     context = projection.context
     objective = json.loads(context.assignment.objective)
-    if snapshot is not None:
-        objective["confirmed_teammate_notes"] = snapshot.prompt_data()
     if review is not None:
         objective["review"] = {
             "instructions": (
@@ -234,22 +271,7 @@ def project_turn_inputs(
             "The prior response was invalid. Return one new JSON decision matching the "
             "schema and current authority; do not copy unvalidated fields from it."
         )
-    # New metadata changes data only. Reapply the frozen size limits before a request.
-    try:
-        assignment = context.assignment.model_copy(
-            update={
-                "objective": json.dumps(
-                    objective, ensure_ascii=True, separators=(",", ":")
-                )
-            }
-        )
-    except ValueError:
-        raise TurnFailure("context_limit_exceeded") from None
-    context = project_context(
-        assignment,
-        {artifact.artifact_id: artifact for artifact in context.artifacts},
-        context.recent_observations,
-    )
+    context = _project_objective(context, objective, snapshot)
     return TurnInputs(
         projection.model_copy(update={"context": context}),
         acknowledged,
