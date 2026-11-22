@@ -1,5 +1,19 @@
 # Week 2-3 v1.3 Completion Audit
 
+## November 22 workbench verification
+
+A PR #19 and C's November 22 updates enabled an independent real-Docker
+repair with a rendered thread, task board and authenticated evidence. Both
+roles and CLI parity were exercised on D's local retained Run. The original
+A Run remains on its owning host. The [D handoff](workspace-view-handoff.md)
+contains the page, role-specific results and original-run replay commands.
+The historical generic C tool checks below cover a separate execution path.
+
+The [Week 3 runtime results](week-03.md#november-22-runtime-and-release-decision)
+cover RFT-09 process recovery and receipt deduplication, which passed. RFT-10
+failed during active HTTP dispatch even though all four Docker cancellation
+checks passed. B's Reviewer and A's revision/review commands remain pending.
+
 ## Publication scope: 2026-11-21
 
 The user authorized committing and pushing the completed D code, tests,
@@ -10,7 +24,45 @@ Raw `.macp/` evidence remains local; the checked-in records retain results,
 source identifiers and reproduction instructions. Remote CI must be assessed
 separately against the published commit.
 
-## Latest continuation check: 2026-11-21
+## November 22 follow-up on C PR 18
+
+C `7c7d383` changes execution status reporting and file publication. Six
+ordinary Docker checks passed against the same image. The four fixed repair
+controls each exited 4 before collecting a public test, and a separate
+successful text export returned an ID rejected by A's contract. Fifty offline
+interface, fixture and reporting cases passed. Week 2 RFT-05 remains open,
+with no runnable A workspace or B Reviewer for the Week 3 paired pilot. The
+[PR 18 record](week-02.md#november-22-historical-candidate-c-pr-18) contains
+the exact scope and evidence.
+
+## Earlier November 22 check on develop
+
+The [November 22 record](continuation-check-2026-11-22.md) supersedes the earlier
+owner inventory. C advanced to `49b068a` and was merged by the team into develop
+`f546dbf`. A and B are unchanged. An isolated three-way combination with D
+`9d98570` passed 1201 offline tests (11 skips, 12 Docker deselections), and all
+12 implemented real Docker cases passed separately. One CI file conflict was
+resolved only in that snapshot; no real branch was merged.
+
+The subsequent [Week 2 check](week-02.md) passed 64 offline integration and
+team-interface cases on the same source pins. The [Week 3 report](week-03.md)
+records the current D root-accounting changes and all four unexecuted fixture
+and mode combinations. The workspace demo still exits before dispatch.
+
+D then exercised the actual public checks for both fixed fixtures using C's
+broker, the pinned Docker image and D's observation adapter. The expanded
+recorder passed 16 cases, including all four controls. The correct solutions
+exited 0 and the incorrect solutions exited 1. The [Week 2 record](week-02.md)
+contains the per-fixture measurements and raw output locations. PR heads
+inspected through PR 17 supplied no workspace entry point, bridge or scheduler.
+
+The remaining runtime gates are still incomplete. Real probes also reproduce a
+payload-writable completion signal that falsely reports success, and exported
+artifact IDs that A/D reject. Those findings prevent treating passing component
+checks as trusted sandbox or end-to-end acceptance. The new report and evidence
+remain local and unpublished.
+
+## Earlier continuation check: 2026-11-21
 
 The [new continuation record](continuation-check-2026-11-21.md) supersedes the
 dependency inventory below. C now supplies a Docker executor and file/Python

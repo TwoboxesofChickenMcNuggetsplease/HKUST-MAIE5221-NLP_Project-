@@ -274,6 +274,12 @@ class PilotReport(ContractModel):
             if trial.pipeline is not None and trial.run is not None:
                 lines.extend(
                     [
+                        "### Root totals across all stages",
+                        "",
+                        "```json",
+                        json.dumps(trial.pipeline.root_metrics(trial.run), indent=2),
+                        "```",
+                        "",
                         "### Stage work including retries and failures",
                         "",
                         "```json",

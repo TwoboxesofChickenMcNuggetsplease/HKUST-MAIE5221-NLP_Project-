@@ -1,9 +1,146 @@
 # Week 2 Member D Acceptance
 
-Status: D's independent components pass; the Week 2 end-to-end gate remains
-**not run**. Component tests do not establish runtime or sandbox acceptance.
+## Post-merge handoff on develop `bcdec7b`
 
-Latest check (November 21): C now provides Docker execution code, but its actual
+**Backend passed; the original-run browser comparison is pending on A's machine.**
+The [Week 2 D verification](week-02-d-verification.md) maps the role card
+to actual test results, trace measurements, fixture hashes and published CI.
+The [workbench handoff](workspace-view-handoff.md) gives the commands for
+A's retained run and the field-by-field browser comparison.
+
+Local handoff commit: `56ec25a0f67cacf7495f080eecefbdc872b9e0c6` on
+`handoff/d-week2-rft05`. At this commit, five view checks passed in
+33.21 seconds. On D's retained run the browser matched 22 field and access
+comparisons, including both shared verdicts and denial of private details.
+D reopened the existing run using read-only browser requests. The [field
+comparison](../../.macp/w23-release-mwrjs2v2/final/fields.md),
+[masked owner screenshot](../../.macp/w23-release-mwrjs2v2/final/owner-view.png),
+[masked member screenshot](../../.macp/w23-release-mwrjs2v2/final/member-view.png)
+and [failure trace](../../.macp/w23-release-mwrjs2v2/final/failure-trace.md)
+are local evidence. For A's original run the [field checklist](../../.macp/w23-release-mwrjs2v2/original-run-56ec25a/fields.md)
+records each browser value as unverified because the original state is on A's host.
+
+The D thread and task page is implemented. Chrome and the CLI agreed on the
+same locally retained, Docker-verified repair, its patch and both independent
+checks. A's original retained run still needs its rendered comparison on A's
+host. The [view handoff](workspace-view-handoff.md) contains the entry point,
+observed results and replay commands.
+
+The three-file D handoff patch also applied cleanly to an isolated copy of
+PR #19 at `a9d5f1f`. All four view checks passed there in 55.79 seconds
+using D's retained fixture. The patch and results are in
+`.macp/w23-host-mwriwqfo/D-workspace-view.patch` and
+`.macp/w23-host-mwriwqfo/pr19-browser.txt`. D's default offline suite
+reported 660 passed, three opt-in browser checks skipped and five cases
+deselected by the offline marker filter.
+
+### November 22 historical candidate, C PR 18
+
+The team merged C PR 18 (`7c7d383`) into develop at `4467509`. Both commits
+have Git tree `272a4e29186e44507ff7830089977015e0384c6b`. The measurements
+below used the PR source with D's local acceptance tests and the pinned Docker
+image before that merge. The subsequent check verified tree identity and the
+continued absence of the workspace entry point. A, B and published D remain
+at `3009ff3`, `1b458e4` and `9d98570`, respectively.
+
+| Observed on C at `7c7d383` | Result |
+| --- | --- |
+| Six selected Docker lifecycle checks | All passed, including stream capture, ordinary export, timeout and cleanup. The implementation now takes the workload exit status from the foreground Docker exec process. |
+| Both repair fixtures, correct and incorrect solutions | All four outer checks failed. Inner pytest exited 4 and ran zero tests. The public test file was absent from the container in each case. |
+| Single-file job exporting `report.txt` | Broker exit 0 and exact file bytes verified. D could not construct A's `OperationObservation` with the returned artifact ID. |
+| Offline team interfaces, fixture flow and pipeline reporter | 50 passed in 8.49 seconds. The focused Docker selection separately recorded 6 passes and 5 failures in 15.20 seconds. |
+
+The current `python.run` interface stages only the named entry script. Its public
+schema has no argument for staging the candidate module and public tests, even
+when the grant lists those paths. The four inner results therefore supply no
+verdict on either solution. The artifact case returned
+`artifact_c11d283aa9eb69962dd1deeb54508e39`, which fails A's UUID4 identifier
+validation. The durable registration and mapping of the exported bytes is still
+open. A/C need to expose authorized multi-file inputs and a registered artifact
+reference before D can repeat this handoff. The prescribed workspace demo
+also still exits 1 because A's package entry point is missing.
+
+Raw evidence is local under `.macp/c18-mwrde1j2/`. `docker-final.xml`
+contains per-operation broker output, input hashes and the export-contract
+failure. `offline-interfaces.xml`, `workspace-demo.txt`, `sources.txt` and
+`publication-test-source.txt` identify the other results and exact tested sources.
+The image ID was `sha256:f72aa41caef0d837e98cd95092d8ab23bfcb0fa80bb7c414d2c7f1905d514449`.
+After the run, Docker listed no containers with the project sandbox label.
+
+To repeat the five D checks, set `MACP_SANDBOX_IMAGE` to that image ID in a
+checkout containing PR 18 and the recorded D test module, then run
+`python -m pytest -q -m sandbox tests/macp/integration/test_docker_repair_fixtures.py`.
+
+The CI recorder now requires an observed
+`test_published_report_reference_reaches_evaluator` case in its fixture test
+module. Applied to the earlier 16-pass Docker report, it identifies that case
+as missing. Applied to the PR 18 selection, it retains all five observed
+failures. The recorder regression suite passed 12 tests. The failing regression
+before the change, the passing suite, and both archived report assessments
+are under `.macp/publication-gate-mwrdo6zv/` as `before.xml`, `after.xml`
+and `recorded-suites.txt`. In the D worktree, `python -m pytest -q tests/macp`
+passed 659 offline tests in 142.93 seconds and deselected the five Docker
+cases. The same directory retains `d-offline.xml`.
+
+### Earlier November 22 integration against develop
+
+The inspected remote heads were A `3009ff3`, B `1b458e4`, C `49b068a`,
+D `9d98570` and develop `f546dbf`. The team has integrated C into develop.
+In an isolated combination of that develop commit and D, all 12 implemented
+Docker cases passed. The offline suite recorded 1,201 passes and 11 platform
+skips. It deselected the 12 Docker cases that ran separately.
+
+A fresh run on this pinned combination executed
+`python -m pytest -q tests/macp/integration tests/team_integration` in Python
+3.11.7. It passed 64 cases in 15.36 seconds with 12 Docker cases deselected.
+The JUnit record is `.macp/week23-root-totals-mwradadj/team-offline.xml`.
+The two suites cover the available B/C adapters and D evidence flow.
+
+| Week 2 gate | Observed result | Remaining evidence |
+| --- | --- | --- |
+| RFT-01 | Component baseline and original offline checks pass | Real one-child runtime regression |
+| RFT-02 | B demonstrates fresh Coder assignments | Persistent workspace identity and restart through A |
+| RFT-03 | D retains B's thread and input revisions | Two authenticated humans, ordinary chat before a Run, membership and sender checks through A |
+| RFT-04 | No authenticated claim/intake entry point in the inspected host | Concurrent claims, duplicate submit and preservation of the original budget |
+| RFT-05 | Both fixed fixtures now run through C's broker in Docker and D reads their observations | A's root dispatch, trustworthy completion status, contract-compatible artifact IDs and the resulting scored handoff |
+
+The required workspace demo exited 1 because the combined source has no
+`macp.workspace.__main__`. D's thread/task view follows the real RFT-05
+execution. The [gate audit](week-02-03-gate-audit.md) identifies the combined
+source and evidence.
+
+### Fixed repair controls through the Docker broker
+
+On November 22, D dispatched the checked-in correct and incorrect solutions for
+both Week 1 fixtures through C's registered `python.run` tool. The public test
+files came from the validated fixture manifest. D read each operation through
+`tool_result_to_observation`. These were test-only operations on known source.
+They produced no agent Run, work item or delivered artifact.
+
+| Fixture | Solution | Inner public tests | Exit code | Broker duration |
+| --- | --- | --- | ---: | ---: |
+| inclusive-sum | Correct | 2 passed | 0 | 3005 ms |
+| inclusive-sum | Incorrect | 1 failed, 1 passed | 1 | 2506 ms |
+| display-name | Correct | 1 passed | 0 | 2446 ms |
+| display-name | Incorrect | 1 failed | 1 | 2524 ms |
+
+All 16 selected Docker cases passed their expectations in the recorder. The
+recorder found no skips, missing required controls, new remaining containers or
+source drift. The local image ID was
+`sha256:f72aa41caef0d837e98cd95092d8ab23bfcb0fa80bb7c414d2c7f1905d514449`.
+The combined code pins are in `.macp/w23-mwray1jd/sources.txt`. Raw observations
+are in `.macp/w23-mwray1jd/docker/sandbox-8c62c1996fee431a98f5507c2baa5de4/junit.xml`.
+Each fixture case includes the operation ID, file digests, tool output and exit
+status. The adjacent `result.json` contains the image, timings and cleanup result.
+
+On a checkout containing C's executor and these D tests, the recorder accepts
+the reviewed image by its immutable local ID.
+
+```text
+python scripts/check_sandbox.py --image sha256:f72aa41caef0d837e98cd95092d8ab23bfcb0fa80bb7c414d2c7f1905d514449
+```
+
+Historical check (November 21): C now provides Docker execution code, but its actual
 suite failed seven of eight cases. The exact C+D snapshot passed 166 component
 checks. D then added a separate Docker evidence recorder and local CI job;
 the expanded D component suite passed 175 cases. See the

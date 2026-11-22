@@ -249,6 +249,7 @@ def test_unexecuted_v13_plan_is_not_a_successful_pilot(config):
     assert report.metrics()["coder_reviewer"]["completion_rate"] is None
     assert "mechanics only" in report.markdown()
     assert "dynamic collaboration" in report.markdown()
+    assert "Root totals across all stages" not in report.markdown()
 
 
 @pytest.mark.parametrize("rework", [False, True])
@@ -266,7 +267,17 @@ def test_fixed_pipeline_stage_metrics_cover_all_work(config, rework):
         row["model_seconds"] == 0.1 and row["tool_seconds"] == 0.2 for row in rows
     )
     assert report.metrics()["coder_reviewer"]["completion_rate"] == 1
-    assert "Stage work including retries and failures" in report.markdown()
+    markdown = report.markdown()
+    assert "Stage work including retries and failures" in markdown
+    sections = markdown.split("### Root totals across all stages\n\n```json\n")[1:]
+    single, team = [json.loads(section.partition("\n```")[0]) for section in sections]
+    assert single["task_count"] == 1
+    assert team["elapsed_seconds"] == trial.run.elapsed_seconds
+    assert team["observed_request_attempts"] == team["observed_tool_calls"] == len(rows)
+    assert team["model_seconds"] == len(rows) / 10
+    assert team["tool_seconds"] == len(rows) / 5
+    assert team["total_tokens"] == len(rows) * 10
+    assert Decimal(team["actual_cost"]) == len(rows) * Decimal("0.01")
 
 
 @pytest.mark.parametrize(
@@ -389,6 +400,10 @@ def test_unknown_usage_and_tool_time_remain_unknown(config):
         update={"outcome": "inconclusive", "run": run, "pipeline": evidence}
     )
     report_with(config, trial)
+    totals = evidence.root_metrics(run)
+    assert totals["observed_request_attempts"] == totals["observed_tool_calls"] == 3
+    assert totals["model_seconds"] is totals["tool_seconds"] is None
+    assert totals["total_tokens"] is totals["actual_cost"] is None
     for row in evidence.metrics(run):
         assert (
             row["model_seconds"]
@@ -430,7 +445,7 @@ def test_empty_notes_and_rework_bounds_are_strict(config):
 def test_existing_cli_renders_v13_records(config, tmp_path):
     report = PilotReport(
         config=config,
-        trials=(planned(config, "single"), planned(config, "coder_reviewer")),
+        trials=(planned(config, "single"), executed(config, "coder_reviewer")),
     )
     path = tmp_path / "pilot.json"
     path.write_text(report.model_dump_json(), encoding="utf-8")
@@ -445,6 +460,8 @@ def test_existing_cli_renders_v13_records(config, tmp_path):
     assert (
         "coder_reviewer" in result.stdout and "fixed-coder-reviewer/1" in result.stdout
     )
+    assert result.stdout.count("### Root totals across all stages") == 1
+    assert result.stdout == report.markdown() + "\n"
 
 
 def test_failed_retry_remains_in_stage_usage_and_root_budget(config):
@@ -496,6 +513,19 @@ def test_failed_retry_remains_in_stage_usage_and_root_budget(config):
     evidence = trial.pipeline.model_copy(update={"operations": tuple(operations)})
     trial = trial.model_copy(update={"run": run, "pipeline": evidence})
     report_with(config, trial)
+    root = evidence.root_metrics(run)
+    assert root["retry_attempts"] == 1
+    assert root["observed_request_attempts"] == 4 and root["model_seconds"] == 0.4
+    assert root["total_tokens"] == 35 and root["actual_cost"] == "0.05"
+    old_requests_only = run.model_copy(
+        update={
+            "usage": tuple(
+                item for item in run.usage if item.attempt_id != current.attempt_id
+            )
+        }
+    )
+    with pytest.raises(ValidationError, match="completing attempt"):
+        report_with(config, trial.model_copy(update={"run": old_requests_only}))
     coder = evidence.metrics(run)[1]
     assert coder["retry_attempts"] == 1
     assert coder["observed_model_calls"] == 2
@@ -555,3 +585,49 @@ def test_success_requires_raw_evidence_references(config):
     evidence = trial.pipeline.model_copy(update={"raw_evidence_refs": ()})
     with pytest.raises(ValidationError, match="raw evidence"):
         report_with(config, trial.model_copy(update={"pipeline": evidence}))
+
+
+@pytest.mark.parametrize("complete,seconds", [(True, 0.0), (False, None)])
+def test_pre_dispatch_failure_records_zero_time_only_for_complete_coverage(
+    config, complete, seconds
+):
+    trial = executed(config, "coder_reviewer")
+    root = trial.run.attempts[0].model_copy(
+        update={
+            "worker_exit_reason": "failed",
+            "acceptance": "inconclusive",
+            "handoff": None,
+        }
+    )
+    run = trial.run.model_copy(
+        update={"attempts": (root,), "usage": (), "usage_complete": complete}
+    )
+    pipeline = trial.pipeline.model_copy(
+        update={
+            "stages": trial.pipeline.stages[:1],
+            "final_candidate": None,
+            "operations": (),
+            "tool_coverage_complete": complete,
+        }
+    )
+    failed = trial.model_copy(
+        update={"outcome": "interrupted", "run": run, "pipeline": pipeline}
+    )
+    report = report_with(config, failed)
+    assert report.metrics()["coder_reviewer"]["outcomes"]["interrupted"] == 1
+    totals = pipeline.root_metrics(run)
+    assert totals["model_seconds"] == totals["tool_seconds"] == seconds
+    assert totals["observed_request_attempts"] == totals["observed_tool_calls"] == 0
+
+
+def test_missing_durations_and_mixed_currencies_keep_independent_totals(config):
+    trial = executed(config, "coder_reviewer")
+    usage = list(trial.run.usage)
+    usage[-1] = usage[-1].model_copy(update={"duration_ms": None, "currency": "HKD"})
+    run = trial.run.model_copy(update={"usage": tuple(usage)})
+    report_with(config, trial.model_copy(update={"run": run}))
+    totals = trial.pipeline.root_metrics(run)
+    assert (
+        totals["model_seconds"] is totals["actual_cost"] is totals["currency"] is None
+    )
+    assert totals["total_tokens"] == 30 and totals["tool_seconds"] == 0.6

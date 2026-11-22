@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+from collections.abc import Iterable
 from typing import Literal
 
 from pydantic import Field, model_validator
@@ -21,6 +22,19 @@ from macp.telemetry.summary import RunSummary
 from macp.telemetry.workspace import WorkspaceKey
 
 EMPTY_NOTES_HASH = hashlib.sha256(b"[]").hexdigest()
+
+
+def _summed_seconds(
+    durations_ms: Iterable[int | None], *, complete: bool
+) -> float | None:
+    if not complete:
+        return None
+    total = 0
+    for duration in durations_ms:
+        if duration is None:
+            return None
+        total += duration
+    return total / 1000
 
 
 class FixedPipelineConfig(ContractModel):
@@ -236,10 +250,10 @@ class PipelineEvidence(ContractModel):
             if stage.role == "reviewer" and stage.input_candidate is None:
                 raise ValueError("A completed review must identify its candidate.")
             if stage.role != "coordinator" and not any(
-                item.task_id == stage.task_id for item in run.usage
+                item.attempt_id == attempt.attempt_id for item in run.usage
             ):
                 raise ValueError(
-                    "Completed agent stages require observed model requests."
+                    "Completed agent stages require observed model requests for the completing attempt."
                 )
             if stage.role in {"single", "coder"}:
                 if stage.output_candidate is None or not attempt.handoff.checks:
@@ -259,6 +273,23 @@ class PipelineEvidence(ContractModel):
         ):
             raise ValueError("Final root checks must inspect the final candidate.")
 
+    def root_metrics(self, run: RunSummary) -> dict[str, object]:
+        """Report the whole trial, counting each physical request and operation once."""
+        return {
+            **run.metrics(),
+            "retry_attempts": len(run.attempts) - len(self.stages),
+            "model_seconds": _summed_seconds(
+                (request.duration_ms for request in run.usage),
+                complete=run.usage_complete,
+            ),
+            "observed_tool_calls": len(self.operations),
+            "tool_coverage_complete": self.tool_coverage_complete,
+            "tool_seconds": _summed_seconds(
+                (item.observation.duration_ms for item in self.operations),
+                complete=self.tool_coverage_complete,
+            ),
+        }
+
     def metrics(self, run: RunSummary) -> list[dict[str, object]]:
         """Sum recorded work by stage; these sums are not root wall time."""
         rows = []
@@ -270,12 +301,6 @@ class PipelineEvidence(ContractModel):
                 for item in self.operations
                 if item.task_id == stage.task_id
             ]
-            model_known = run.usage_complete and all(
-                item.duration_ms is not None for item in usage
-            )
-            tools_known = self.tool_coverage_complete and all(
-                item.duration_ms is not None for item in operations
-            )
             tokens_known = (
                 run.usage_complete
                 and bool(usage)
@@ -299,13 +324,15 @@ class PipelineEvidence(ContractModel):
                         item.elapsed_seconds for item in attempts
                     ),
                     "observed_model_calls": len(usage),
-                    "model_seconds": sum(item.duration_ms for item in usage) / 1000
-                    if model_known
-                    else None,
+                    "model_seconds": _summed_seconds(
+                        (item.duration_ms for item in usage),
+                        complete=run.usage_complete,
+                    ),
                     "observed_tool_calls": len(operations),
-                    "tool_seconds": sum(item.duration_ms for item in operations) / 1000
-                    if tools_known
-                    else None,
+                    "tool_seconds": _summed_seconds(
+                        (item.duration_ms for item in operations),
+                        complete=self.tool_coverage_complete,
+                    ),
                     "total_tokens": sum(item.total_tokens for item in usage)
                     if tokens_known
                     else None,

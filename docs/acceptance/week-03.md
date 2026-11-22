@@ -1,10 +1,182 @@
 # Week 3 Member D Report and Release Checklist
 
-Status: independent reporting and evidence tooling implemented and tested.
-The approved v1.3 single-agent versus fixed Coder-Reviewer pilot and complete
-release gate remain **not run** pending A/B/C runtime and isolation evidence.
+The browser and CLI comparisons now cover a retained successful repair,
+deadline failure, cancellation and event backfill after reconnect. See the
+[browser evidence and replay instructions](workspace-view-handoff.md).
+The v1.3 single-agent versus fixed Coder-Reviewer pilot still has zero paired
+trials. B's Reviewer/rework and A's revision and human review commands remain
+dependencies for final acceptance.
 
-Latest check (November 21): C's new executor failed seven of eight actual Docker
+The post-merge regression used A's merged source and the current B/C/D
+integration snapshot. It passed 2,067 default tests with 16 skips and 43
+deselections. The typed failure, cancellation and event-backfill browser
+checks ran separately. The [Week 2 D record](week-02-d-verification.md)
+identifies the host, fixture, measurements and outstanding original-run gate.
+
+## November 22 runtime and release decision
+
+| Gate | Result on the integrated source | Remaining work |
+| --- | --- | --- |
+| RFT-01 | Original one-turn controls and the one-child regression passed. The published D CI dependency check changes a frozen Week 1 test. | Keep the frozen test intact when integrating D's CI configuration. The page-only handoff already carries the develop version. |
+| RFT-02 | Passed. The same teammate received two work items with distinct runtime identities and private contexts. | None for the Week 2 identity gate. |
+| RFT-03 | Passed. Two authenticated members shared a thread before admission, replay returned the same post, and unauthorized reads and sender overrides were rejected. D's two browser sessions also displayed the shared result. | The original-run browser check is tracked under RFT-05. |
+| RFT-04 | Passed. Two authenticated clients competed for one claim and one admitted run. Replaying a request reused its result; changing the request could not replace its budget. | None for the Week 2 claim gate. |
+| RFT-05 | A's backend passed. D's browser matched 22 fields and access checks on D's own retained run. | Compare the rendered view on A's original run on its owning host. |
+| RFT-06 to RFT-08 | Not run end to end. D's reporter can represent candidate-bound stages, revisions and frozen notes. | B's Reviewer, bounded rework and notes, and A's human revision and review commands are required. |
+| RFT-09 | Passed on the root/Coder host. Three host-process exits recovered the work, and two consumers racing on actual stage and result receipts published each once. | See the recovery observations below for the deterministic worker and check scope. |
+| RFT-10 | Failed for cancellation during active dispatch through the public HTTP service. Four separate real Docker cancellation checks passed. | A's host must accept control requests while work runs. Then repeat the public cancellation test with C's running executor and verify cleanup and late-result handling together. |
+| RFT-11 | D's retained successful repair, typed failure, settled cancellation, access denial and reconnect matched CLI state in the browser checks. | Check human correction and candidate-bound delivery in the workbench when A exposes those operations. |
+| RFT-12 | Zero paired trials. | Execute both modes on the frozen fixtures after the pipeline is available. |
+
+For RFT-01 through RFT-04, the [per-gate readback](../../.macp/week23-gates-mwrl4i16/integrated.txt)
+identifies 4, 3, 3 and 5 passing cases, respectively, in the recorded full
+offline JUnit. It also compares the integrated files with the two owners'
+original manifests. Of B's 62 frozen files, 60 matched the recorded raw
+hashes, one differed only in line endings, and one had a content change.
+The changed test is `tests/macp/unit/test_readme_setup.py`, modified on D in
+`9d98570`. The separate page handoff at `56ec25a` carries A's original
+version of that test. Full-project byte preservation remains open.
+
+### RFT-09 recovery and receipt evidence
+
+The test child stopped immediately after the selected durable write, without
+closing SQLite or unwinding the handler. A new service opened the same database
+three times and replayed the original claim. Every reopen preserved the command,
+intake key, binding, budget and deadline. Previously admitted runs kept their IDs.
+Recovery issued zero model requests. Delivery stayed `in_progress` in all three
+cases.
+
+| Stop point | Recovered execution | Events on three opens | Board revisions |
+| --- | --- | --- | --- |
+| After claim, before v1 intake | Queued for explicit start | 4, 5, 5 | 3, 4, 4 |
+| After v1 intake, before binding | Same admitted run, queued | 4, 5, 5 | 3, 4, 4 |
+| After completion, before projection | Child failure for missing check evidence became visible | 8, 8, 8 | 7, 7, 7 |
+
+The extra event on each queued path is the first runtime status for that
+binding. In a separate successful Coder fixture, two SQLite clients competed
+for the Coder handoff receipt and the terminal result receipt. Exactly one
+consumer inserted each receipt. Replaying both produced zero further inserts,
+events or board revisions. The worker and check responses were scripted.
+The combined recovery, replay and cancellation-fencing selection passed 14
+tests in 9.77 seconds. [JUnit with run, attempt, work-item and receipt IDs](../../.macp/week3-recovery-mwrkkwam/recovery-verified.xml)
+
+### RFT-10 cancellation evidence
+
+Two clients exercised the real loopback HTTP service with a scripted worker
+held inside dispatch. The second client submitted `POST /v1/cancel` with the
+last visible revision (3). The handler did not receive the request during
+dispatch. After start returned HTTP 200, cancellation returned HTTP 409
+(`revision_or_idempotency_conflict`). The item reached revision 6 with one
+model request, execution `waiting_for_human`, delivery `in_progress` and
+`cancel_requested=false`. A new cancellation at revision 6 returned HTTP 200,
+closed the item and acknowledged cleanup. [HTTP observations](../../.macp/week3-recovery-mwrkkwam/http-cancel.txt)
+
+A separate opt-in test requested a fresh revision during dispatch and then
+cancelled from the second client. That client was still waiting after two
+seconds. Once the worker was released, it read revision 6 and cancelled
+successfully. The live-cancellation assertion failed. The server executes
+`/v1/start` synchronously. A settled cancellation or successful retry cannot
+establish that a user can interrupt running work. [Fresh-revision result](../../.macp/week3-recovery-mwrkkwam/http-fresh-revision.xml)
+
+The final joint run reproduced the same result, with 14 passed and one failed
+in 14.75 seconds. [Combined JUnit](../../.macp/week3-recovery-mwrkkwam/week3-host.xml)
+
+C's four Docker tests passed in 6.34 seconds with zero skips on image
+`sha256:f72aa41caef0d837e98cd95092d8ab23bfcb0fa80bb7c414d2c7f1905d514449`.
+They interrupted a running container, preserved partial stdout, prevented a
+pre-cancelled dispatch and suppressed publication from a cancelled job. The
+running-container case found no increase in labelled containers after cleanup.
+This path supplied the executor cancellation token directly. [Docker JUnit](../../.macp/week3-recovery-mwrkkwam/docker-cancel.xml)
+
+Run the following from the root of the integrated test checkout with the
+repository and its `src` directory on `PYTHONPATH`. The recovery and release
+checks create disposable databases. The HTTP test exits nonzero on this host.
+
+```powershell
+$env:PYTHONPATH = (Resolve-Path ./src).Path + ';' + (Resolve-Path .).Path
+python -m pytest -q tests/macp/integration/test_d_workspace_recovery.py
+$env:MACP_VERIFY_RUNNING_CANCEL = '1'
+python -m pytest -q tests/macp/integration/test_d_workspace_cancel.py
+$env:MACP_SANDBOX_IMAGE = 'sha256:f72aa41caef0d837e98cd95092d8ab23bfcb0fa80bb7c414d2c7f1905d514449'
+python -m pytest -q -m sandbox tests/macp/integration/test_tool_cancellation.py
+```
+
+The source combines develop `bcdec7b` (A PR #19), B `1b458e4`, C
+`964fc54` and D `9d98570` with local D work. The two D integration tests
+require A's service and test fixtures. D alone skips them.
+
+### Pilot status
+
+The fixed pilot has zero executed trials. Both fixtures have known test hashes
+in manifest `72eca3ef433c6594e48732a525c61af5a3479e48d06df9de15e3333fc85b731f`.
+No trial has a work-item ID, run ID, elapsed time, measured usage or root verdict
+until the host admits and executes it.
+
+| Fixture | Single agent | Fixed Coder-Reviewer |
+| --- | --- | --- |
+| inclusive-sum | Not run | Not run |
+| display-name | Not run | Not run |
+
+In the newer C PR 18 (`7c7d383`), all four fixture controls stopped before
+pytest could collect their public tests. The ordinary text export also
+failed the shared artifact-ID contract after the file was written successfully.
+The separate offline compatibility selection passed 50 cases. Neither mode of
+the pilot ran. See the [PR 18 results](week-02.md#november-22-historical-candidate-c-pr-18).
+
+The earlier check on develop `f546dbf` passed 16 real Docker component cases,
+including correct and incorrect controls on both pilot fixtures. These four
+controls use checked-in solutions and do not add agent trials to the table.
+The same combined code passed 1,192 of the default `tests/macp` cases in
+167.89 seconds, with 11 Windows-specific skips and the 16 real Docker cases
+deselected. The separate `tests/team_integration` directory passed all 14
+interface cases in 5.25 seconds. On D alone, 658 offline cases passed in
+141.29 seconds and the four Docker fixture controls were deselected.
+The JUnit records are `combined-offline.xml`, `team-interfaces.xml` and
+`d-offline.xml` under `.macp/w23-mwray1jd/`. The combined JUnit uses XML
+character references for native Windows messages. The adjacent original Base64
+record preserves the original bytes.
+
+At the earlier C PR 18 checkpoint, release still required A's authenticated workspace and scheduler, B's
+Reviewer, rework and notes, and an end-to-end flow with authorized multi-file
+inputs, runtime-owned completion evidence and registered artifacts.
+At that checkpoint the prescribed fake demo exited 1 because the workspace
+package lacked a module entry point. Browser/CLI equivalence, reconnect,
+end-to-end cancellation and candidate-bound delivery had not been verified. RFT-12 has a tested
+reporter and no measured model-performance comparison. See the
+[Week 2 gate results](week-02.md) and [gate audit](week-02-03-gate-audit.md).
+
+| Historical gate at C PR 18 | Then-verified scope | Then-open requirement |
+| --- | --- | --- |
+| RFT-06 | D checks stage order, candidate identity and a single rework budget | Execute the real Reviewer and bounded rework against an admitted work item |
+| RFT-07 | D preserves prior input revisions and validates the final revision | Host acknowledges a human correction and enforces it on delivery |
+| RFT-08 | D checks the frozen note snapshot in both modes | B and A persist, retrieve, withdraw and replay authorized notes |
+| RFT-09 | No workspace bridge entry point in the combined source | Recover across each claim, binding and delivery interruption |
+| RFT-10 | The Docker suite exercises executor cleanup | Cancel the real work item, reconcile late results and verify no replacement work starts early |
+| RFT-11 | No runnable browser-to-host path | Show matching persisted CLI/UI state and backfill on reconnect |
+| RFT-12 | D validates and renders trial evidence, including failures and unknown usage | Execute both modes on the fixed fixtures and retain raw run records |
+
+The local pilot reporter now groups each executed trial's measured wall time,
+physical request attempts, unique tool calls, retries, summed model/tool time
+and known tokens/cost at the root. Failed attempts remain in the totals.
+Incomplete timing or cost coverage produces a null total. Each successfully
+completed agent stage requires a request record from its completing attempt.
+
+Python 3.11.7 verified the local D changes using the following commands.
+Evidence is under `.macp/week23-root-totals-mwradadj/`.
+
+| Command | Result | Evidence |
+| --- | --- | --- |
+| `python -m pytest -q tests/macp` | 656 passed in 136.71 seconds | `d-offline.xml` |
+| `python -m pytest -q tests/macp/unit/test_pipeline_pilot.py tests/macp/unit/test_pilot_report.py` | 44 passed in 3.00 seconds, included in the full suite | `report.xml` |
+| `python -m macp.workspace demo --provider fake` on the pinned combined source | Exit 1, workspace package has no executable module | `workspace-demo.txt` |
+
+The first restricted Windows run hit the maximum temporary path length.
+Shortening the path exposed a temporary Git ownership error and stalled local
+async event-loop initialization. The restricted runs were stopped. The full
+passing run used the normal Windows environment and the default test selection.
+`source-sha256.txt` identifies the two reporter modules and their regression file.
+
+Historical check (November 21): C's new executor failed seven of eight actual Docker
 cases; A's host and B's Reviewer are still unavailable. D's new Docker recorder
 rejects skipped/missing/failed cases and retains exact source/image evidence.
 The expanded D component gate passed 175 tests. The new CI configuration remains

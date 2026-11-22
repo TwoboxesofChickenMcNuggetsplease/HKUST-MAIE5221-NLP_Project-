@@ -63,6 +63,13 @@ children or successful reviews. Missing usage or raw evidence does not turn a
 failed/inconclusive execution into a successful one. Unknown tokens, costs and
 incomplete model/tool time remain unknown. Unexecuted trials are counted separately.
 
+Each executed trial's Markdown includes root totals across all stages. The host
+measures root elapsed time directly. The reporter counts each physical request
+and each unique tool operation once across the root and its children, including
+failed attempts. It sums measured model and tool durations independently.
+Unobserved trials have no root totals. The completing attempt of each executed
+agent stage must have its own request observation for the trial to be accepted.
+
 Stage metrics retain coordinator, review, rework and retry overhead: attempt
 counts, summed attempt time, observed model/tool calls, known model/tool time,
 tokens, actual cost and currency. Summed work time is distinct from root wall
@@ -94,9 +101,9 @@ memory or the workspace interface, and does not establish statistical significan
 
 ## Remaining external prerequisites
 
-The inspected A branch has no runnable workspace service/scheduler, B has no
-Reviewer/rework executor, and C has no implemented container executor. Those
-owner implementations, raw artifacts, actual paired trials and explicit live
-configuration are still required. The backend-dependent workbench and browser
-acceptance are also unrun. This document is an integration handoff, not a release
-completion claim.
+At the November 22 branch check, A had no runnable workspace service/scheduler
+and B deferred Reviewer execution. C's implemented Docker suite passed all 12
+cases. The host still needs trustworthy execution status and artifact identifiers
+accepted by A and D. Paired trials require these interfaces, raw run evidence
+and an approved live configuration for model-performance measurements.
+Workbench and browser acceptance await the working backend.
