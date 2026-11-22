@@ -605,3 +605,80 @@ def test_export_discards_the_batch_when_a_stop_wins(
             datetime.now(timezone.utc) + timedelta(seconds=10),  # noqa: UP017
             token,
         )
+
+
+def test_a_stop_between_staged_files_copies_no_more(
+    local_exec: list[subprocess.Popen[bytes]],
+) -> None:
+    """The reviewer's window, one step later: the stop lands mid-staging.
+
+    A job with two input files is being staged. The stop arrives after the
+    first ``copy-in``, so the second must not be written and the job must never
+    be spawned. The container still has to go: it exists, and it was started.
+    """
+
+    token = CancelToken()
+
+    class CancellingDocker(_Docker):
+        """Cancels the run as soon as the first input file has landed."""
+
+        def __call__(self, args, timeout, *, what, input_bytes=None):
+            completed = super().__call__(
+                args, timeout, what=what, input_bytes=input_bytes
+            )
+            if what == "copy-in":
+                token.cancel()
+            return completed
+
+    docker = CancellingDocker()
+    executor = _executor(docker)
+
+    result = executor.run(
+        SandboxRequest(
+            command=_sleep_job(30),
+            files={"a.py": b"a", "b.py": b"b"},
+        ),
+        cancellation=token,
+    )
+
+    assert result.cancelled is True
+    assert result.error_code == "SANDBOX_CANCELLED"
+    assert docker.calls.count("copy-in") == 1, docker.calls
+    assert local_exec == [], "the job was spawned after the stop"
+    assert "remove" in docker.calls
+
+
+def test_a_stop_during_export_removes_the_container(
+    local_exec: list[subprocess.Popen[bytes]],
+) -> None:
+    """Discarding the batch is only half the promise.
+
+    The export runs after the process exited, so no loop is polling any more.
+    The stop is seen by ``_export`` itself; the run must then report cancelled,
+    return no artifact, *and* leave no container behind.
+    """
+
+    token = CancelToken()
+    docker = _Docker()
+    executor = _executor(docker)
+    executor._exists = lambda *args, **kwargs: True
+
+    def read_then_cancel(relative, *args, **kwargs):
+        token.cancel()
+        return b"exported bytes"
+
+    executor._read_file = read_then_cancel
+
+    result = executor.run(
+        SandboxRequest(
+            command=("python", "-c", "print('done')"),
+            artifact_paths=("out.txt", "report.txt"),
+        ),
+        cancellation=token,
+    )
+
+    assert result.ok is False
+    assert result.cancelled is True
+    assert result.error_code == "SANDBOX_CANCELLED"
+    assert dict(result.artifacts) == {}
+    assert "remove" in docker.calls

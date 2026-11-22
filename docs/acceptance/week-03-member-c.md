@@ -217,7 +217,7 @@ isolation cases and 2 broker cases. No container with
 python -m pytest -q
 ```
 
-**1132 passed, 29 skipped, 39 deselected**. The skips are 26 PowerShell-only
+**1134 passed, 29 skipped, 39 deselected**. The skips are 26 PowerShell-only
 bootstrap cases and 3 Windows-only device-name cases; none is a sandbox pass.
 
 | Suite | Cases |
@@ -228,7 +228,7 @@ bootstrap cases and 3 Windows-only device-name cases; none is a sandbox pass.
 | `test_python_inputs.py` | 2 |
 | `test_workspace_quota.py` | 4 |
 | `test_workspace_artifact_scope.py` | 11 |
-| `test_week3_cancellation.py` | 23 |
+| `test_week3_cancellation.py` | 25 |
 | `test_week3_snapshot.py` | 25 |
 | `test_week3_quota.py` | 12 |
 | `test_week3_scope.py` | 10 |
@@ -270,6 +270,8 @@ explicit not-run list. It is generated from the run above, not typed by hand.
 | Declared inputs reach the container | without `input_paths` the same pytest call returns 4; with them it reports `1 passed` |
 | A stop has exactly one outcome | before commit: no bytes, no ids; after commit: success, not relabelled |
 | A stop during the quota check writes nothing | the token is set inside `reserve`, after the first fence |
+| A stop between two staged files copies no more | the second `copy-in` never runs, the job is never spawned, and the container is removed |
+| A stop during export removes the container | the batch is discarded *and* no container is left behind; a batch-only fix would pass the first half |
 | A cancelled run distinguishes cleanup | confirmed → `CANCELLED`; unconfirmed → `SANDBOX_CLEANUP_FAILED` |
 | Concurrent writers share one budget | two 600 KiB races against 1 MiB: exactly one succeeds, tree is 600 KiB |
 | An unreadable file cannot vanish from a candidate | strict capture raises; verification says `unreadable` |

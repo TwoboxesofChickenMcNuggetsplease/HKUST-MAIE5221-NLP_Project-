@@ -26,7 +26,7 @@
       "deselected": 41
     },
     "offline": {
-      "passed": 1132,
+      "passed": 1134,
       "failed": 0,
       "skipped": 29,
       "deselected": 39
@@ -72,7 +72,7 @@
     {
       "path": "tests/macp/unit/test_week3_cancellation.py",
       "suite": "unit",
-      "cases": 23,
+      "cases": 25,
       "status": "pass"
     },
     {
