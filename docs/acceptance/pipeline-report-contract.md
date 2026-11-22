@@ -109,10 +109,10 @@ memory or the workspace interface, and does not establish statistical significan
 
 A's workspace and the original inclusive-sum Docker repair passed the
 [same-run browser comparison](week-02-d-verification.md#owner-host-browser-receipt).
-The published D commit `010721e` also passed both CI Chrome cases. Its generic
-Docker checks still report four missing public-test inputs and one incompatible
-export ID. B defers Reviewer execution, and A's current host offers one
-root-plus-Coder fixture. A single-agent mode and a fixed Coder-Reviewer mode
+The published D commit `010721e` also passed both CI Chrome cases. D later
+verified all four generic repair controls and the registered text export with
+[C's declared inputs and A's export bridge](week-02.md#d-verification-with-cs-declared-inputs).
+The tested workspace host runs one root-plus-Coder fixture. A single-agent mode and a fixed Coder-Reviewer mode
 over the same fixtures, checks and budget remain prerequisites for paired
 trials. Model-performance measurements require an approved live configuration.
 [Current release results](week-03.md)

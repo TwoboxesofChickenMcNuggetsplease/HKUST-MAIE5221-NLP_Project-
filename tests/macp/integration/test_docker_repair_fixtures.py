@@ -19,7 +19,7 @@ from pathlib import Path
 import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-raise SystemExit(pytest.main(["-q", "-rA", "-p", "no:cacheprovider", sys.argv[1]]))
+raise SystemExit(pytest.main(sys.argv[1:]))
 """
 
 
@@ -60,6 +60,7 @@ def test_public_checks_in_docker(
     }
     assert staged, "A fixed control must include candidate source."
     staged[fixture.public_test] = (fixture.root / fixture.public_test).read_bytes()
+    input_paths = list(staged)
     staged["run_public_checks.py"] = RUN_PUBLIC_TESTS
     for path, content in staged.items():
         workspace.write_bytes(path, content)
@@ -67,10 +68,15 @@ def test_public_checks_in_docker(
 
     operation_id = derive_operation_id(f"attempt_{uuid4().hex}", 0, 0)
     record_property("operation_id", operation_id)
+    record_property("input_paths", input_paths)
     result = broker.dispatch(
         operation_id,
         "python.run",
-        {"path": "run_public_checks.py", "args": [fixture.public_test]},
+        {
+            "path": "run_public_checks.py",
+            "args": ["-q", "-rA", "-p", "no:cacheprovider", fixture.public_test],
+            "input_paths": input_paths,
+        },
         {"allowed_tools": ("python.run",), "readable_resources": tuple(staged)},
         generation=0,
         expected_generation=0,
@@ -87,34 +93,29 @@ def test_public_checks_in_docker(
     assert f"{expected_line} {fixture.public_test}::" in (check.stdout or "")
 
 
-def test_published_report_reference_reaches_evaluator(sandbox_broker, record_property):
-    """Exercise the real single-script export without attributing it to an agent."""
-    workspace, broker = sandbox_broker
-    workspace.write_bytes(
-        "write_report.py",
-        b"from pathlib import Path\nPath('report.txt').write_bytes(b'Fixture report.\\n')\n",
+def test_published_report_reference_reaches_evaluator(tmp_path, record_property):
+    """Consume the completed host operation, not a standalone broker's local handle."""
+    from tests.macp.integration.test_python_export_bridge import (
+        run_registered_python_report,
     )
-    operation_id = derive_operation_id(f"attempt_{uuid4().hex}", 0, 0)
-    record_property("operation_id", operation_id)
-    result = broker.dispatch(
-        operation_id,
-        "python.run",
-        {"path": "write_report.py", "artifact_paths": ["report.txt"]},
-        {
-            "allowed_tools": ("python.run",),
-            "readable_resources": ("write_report.py",),
-            "writable_resources": ("report.txt",),
-        },
-        generation=0,
-        expected_generation=0,
-    )
-    record_property("broker_result", result.model_dump_json())
-    assert result.ok and result.exit_code == 0, result
-    content = workspace.read_bytes("report.txt")
-    record_property("report_sha256", hashlib.sha256(content).hexdigest())
-    assert content == b"Fixture report.\n"
-    (artifact_id,) = result.artifact_ids
+
+    report = run_registered_python_report(tmp_path, record_property)
+    request, job, receipt = report.request, report.observed, report.export
     observation = tool_result_to_observation(
-        result.model_dump(), expected_operation_id=operation_id
+        report.registered_result.model_dump(mode="json"),
+        expected_operation_id=request.identity.operation_id,
     )
-    assert observation.artifact_ids == (artifact_id,)
+    assert observation == job.result and observation.ok and observation.exit_code == 0
+    assert job.operation_id == observation.operation_id
+    assert receipt.identity == request.identity and receipt.job_id == job.job_id
+    assert receipt.fence == job.fence == request.fence
+    assert receipt.run_id == report.artifact.run_id == request.run_id
+    assert report.artifact.creation_attempt_id == request.identity.attempt_id
+    (artifact_id,) = observation.artifact_ids
+    (entry,) = receipt.artifacts
+    assert entry.artifact == report.artifact and report.artifact.artifact_id == artifact_id
+    assert report.content == b"Fixture report.\n" and entry.size_bytes == len(report.content)
+    digest = hashlib.sha256(report.content).hexdigest()
+    assert digest == "cc03c2637da3f6e730aba2d8f931e410d87892a0423e359f724751e7c4ec9ade"
+    assert digest == report.artifact.content_hash
+    record_property("evaluator_artifact_id", artifact_id)

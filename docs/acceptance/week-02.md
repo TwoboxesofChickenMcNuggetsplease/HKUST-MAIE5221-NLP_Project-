@@ -4,7 +4,34 @@
 08:53 UTC on November 22. D matched all 22 fields and reviewed both members'
 masked views. [Original-run acceptance and field values](week-02-d-verification.md#owner-host-browser-receipt)
 
-## Published D run on November 22
+## D verification with C's declared inputs
+
+All five previously failing D Docker diagnostics passed on the local D merge
+`bbf0480` with C `fb91130`, A's Python export bridge and D's updated fixture
+caller. The four controls passed each candidate module and its public test in
+`input_paths`, with independent read grants for every file. The entry script
+called `pytest.main(sys.argv[1:])` inside the pinned Linux image.
+
+| Fixture | Correct solution | Incorrect solution |
+| --- | --- | --- |
+| `inclusive-sum` | Exit 0, both public tests passed | Exit 1, the final-number test failed and the empty-input test passed |
+| `display-name` | Exit 0, the title-case test passed | Exit 1, the title-case test failed |
+
+For the fifth diagnostic, `report.txt` had SHA-256
+`cc03c2637da3f6e730aba2d8f931e410d87892a0423e359f724751e7c4ec9ade`.
+D matched the stored operation, job and attempt to the export receipt.
+Both the host registration and D's observation returned
+`artifact_b2f80cb8e8cc466c963e26223b4b2d63` on that run.
+
+The focused Docker suite passed 8/8 on
+`sha256:f72aa41caef0d837e98cd95092d8ab23bfcb0fa80bb7c414d2c7f1905d514449`.
+It included C's control showing exit 4 without declared inputs and a passing
+public test with the input declared. The 28 offline cases included a denied
+read grant: the broker returned `UNAUTHORIZED` and the executor received zero
+requests. [Docker JUnit](../../.macp/d-inputs-mwrydyg1/docker.xml) and
+[offline JUnit](../../.macp/d-inputs-mwrydyg1/offline.xml).
+
+## Earlier published D run on November 22
 
 On `8bd5649`, the GitHub-hosted Linux Docker job recorded **15 passed,
 5 failed and 1 skipped**. The real `inclusive-sum` workspace test passed
