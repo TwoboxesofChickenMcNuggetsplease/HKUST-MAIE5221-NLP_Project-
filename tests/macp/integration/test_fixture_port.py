@@ -434,8 +434,8 @@ def test_revocation_during_c_file_write_never_publishes(fixture_host, monkeypatc
     host = fixture_host
     original = PrivateWorkspace.write_bytes
 
-    def revoke(workspace, path, content):
-        result = original(workspace, path, content)
+    def revoke(workspace, path, content, *, cancellation=None):
+        result = original(workspace, path, content, cancellation=cancellation)
         if content == REPAIR.encode():
             host.vault.revoke_scope(host.scope)
         return result

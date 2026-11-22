@@ -591,6 +591,23 @@ def test_final_checks_require_separate_coder_and_root_observations(
     assert recorded.pipeline.root_metrics(recorded.run)["observed_tool_calls"] == 3
 
 
+@pytest.mark.parametrize("complete", [True, False], ids=["complete", "partial"])
+def test_one_check_cannot_identify_two_rework_candidates(config, complete):
+    trial = executed(config, "coder_reviewer", rework=True)
+    payload = report_with(config, trial).model_dump(mode="json")
+    team = payload["trials"][1]
+    if not complete:
+        team["outcome"] = "inconclusive"
+        team["pipeline"]["tool_coverage_complete"] = False
+    attempts = team["run"]["attempts"]
+    first = attempts[1]["handoff"]["checks"][0]
+    final = attempts[-2]["handoff"]["checks"]
+    # Keep the final coder's and coordinator's independent checks intact.
+    final.append({**first, "checked_snapshot": final[0]["checked_snapshot"]})
+    with pytest.raises(ValidationError, match="multiple snapshots"):
+        PilotReport.model_validate_json(json.dumps(payload))
+
+
 def test_completed_agent_without_model_evidence_is_not_accepted(config):
     trial = executed(config, "coder_reviewer")
     run = trial.run.model_copy(update={"usage": trial.run.usage[:-1]})

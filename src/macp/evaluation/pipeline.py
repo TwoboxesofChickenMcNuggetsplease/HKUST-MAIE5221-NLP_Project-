@@ -190,11 +190,19 @@ class PipelineEvidence(ContractModel):
             if key in operations:
                 raise ValueError("A tool operation cannot be counted twice.")
             operations[key] = item
-        if self.tool_coverage_complete:
-            for attempt in run.attempts:
-                for check in (
-                    attempt.handoff.checks if attempt.handoff is not None else ()
-                ):
+        checked_snapshots: dict[str, SnapshotRef] = {}
+        for attempt in run.attempts:
+            if attempt.handoff is None:
+                continue
+            for check in attempt.handoff.checks:
+                snapshot = checked_snapshots.setdefault(
+                    check.operation_id, check.checked_snapshot
+                )
+                if snapshot != check.checked_snapshot:
+                    raise ValueError(
+                        "A check operation cannot refer to multiple snapshots."
+                    )
+                if self.tool_coverage_complete:
                     observed_check = OperationObservation.model_validate(
                         check.model_dump(exclude={"checked_snapshot"})
                     )

@@ -9,6 +9,7 @@ to a workspace that is too small or not empty.
 from __future__ import annotations
 
 import json
+import os
 import sys
 from pathlib import Path
 from typing import Any
@@ -311,6 +312,28 @@ def test_capture_refuses_an_unreadable_regular_file(
 
     with pytest.raises(SnapshotError):
         capture(source)
+
+
+def test_unreadable_directory_prevents_capture_and_verification(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    source = _workspace(tmp_path, "coder")
+    source.write_bytes("visible.txt", b"visible")
+    snapshot = capture(source)
+    source.write_bytes("nested/extra.txt", b"extra")
+    blocked = source.root / "nested"
+    scandir = os.scandir
+
+    def scan(path):
+        if path in (blocked, str(blocked)):
+            raise PermissionError("Directory unavailable.")
+        return scandir(path)
+
+    monkeypatch.setattr(os, "scandir", scan)
+    assert source.snapshot() == {"visible.txt": b"visible"}
+    with pytest.raises(SnapshotError, match="cannot be captured"):
+        capture(source)
+    assert snapshot.verify_against(source) == ("unreadable:<workspace>",)
 
 
 def test_verify_reports_an_unreadable_tree_instead_of_no_drift(
