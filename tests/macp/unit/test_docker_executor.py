@@ -32,6 +32,7 @@ from macp.sandbox.docker import (
 from macp.sandbox.policy import SandboxLimits
 
 USABLE = DockerAvailability("test", "test", "1.0", True, "")
+CONTAINER_NAME = "macp-" + "a" * 32
 
 
 def _completed(args: list[str], code: int = 0, out: bytes = b"", err: bytes = b""):
@@ -477,11 +478,20 @@ def test_a_timed_out_create_still_reconciles_by_name() -> None:
     """The daemon may have created the container before the client gave up."""
 
     recorder = _Recorder(timeout_on="create")
-    executor = _executor(recorder)
+    result = _executor(recorder).run(_request())
 
-    executor.run(_request())
+    assert "remove" in recorder.calls and result.cleanup_ok
 
-    assert "remove" in recorder.calls
+
+def test_a_timed_out_create_cannot_confirm_cleanup_from_absence() -> None:
+    recorder = _Recorder(
+        timeout_on="create", remove_code=1,
+        inspect=(1, f"Error: No such container: {CONTAINER_NAME}".encode("ascii")),
+    )
+    result = _executor(recorder)._run_named(_request(), name=CONTAINER_NAME)
+
+    assert result.timed_out and not result.cleanup_ok
+    assert recorder.calls == ["create", "remove"]
 
 
 def test_timeout_force_removes_container_before_any_artifact_diagnostics() -> None:
@@ -530,17 +540,18 @@ def test_collection_failure_after_normal_completion_is_not_a_timeout() -> None:
 
 def test_absent_container_is_a_clean_cleanup() -> None:
     recorder = _Recorder(
-        remove_code=1, inspect=(1, b"Error: No such container: macp-0123456789ab")
+        remove_code=1, inspect=(1, f"Error: No such container: {CONTAINER_NAME}".encode("ascii"))
     )
     executor = _executor(recorder)
 
-    result = executor.run(_request())
+    result = executor._run_named(_request(), name=CONTAINER_NAME)
 
     assert result.cleanup_ok is True
 
 
-def test_unknown_container_state_is_not_a_clean_cleanup() -> None:
-    recorder = _Recorder(remove_code=1, inspect=(1, b"Cannot connect to the daemon"))
+@pytest.mark.parametrize("message", [b"Cannot connect to the daemon", b"No such file or directory"])
+def test_unknown_container_state_is_not_a_clean_cleanup(message: bytes) -> None:
+    recorder = _Recorder(remove_code=1, inspect=(1, message))
     executor = _executor(recorder)
 
     result = executor.run(_request())

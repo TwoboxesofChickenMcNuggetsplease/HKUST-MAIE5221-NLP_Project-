@@ -411,3 +411,62 @@ Test files above, the per-file counts, the full-suite result, the container
 policy, and the two follow-up defects the week-2 audit found (see
 `week-02-member-c.md` §4.5). Docker acceptance remains separate from any
 provider or UI acceptance.
+
+## 10. PR #20 follow-up: local repair and verification
+
+This follow-up is based on PR #20 head `b34a183` (reviewed against `a6ce2a6`).
+The preceding Week 3 record is historical. In particular, the signal-only
+fixture teardown and the registration behavior described in sections 5.2 and
+7 are superseded by this follow-up.
+
+- The fixture parent requests cancellation through a host-only stop file and
+  waits for the helper's teardown receipt on Windows and POSIX. If that receipt
+  is lost, it can reconcile only the reserved container on the pinned endpoint,
+  after verifying the name, image, and sandbox label. A missing name does not
+  confirm cleanup if a create request may still be in flight.
+- A workspace batch rechecks cancellation after preflight and after staging,
+  before changing any destination. Writers and consistent snapshots of the
+  same resolved root share an in-process lock. Unreadable directory and entry
+  inventories fail closed rather than understating the quota.
+- `python.run` validates pure, unique `ArtifactId` values before writing.
+  Registration runs after all bytes are installed, while original files are
+  still recoverable. A registrar exception rolls back the filesystem batch
+  and returns no artifact IDs. A confirmed registry compensation returns
+  `ARTIFACT_REGISTRATION_FAILED`; an unconfirmed registry state returns
+  `ARTIFACT_REGISTRATION_UNCERTAIN`. An incomplete filesystem rollback has
+  its own `ARTIFACT_ROLLBACK_FAILED` result. The hooks do not provide a durable
+  transaction across processes; a host registrar should record the batch
+  atomically where possible.
+- Cleanup tests now compare full container ID sets from successful bounded
+  Docker queries, and the evidence recorder requires the real fixture
+  cancellation case.
+
+Verification environment: Windows, Python 3.11.15, Docker client/server
+29.7.2, Linux/amd64 image `macp-sandbox:week2` pinned to
+`sha256:7d8b793bb02f36dd7fdf01ddcb38d0594d2dcf07224d2a5ffdad2a9f1ce45488`.
+
+| Check | Observed result |
+| --- | --- |
+| `python -m pytest -q` | 2158 passed, 17 skipped, 47 deselected, 4 warnings |
+| `python -m pytest -q tests/team_integration` | 14 passed |
+| `python scripts/check_sandbox.py --image macp-sandbox:week2` | 46 passed, 1 skipped, 0 failures or errors, no required cases missing, no new residual containers |
+| `python -m ruff check src/macp tests/macp scripts` | Passed |
+| `python scripts/check_english.py` | Passed |
+| `python scripts/check_project_artifacts.py` and `python scripts/check_upstream_baseline.py` | Passed |
+
+In the real fixture case, a unique ready marker and `docker top` verified that
+pytest was running in the identified container before cancellation. The stop
+was pending until cleanup; **0.640 s** after the request, the fixture port
+confirmed termination. Container
+`e7cc1afb5ab85d095ad575b2e007a173796d17e230fea0bff37ff71b616a384c`
+was absent, the before and after ID sets matched, and no check or export was
+published. The Docker evidence recorder intentionally did not pass the full
+suite gate: `test_a_symlink_out_of_the_workspace_is_refused` was skipped
+because this Windows host could not create the symlink (`WinError 1314`).
+
+Raw evidence is retained in the local PR review output directory:
+`fixed-team-pytest.xml`, and `result.json` and `junit.xml` under
+`fixed-sandbox-evidence/sandbox-103a530097d649d68085dd1cb269ec31/`.
+No live provider, HTTP cancellation during active dispatch, or post-fix
+Linux CI run is claimed. The real fixture-port cancellation result is not
+full RFT-10 acceptance.

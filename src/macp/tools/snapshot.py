@@ -253,7 +253,10 @@ class WorkspaceSnapshot:
         if len(self.entries) > target.limits.max_workspace_files:
             raise SnapshotError("The snapshot exceeds the target file limit.")
         if not overwrite:
-            existing = target.file_count()
+            try:
+                existing = target.file_count()
+            except WorkspaceError as exc:
+                raise SnapshotError("The target inventory cannot be verified.") from exc
             if existing:
                 raise SnapshotError(
                     f"The target workspace is not empty ({existing} files)."

@@ -2,8 +2,8 @@
 
 Only the adapter runs on the host: candidate Python and pytest execute solely
 inside C's container. No shell, global environment mutation, daemon startup,
-pull, retry, or host-code fallback is provided. Losing the helper never proves
-container termination: such outcomes explicitly retain cleanup_ok=False.
+pull, retry, or host-code fallback is provided. On helper failure, the parent
+can reconcile only the container reserved for that specific run.
 """
 
 from __future__ import annotations
@@ -13,7 +13,6 @@ import hashlib
 import json
 import os
 import re
-import signal
 import subprocess
 import sys
 import tempfile
@@ -21,7 +20,7 @@ import threading
 import time
 from dataclasses import asdict, dataclass, replace
 from pathlib import Path
-from typing import Annotated
+from typing import Annotated, BinaryIO
 from uuid import uuid4
 
 from pydantic import Field, model_validator
@@ -33,8 +32,9 @@ from macp.runtime.fixture_vault import (
     PUBLIC_TEST_PATH,
     PUBLIC_TEST_SHA256,
 )
-from macp.sandbox.cancel import CancelToken, is_cancelled
+from macp.sandbox.cancel import is_cancelled
 from macp.sandbox.docker import (
+    _TEARDOWN_SECONDS,
     DockerAvailability,
     DockerExecutor,
     SandboxRequest,
@@ -47,16 +47,25 @@ _MAX_INPUT = 1024 * 1024
 _MAX_RESPONSE = 128 * 1024
 # C may reconcile rm/inspect twice (four bounded 30-second CLI calls).
 # Leave a small startup/reader allowance without ever waiting indefinitely.
-_HELPER_GRACE_SECONDS = 150
+_HELPER_GRACE_SECONDS = 4 * _TEARDOWN_SECONDS + 30
+_HELPER_POLL_SECONDS = 0.05
 _BOOTSTRAP = (
-    "import sys; sys.path.insert(0, sys.argv[1]); "
+    "import sys; from pathlib import Path; sys.path.insert(0, sys.argv[1]); "
     "from macp.runtime.local_fixture_docker import _worker_main; "
-    "raise SystemExit(_worker_main())"
+    "raise SystemExit(_worker_main(Path(sys.argv[2])))"
 )
 
 
 class LocalFixtureDockerError(ValueError):
     """An invalid trusted configuration or a request outside the fixed exercise."""
+
+
+@dataclass(frozen=True, slots=True)
+class _StopFile:
+    path: Path
+
+    def is_cancelled(self) -> bool:
+        return self.path.exists()
 
 
 class _Outcome(ContractModel):
@@ -72,7 +81,9 @@ class _Outcome(ContractModel):
 
     @model_validator(mode="after")
     def consistent(self) -> _Outcome:
-        if self.ok and (self.exit_code != 0 or self.timed_out or self.error_code is not None):
+        if self.ok and (
+            self.exit_code != 0 or self.timed_out or self.cancelled or self.error_code is not None
+        ):
             raise ValueError("Inconsistent captured outcome.")
         return self
 
@@ -95,54 +106,42 @@ def _failure(
     )
 
 
-def _stop_helper(process: subprocess.Popen[bytes]) -> None:
-    """Ask the helper to stop, preferring a signal it can clean up after.
-
-    SIGTERM lets the helper cancel its own executor and report whether the
-    container was removed; a hard kill leaves that unknown, which the caller
-    then reports as an unconfirmed cleanup rather than a clean cancellation.
-    """
-
+def _read_receipt(output: BinaryIO, nonce: str, started: float) -> SandboxRunResult:
+    output.seek(0)
+    raw = output.read(_MAX_RESPONSE + 1)
+    if len(raw) > _MAX_RESPONSE:
+        return _failure("LOCAL_FIXTURE_RESPONSE_LIMIT", started)
     try:
+        envelope = json.loads(raw)
         if (
-            os.name != "nt"
-            and hasattr(signal, "SIGTERM")
-            and hasattr(process, "send_signal")
+            not isinstance(envelope, dict)
+            or set(envelope) != {"nonce", "result"}
+            or envelope["nonce"] != nonce
         ):
-            process.send_signal(signal.SIGTERM)
-        elif hasattr(process, "terminate"):
-            process.terminate()
-    except (OSError, ValueError):
+            return _failure("LOCAL_FIXTURE_RESPONSE_INVALID", started)
+        return _Outcome.model_validate(envelope["result"]).result()
+    except ValueError:
+        return _failure("LOCAL_FIXTURE_RESPONSE_INVALID", started)
+
+
+def _reap_helper(process: subprocess.Popen[bytes], waiter: threading.Thread | None) -> bool:
+    """Stop an unresponsive helper without blocking on its input pipe."""
+    exited = False
+    try:
+        if process.poll() is None:
+            process.kill()
+        process.wait(timeout=2)
+        exited = True
+    except (OSError, subprocess.SubprocessError):
         pass
-
-
-def _cancelled_outcome(
-    started: float,
-    process: subprocess.Popen[bytes],
-    output,
-    nonce: str,
-) -> SandboxRunResult:
-    """Use the helper's own receipt when it stopped cleanly, else be honest."""
-
-    if process.returncode == 0:
-        output.seek(0)
-        raw = output.read(_MAX_RESPONSE + 1)
-        if 0 < len(raw) <= _MAX_RESPONSE:
-            try:
-                envelope = json.loads(raw)
-                if (
-                    isinstance(envelope, dict)
-                    and set(envelope) == {"nonce", "result"}
-                    and envelope["nonce"] == nonce
-                ):
-                    parsed = _Outcome.model_validate(envelope["result"])
-                    if parsed.cancelled:
-                        return parsed.result()
-            except Exception:  # noqa: BLE001 - an unreadable receipt proves nothing
-                raw = b""
-    return replace(
-        _failure("SANDBOX_CANCELLED", started, cleanup_ok=False), cancelled=True
-    )
+    if waiter is not None and waiter.is_alive():
+        waiter.join(_HELPER_POLL_SECONDS)
+    if process.stdin is not None and (waiter is None or not waiter.is_alive()):
+        try:
+            process.stdin.close()
+        except (OSError, ValueError):
+            pass
+    return exited
 
 
 def _endpoint(value: str) -> str:
@@ -247,6 +246,45 @@ class LocalFixtureDocker:
     def availability(self) -> DockerAvailability:
         return self._availability
 
+    def _reconcile_container(self, name: str) -> bool:
+        """Remove the exact owned ID after losing the helper's cleanup receipt.
+
+        Absence by name alone is not proof on this path: the daemon might
+        still be processing a create sent before the helper failed.
+        """
+        environment = _child_environment(self.endpoint)
+
+        def docker(*args: str) -> subprocess.CompletedProcess[bytes] | None:
+            try:
+                return subprocess.run(
+                    [str(self.docker_bin), *args], env=environment, shell=False,
+                    capture_output=True, timeout=_TEARDOWN_SECONDS, check=False,
+                )
+            except (OSError, subprocess.SubprocessError):
+                return None
+
+        inspected = docker(
+            "inspect", "--type", "container", "--format",
+            '{{.Id}} {{.Image}} {{.Name}} {{index .Config.Labels "macp.sandbox"}}', name,
+        )
+        if inspected is None or inspected.returncode != 0:
+            return False
+        fields = inspected.stdout.split()
+        if (
+            len(fields) != 4 or re.fullmatch(rb"[0-9a-f]{64}", fields[0]) is None
+            or fields[1:] != [self.image.encode("ascii"), f"/{name}".encode("ascii"), b"1"]
+        ):
+            return False
+        container_id = fields[0].decode("ascii")
+        removed = docker("rm", "-f", container_id)
+        if removed is not None and removed.returncode == 0:
+            return True
+        remaining = docker("inspect", "--type", "container", container_id)
+        return (
+            remaining is not None and remaining.returncode != 0
+            and f"no such container: {container_id}".encode("ascii") in remaining.stderr.lower()
+        )
+
     def run(
         self, request: SandboxRequest, *, cancellation: object = None
     ) -> SandboxRunResult:
@@ -257,6 +295,8 @@ class LocalFixtureDocker:
             return _failure("LOCAL_FIXTURE_REQUEST_DENIED", started, cleanup_ok=True)
         if not self._availability.usable:
             return _failure("SANDBOX_UNAVAILABLE", started, cleanup_ok=True)
+        if is_cancelled(cancellation):
+            return _failure("SANDBOX_CANCELLED", started, cleanup_ok=True, cancelled=True)
         nonce = uuid4().hex
         payload = json.dumps({
             "nonce": nonce, "image_id": self.image, "endpoint": self.endpoint,
@@ -266,85 +306,75 @@ class LocalFixtureDocker:
         }, ensure_ascii=True, separators=(",", ":")).encode("ascii")
         if len(payload) > _MAX_INPUT:
             return _failure("LOCAL_FIXTURE_INPUT_LIMIT", started, cleanup_ok=True)
-        process = None
+        limits = request.limits
+        assert limits is not None  # _request_copy materialises the limits.
+        timeout = limits.timeout_seconds + _HELPER_GRACE_SECONDS
+        process: subprocess.Popen[bytes] | None = None
+        waiter: threading.Thread | None = None
+        cancelled = reaped = False
         try:
-            # Only trusted adapter code writes here; C captures container streams
-            # separately. A fixed-length read avoids buffering a malformed reply.
-            with tempfile.TemporaryFile(mode="w+b") as output:
-                process = subprocess.Popen(
-                    [sys.executable, "-I", "-c", _BOOTSTRAP, str(Path(__file__).resolve().parents[2])],
+            # The stop file is private to the two host processes. Its path is
+            # neither mounted nor passed into Docker. No OS signal is required.
+            with (
+                tempfile.TemporaryDirectory(prefix="macp-fixture-control-") as directory,
+                tempfile.TemporaryFile(mode="w+b") as output,
+            ):
+                stop = Path(directory).resolve() / "stop"
+                child = process = subprocess.Popen(
+                    [sys.executable, "-I", "-c", _BOOTSTRAP,
+                     str(Path(__file__).resolve().parents[2]), str(stop)],
                     stdin=subprocess.PIPE, stdout=output, stderr=subprocess.DEVNULL,
                     env=_child_environment(self.endpoint), shell=False, close_fds=True,
                     creationflags=subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0,
                 )
-                # ``communicate`` sends the payload and waits; it runs in a
-                # thread so this one can keep polling for a stop. A stop then
-                # signals the helper, which cancels its own executor and
-                # reports whether the container was removed.
                 state: dict[str, str] = {}
 
                 def wait_for_helper() -> None:
                     try:
-                        process.communicate(
-                            input=payload,
-                            timeout=request.limits.timeout_seconds
-                            + _HELPER_GRACE_SECONDS,
-                        )
+                        child.communicate(input=payload, timeout=timeout)
                         state["finished"] = "yes"
                     except subprocess.TimeoutExpired:
                         state["finished"] = "timeout"
                     except Exception:  # noqa: BLE001 - reported as failed below
                         state["finished"] = "error"
 
+                deadline = time.monotonic() + timeout
                 waiter = threading.Thread(target=wait_for_helper, daemon=True)
-                waiter.start()
-                cancelled = False
-                while waiter.is_alive():
-                    if is_cancelled(cancellation):
-                        cancelled = True
-                        _stop_helper(process)
-                        break
-                    waiter.join(0.05)
-                if cancelled:
-                    # Give the helper time to write its receipt; if it cannot,
-                    # the cleanup stays unconfirmed rather than assumed.
-                    waiter.join(5)
-                    return _cancelled_outcome(started, process, output, nonce)
-                if state.get("finished") == "timeout":
-                    _stop_helper(process)
-                    return _failure(
-                        "LOCAL_FIXTURE_HELPER_TIMEOUT", started, timed_out=True
-                    )
-                if state.get("finished") == "error":
-                    return _failure("LOCAL_FIXTURE_HELPER_FAILED", started)
-                if process.returncode != 0:
-                    return _failure("LOCAL_FIXTURE_HELPER_FAILED", started)
-                output.seek(0)
-                raw = output.read(_MAX_RESPONSE + 1)
-                if len(raw) > _MAX_RESPONSE:
-                    return _failure("LOCAL_FIXTURE_RESPONSE_LIMIT", started)
-                envelope = json.loads(raw)
-                if set(envelope) != {"nonce", "result"} or envelope["nonce"] != nonce:
-                    return _failure("LOCAL_FIXTURE_RESPONSE_INVALID", started)
-                return _Outcome.model_validate(envelope["result"]).result()
-        except Exception:  # noqa: BLE001 - do not expose helper diagnostics or infer cleanup.
-            return _failure("LOCAL_FIXTURE_HELPER_FAILED", started)
-        finally:
-            if process is not None:
                 try:
-                    if process.poll() is None:
-                        process.kill()
-                    process.wait(timeout=2)
-                except (OSError, subprocess.SubprocessError):
-                    pass  # Killing this helper is not evidence of container cleanup.
-                if process.stdin is not None:
-                    try:
-                        process.stdin.close()
-                    except (OSError, ValueError):
-                        pass  # A failed pipe close must not mask an unknown outcome.
+                    waiter.start()
+                    while waiter.is_alive():
+                        if not cancelled and is_cancelled(cancellation):
+                            cancelled = True
+                            stop.touch(exist_ok=False)
+                        remaining = deadline - time.monotonic()
+                        if remaining <= 0:
+                            break
+                        waiter.join(min(remaining, _HELPER_POLL_SECONDS))
+                    if waiter.is_alive() or state.get("finished") == "timeout":
+                        result = _failure("LOCAL_FIXTURE_HELPER_TIMEOUT", started, timed_out=True)
+                    elif state.get("finished") != "yes" or child.returncode != 0:
+                        result = _failure("LOCAL_FIXTURE_HELPER_FAILED", started)
+                    else:
+                        result = _read_receipt(output, nonce, started)
+                finally:
+                    reaped = _reap_helper(child, waiter)
+        except Exception:  # noqa: BLE001 - do not expose helper diagnostics or infer cleanup.
+            result = _failure("LOCAL_FIXTURE_HELPER_FAILED", started)
+
+        if process is not None and not result.cleanup_ok:
+            removed = self._reconcile_container(f"macp-{nonce}")
+            result = replace(result, cleanup_ok=reaped and removed)
+        if cancelled or result.cancelled or is_cancelled(cancellation):
+            # A late normal receipt can confirm removal, but not turn an
+            # observed stop into a successful check.
+            return replace(
+                result, ok=False, timed_out=False, cancelled=True,
+                error_code="SANDBOX_CANCELLED" if result.cleanup_ok else "SANDBOX_CLEANUP_FAILED",
+            )
+        return result
 
 
-def _worker_main() -> int:
+def _worker_main(stop: Path) -> int:
     """Private fixed bootstrap; stdout is one bounded JSON receipt, not a CLI."""
     started, nonce = time.monotonic(), ""
     result = _failure("LOCAL_FIXTURE_HELPER_FAILED", started)
@@ -376,14 +406,8 @@ def _worker_main() -> int:
         executor = DockerExecutor(
             configured.image, docker_bin=str(configured.docker_bin), availability=configured.availability(),
         )
-        # A stop reaches this process as SIGTERM (see ``_stop_helper``). The
-        # handler only sets a flag; the executor polls it and removes the
-        # container, so the receipt can still report confirmed teardown.
-        token = CancelToken()
-        if os.name != "nt" and hasattr(signal, "SIGTERM"):
-            signal.signal(signal.SIGTERM, lambda *_: token.cancel())
         result = _outcome(
-            executor.run(request, cancellation=token),
+            executor._run_named(request, name=f"macp-{nonce}", cancellation=_StopFile(stop)),
             request.limits.max_output_chars,
         ).result()
     except Exception:  # noqa: BLE001 - an ambiguous helper outcome never confirms teardown.
