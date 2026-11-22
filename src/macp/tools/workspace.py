@@ -253,12 +253,103 @@ class PrivateWorkspace:
         finally:
             os.close(descriptor)
 
+    def usage_bytes(self) -> int:
+        """Total size of the regular files currently in the workspace.
+
+        Symlinks are not followed and therefore contribute nothing. A vanished
+        entry is skipped rather than failing the measurement.
+        """
+
+        total = 0
+        for directory, child_dirs, filenames in os.walk(
+            self._root, followlinks=False
+        ):
+            child_dirs[:] = [
+                name
+                for name in child_dirs
+                if not (Path(directory) / name).is_symlink()
+            ]
+            for name in filenames:
+                path = Path(directory) / name
+                if path.is_symlink():
+                    continue
+                try:
+                    info = path.stat()
+                except OSError:
+                    continue
+                if stat.S_ISREG(info.st_mode):
+                    total += info.st_size
+        return total
+
+    def file_count(self) -> int:
+        """Number of regular files in the workspace."""
+
+        count = 0
+        for directory, child_dirs, filenames in os.walk(
+            self._root, followlinks=False
+        ):
+            child_dirs[:] = [
+                name
+                for name in child_dirs
+                if not (Path(directory) / name).is_symlink()
+            ]
+            for name in filenames:
+                path = Path(directory) / name
+                if path.is_symlink():
+                    continue
+                try:
+                    if stat.S_ISREG(path.stat().st_mode):
+                        count += 1
+                except OSError:
+                    continue
+        return count
+
+    def reserve(self, relative: str, size: int) -> None:
+        """Check that writing ``size`` bytes to ``relative`` fits the quota.
+
+        The budget covers the whole tree, not one file: without this, 512 files
+        of 64 MiB each all pass a per-file check. An overwrite only counts the
+        difference, so re-writing a file does not double-count it.
+
+        Raises:
+            WorkspaceQuotaError: If the tree or the file count would exceed the
+                limits.
+            SandboxSecurityError: If the path escapes the workspace.
+        """
+
+        if size < 0:
+            raise WorkspaceError("The size cannot be negative.")
+        path = self._resolve(relative)
+        quota = self._limits.workspace_mb * 1024 * 1024
+        existing = 0
+        try:
+            info = path.lstat()
+        except OSError:
+            info = None
+        if info is not None and stat.S_ISREG(info.st_mode):
+            existing = info.st_size
+        elif info is not None and stat.S_ISLNK(info.st_mode):
+            raise SandboxSecurityError(
+                "Refusing to write through a symbolic link.",
+                requested_path=relative,
+            )
+        projected = self.usage_bytes() - existing + size
+        if projected > quota:
+            raise WorkspaceQuotaError("The workspace quota would be exceeded.")
+        count = self.file_count()
+        if info is None and count + 1 > self._limits.max_workspace_files:
+            raise WorkspaceQuotaError("The workspace file limit would be exceeded.")
+
     def write_bytes(self, relative: str, content: bytes) -> None:
         """Write one file, refusing symlinks and oversized content.
 
         The parent directory is created only after re-checking that it resolves
         inside the workspace, and the final open uses ``O_NOFOLLOW`` so a
         planted symlink cannot redirect the write.
+
+        The quota is checked against the whole tree (see :meth:`reserve`) before
+        the open, so a workspace cannot be grown past ``workspace_mb`` in total
+        or past ``max_workspace_files`` entries.
         """
 
         if not isinstance(content, (bytes, bytearray)):
@@ -266,6 +357,7 @@ class PrivateWorkspace:
         limit = self._limits.workspace_mb * 1024 * 1024
         if len(content) > limit:
             raise WorkspaceError("Content exceeds the workspace quota.")
+        self.reserve(relative, len(content))
 
         path = self._resolve(relative)
         parent = path.parent
@@ -349,6 +441,8 @@ class PrivateWorkspace:
 
         limit = self._limits.workspace_mb * 1024 * 1024
         total = 0
+        replaced = 0
+        new_files = 0
         targets: list[tuple[str, Path, bytes]] = []
         seen_paths: set[str] = set()
         for relative, raw in contents.items():
@@ -402,6 +496,11 @@ class PrivateWorkspace:
                 raise WorkspaceError("The target cannot be inspected.") from exc
             if info is not None and not stat.S_ISREG(info.st_mode):
                 raise WorkspaceError("The target is not a regular file.")
+            if info is None:
+                new_files += 1
+            else:
+                # An overwrite only adds the difference, not a second copy.
+                replaced += info.st_size
             parent = path.parent
             try:
                 resolved_parent = parent.resolve(strict=False)
@@ -410,6 +509,20 @@ class PrivateWorkspace:
             except (OSError, RuntimeError) as exc:
                 raise WorkspaceError("The parent directory cannot be resolved.") from exc
             targets.append((relative, path, data))
+
+        # A batch that fits on its own can still push the whole tree over its
+        # budget, so the projection includes what the workspace already holds.
+        # Like the single-file check this is not atomic with the commit; it is
+        # the last cheap point before any filesystem mutation.
+        projected = self.usage_bytes() - replaced + total
+        if projected > limit:
+            raise WorkspaceQuotaError(
+                "Returned artifacts would exceed the workspace quota."
+            )
+        if self.file_count() + new_files > self._limits.max_workspace_files:
+            raise WorkspaceQuotaError(
+                "Returned artifacts would exceed the workspace file limit."
+            )
 
         # A destination cannot also be another destination's parent. Without
         # this check, staging `a` and `a/b` could turn one entry into a

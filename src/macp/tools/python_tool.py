@@ -14,6 +14,7 @@ import os
 from collections.abc import Mapping
 from typing import Any
 
+from macp.sandbox.cancel import current_token, is_cancelled
 from macp.sandbox.docker import DockerExecutor, SandboxRequest
 from macp.sandbox.policy import SandboxLimits, SandboxSecurityError
 from macp.tools.broker import PublicationCandidate
@@ -193,6 +194,18 @@ def register_python_tool(
         args: list[str] | None = None,
         artifact_paths: list[str] | None = None,
     ) -> ToolResult | PublicationCandidate:
+        # The broker installs the caller's token for the duration of this
+        # handler. Reading it here is what turns a host-side "stop" into a
+        # container kill; the broker's own fence cannot reach inside the run.
+        token = current_token()
+        if is_cancelled(token):
+            return ToolResult(
+                operation_id="sandbox",
+                ok=False,
+                error_code="CANCELLED",
+                safe_summary="The operation was cancelled before the sandbox started.",
+            )
+
         availability = executor.availability()
         if not availability.usable:
             return ToolResult(
@@ -247,7 +260,7 @@ def register_python_tool(
             limits=effective,
             artifact_paths=tuple(artifact_paths or ()),
         )
-        result = executor.run(request)
+        result = executor.run(request, cancellation=token)
 
         # Publication is gated on the outcome, then on the whole batch. Three
         # separate rules, because each failure mode is different:
@@ -258,6 +271,17 @@ def register_python_tool(
         # 3. every destination is validated before the first write, and each
         #    write is atomic, so a bad path cannot leave a half-published set.
         cleanup_ok = getattr(result, "cleanup_ok", True)
+
+        if getattr(result, "cancelled", False):
+            # The executor says what happened to the container; the tool layer
+            # speaks the broker's vocabulary. One cancellation code reaches the
+            # caller, whichever layer noticed first.
+            return _tool_result(
+                result,
+                artifact_ids=(),
+                summary="The sandbox job was cancelled.",
+                error_code="CANCELLED",
+            )
 
         if not result.ok:
             return _tool_result(result, artifact_ids=(), summary="Sandbox job failed.")

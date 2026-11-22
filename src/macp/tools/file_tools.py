@@ -12,10 +12,11 @@ not inside the container. The container only receives a snapshot for the
 
 from __future__ import annotations
 
+from macp.sandbox.cancel import current_token, is_cancelled
 from macp.sandbox.policy import SandboxLimits, SandboxSecurityError
 from macp.tools.registry import ResourceBinding, ToolDefinition, ToolRegistry
 from macp.tools.result import ToolResult
-from macp.tools.workspace import PrivateWorkspace, WorkspaceError
+from macp.tools.workspace import PrivateWorkspace, WorkspaceError, WorkspaceQuotaError
 
 __all__ = ["register_file_tools"]
 
@@ -99,6 +100,11 @@ def register_file_tools(
         )
 
     def write_file(path: str, content: str) -> ToolResult:
+        # A write is the only file operation with a lasting effect, so it is the
+        # one place worth checking cancellation: an abandoned request must not
+        # modify the workspace.
+        if is_cancelled(current_token()):
+            return _failure("CANCELLED", "The operation was cancelled.")
         try:
             # An arbitrary Python string can contain an unpaired surrogate,
             # which strict UTF-8 encoding rejects. That must be a typed failure,
@@ -112,6 +118,10 @@ def register_file_tools(
             workspace.write_bytes(path, encoded)
         except SandboxSecurityError:
             return _failure("PATH_REJECTED", f"Path rejected: {path!r}.")
+        except WorkspaceQuotaError:
+            # Distinguishes "the file is fine but the workspace is full" from
+            # "this path cannot be written", so the caller can act on it.
+            return _failure("QUOTA_EXCEEDED", "The workspace quota is exhausted.")
         except WorkspaceError:
             return _failure("WORKSPACE_ERROR", f"File not writable: {path!r}.")
         return ToolResult(

@@ -86,7 +86,9 @@ class _Executor:
     def availability(self, *, refresh: bool = False) -> DockerAvailability:
         return USABLE
 
-    def run(self, request: SandboxRequest) -> SandboxRunResult:
+    def run(
+        self, request: SandboxRequest, *, cancellation: object = None
+    ) -> SandboxRunResult:
         self.requests.append(request)
         if self.on_run is not None:
             self.on_run()

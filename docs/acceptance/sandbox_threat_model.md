@@ -418,6 +418,15 @@ Model-generated code is treated as **untrusted and potentially adversarial**. It
 | Cleanup failure is not success | Python tool | Implemented | `test_week2_boundaries.py` (`SANDBOX_CLEANUP_FAILED`) |
 | Lone surrogate in file content | File tool | Implemented | `test_week2_boundaries.py` (`INVALID_CONTENT`) |
 | Input staged per file, no archive buffer | Launcher | Implemented | `_staging_plan` + `exec -i` (`umask 077`); every name validated before the first write |
+| Cancellation refused before effects | Broker | Implemented | `test_week3_cancellation.py` (entry, pre-handler, publication) |
+| Cancellation during work downgrades the verdict | Broker | Implemented, run | output kept, `CANCELLED`; `test_tool_cancellation.py` |
+| Unreadable token fails closed | Cancellation | Implemented | `test_week3_cancellation.py` (raising, missing, unboolable) |
+| Kill on cancel or deadline removes the container | Launcher | Implemented, run | `_execute` poll loop; `test_tool_timeout.py`, `test_tool_cancellation.py` |
+| No forked child survives teardown | Launcher | Implemented, run | `test_tool_timeout.py::test_a_forked_child_does_not_survive_the_timeout` |
+| Interrupted job publishes nothing | Python tool / broker | Implemented, run | `test_tool_timeout.py`, `test_tool_cancellation.py`; publication re-fences while locked |
+| Whole-tree byte and file-count quota | Workspace | Implemented, run | `test_workspace_quota.py` (4), `test_week3_quota.py` (10) |
+| Reviewer snapshot is immutable and tamper-evident | Snapshot | Implemented | `test_week3_snapshot.py` (23), `test_workspace_artifact_scope.py` (10) |
+| Artifact / note download scope denial | Broker | Implemented | `test_workspace_artifact_scope.py`, `test_week3_scope.py` (10) |
 | Exit status is independent of workload identity | Launcher | Implemented, not run | Foreground `docker exec` status; no workload-writable status file; `test_docker_executor.py` |
 | Timeout stops workload before diagnostics | Launcher | Implemented, not run | Immediate forced container removal; `test_docker_executor.py` |
 | Typed grant paths resolve to host ResourceIds | Broker | Implemented | `test_pr17_followup.py` |
@@ -463,11 +472,15 @@ Result:
 843 passed, 29 skipped in 22.46s    context isolation and copy semantics
 951 passed, 29 skipped in 30.26s    week-2 tools and self-review (unit only)
 984 passed, 29 skipped in 29.53s     week-2 runtime-review fixes (unit only)
+1112 passed, 29 skipped in 39.93s    week-3 cancellation, quota, snapshot, scope
 ```
 
 A combined run of the same unit tree plus
-`tests/macp/integration/test_tool_broker.py` reports **1004 passed, 29 skipped in
-29.53s**; the integration file adds 20 cases and no skips.
+`tests/macp/integration/test_tool_broker.py` reports **1090 passed, 29 skipped in
+36.41s**; the integration file adds 20 cases and no skips.
+
+The week-3 sandbox suites add 20 real-container cases
+(`-m sandbox tests/macp/integration`, 34 passed, 40 deselected in 20.83 s).
 
 The skips are 26 PowerShell-only `test_reference_bootstrap.py` cases plus 3
 Windows-only device-semantics cases; none is a passing isolation check.

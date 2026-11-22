@@ -200,6 +200,12 @@ class ToolDefinition:
             than one argument with different authority — for example a script
             it reads and artifacts it writes. Declaring the same argument twice
             with different authority is a registration error.
+        resource_kind: What the shorthand identifiers name. ``"file"`` is a
+            workspace file, ``"artifact"`` an exported artifact, ``"note"`` a
+            confirmed note. The broker enforces the same scope for all three;
+            the kind exists so a denial names the right thing and so a policy
+            layer can distinguish "may read a file" from "may download a
+            delivered artifact". Full bindings carry their own ``kind``.
     """
 
     name: str
@@ -210,6 +216,7 @@ class ToolDefinition:
     resource_parameter: str | None = None
     resource_access: Literal["read", "write"] = "read"
     resources: tuple[ResourceBinding, ...] = ()
+    resource_kind: Literal["file", "artifact", "note"] = "file"
 
     def __post_init__(self) -> None:
         if _NAME_PATTERN.fullmatch(self.name) is None:
@@ -280,8 +287,15 @@ class ToolDefinition:
                     f"Tool {self.name!r} resource_access must be 'read' or "
                     "'write'."
                 )
+            if self.resource_kind not in {"file", "artifact", "note"}:
+                raise ToolRegistryError(
+                    f"Tool {self.name!r} resource_kind must be 'file', "
+                    "'artifact', or 'note'."
+                )
             shorthand = ResourceBinding(
-                parameter=self.resource_parameter, access=self.resource_access
+                parameter=self.resource_parameter,
+                access=self.resource_access,
+                kind=self.resource_kind,
             )
             for existing in bindings:
                 if existing.parameter != shorthand.parameter:

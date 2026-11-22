@@ -50,6 +50,7 @@ from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
+from macp.sandbox.cancel import is_cancelled
 from macp.sandbox.policy import (
     SandboxLimits,
     SandboxSecurityError,
@@ -82,6 +83,10 @@ _STAGE_SCRIPT = 'umask 077; mkdir -p -- "$1" && cat > "$2"'
 #: Budget for reading artifacts after the job has finished. Stream capture
 #: runs concurrently with foreground execution under bounded host buffers.
 _POST_RUN_SECONDS = 15.0
+
+#: How often the run loop asks the cancellation token whether to stop. Short
+#: enough to be responsive, long enough that a 30-second job is not a busy loop.
+_CANCEL_POLL_SECONDS = 0.1
 
 #: How much of one exported file is read per ``read`` call. Bounds the memory a
 #: single loop iteration can allocate for an artifact that turns out to be huge.
@@ -156,6 +161,7 @@ class SandboxRunResult:
     error_code: str | None = None
     cleanup_ok: bool = True
     missing_artifacts: tuple[str, ...] = ()
+    cancelled: bool = False
 
 
 class _SandboxFailure(Exception):
@@ -174,6 +180,13 @@ class _SandboxFailure(Exception):
         super().__init__(message)
 
 
+class _SandboxCancelled(_SandboxFailure):
+    """Internal: the caller cancelled the job before it finished."""
+
+    def __init__(self, message: str = "The job was cancelled.") -> None:
+        super().__init__("SANDBOX_CANCELLED", message)
+
+
 class _SandboxTimeout(_SandboxFailure):
     """Internal: any step exceeded the job deadline."""
 
@@ -189,6 +202,7 @@ class _ExecResult:
     stdout: str
     stderr: str
     timed_out: bool = False
+    cancelled: bool = False
     cleanup_ok: bool | None = None
 
 
@@ -366,8 +380,21 @@ class DockerExecutor:
             self._availability = probe_docker(docker_bin=self._docker_bin)
         return self._availability
 
-    def run(self, request: SandboxRequest) -> SandboxRunResult:
-        """Execute one job, or refuse when the sandbox is unusable."""
+    def run(
+        self,
+        request: SandboxRequest,
+        *,
+        cancellation: Any = None,
+    ) -> SandboxRunResult:
+        """Execute one job, or refuse when the sandbox is unusable.
+
+        Args:
+            request: The argv, input files, limits, and declared artifacts.
+            cancellation: Optional token polled while the container runs. A
+                cancelled job is killed, its partial output is still collected,
+                and the result carries ``cancelled=True``. The container is
+                always removed, so no execution process survives the call.
+        """
 
         started = time.perf_counter()
         availability = self.availability()
@@ -380,6 +407,20 @@ class DockerExecutor:
                 timed_out=False,
                 duration_ms=self._elapsed_ms(started),
                 error_code="SANDBOX_UNAVAILABLE",
+            )
+
+        # Stop before creating anything: a cancelled request must not leave a
+        # container, a staged input, or an artifact behind.
+        if is_cancelled(cancellation):
+            return SandboxRunResult(
+                ok=False,
+                exit_code=None,
+                stdout="",
+                stderr="",
+                timed_out=False,
+                duration_ms=self._elapsed_ms(started),
+                error_code="SANDBOX_CANCELLED",
+                cancelled=True,
             )
 
         name = f"macp-{uuid.uuid4().hex[:12]}"
@@ -413,15 +454,22 @@ class DockerExecutor:
             # The tmpfs mounts only exist while the container runs, so staging
             # must happen after start. The idle process keeps the mounts alive.
             self._start(name, limits, deadline)
+            if is_cancelled(cancellation):
+                raise _SandboxCancelled()
             if request.files:
                 self._stage(name, request, limits, deadline)
-            execution = self._execute(name, request, limits, deadline)
+            execution = self._execute(name, request, limits, deadline, cancellation)
             stdout = execution.stdout
             stderr = execution.stderr
             error_code: str | None = None
             timed_out = execution.timed_out
+            cancelled = execution.cancelled
             exit_code = execution.exit_code
-            if timed_out:
+            if cancelled:
+                error_code = "SANDBOX_CANCELLED"
+                cleaned = execution.cleanup_ok is True
+                cleanup_completed = True
+            elif timed_out:
                 error_code = "SANDBOX_TIMEOUT"
                 cleaned = execution.cleanup_ok is True
                 cleanup_completed = True
@@ -447,6 +495,7 @@ class DockerExecutor:
             result = SandboxRunResult(
                 ok=(
                     not timed_out
+                    and not cancelled
                     and error_code is None
                     and exit_code == 0
                 ),
@@ -458,6 +507,7 @@ class DockerExecutor:
                 artifacts=artifacts,
                 error_code=error_code,
                 missing_artifacts=missing,
+                cancelled=cancelled,
             )
         except _SandboxFailure as exc:
             result = SandboxRunResult(
@@ -468,6 +518,7 @@ class DockerExecutor:
                 timed_out=isinstance(exc, _SandboxTimeout),
                 duration_ms=self._elapsed_ms(started),
                 error_code=exc.code,
+                cancelled=isinstance(exc, _SandboxCancelled),
             )
         except Exception:  # noqa: BLE001 - executor must not escape
             result = SandboxRunResult(
@@ -611,18 +662,30 @@ class DockerExecutor:
         request: SandboxRequest,
         limits: SandboxLimits,
         deadline: datetime,
+        cancellation: Any = None,
     ) -> _ExecResult:
         """Run a foreground exec while keeping both output pipes drained.
 
         The readers retain at most the same per-stream cap used by the former
         tmpfs collector, but continue draining after that cap so a chatty job
-        cannot block on a full host pipe. On timeout, daemon removal happens
-        before waiting for the Docker CLI or joining either reader.
+        cannot block on a full host pipe. On timeout or cancellation, daemon
+        removal happens before waiting for the Docker CLI or joining either
+        reader: removing the container is what stops the job's process tree,
+        and killing only the client would leave it running.
         """
 
         timeout = self._remaining(deadline, limits)
         if timeout <= 0:
             raise _SandboxTimeout("The job deadline passed before the run step.")
+        # The run may not outlive its own envelope, even when the caller passed
+        # a more generous absolute deadline. Clamping once keeps the poll loop
+        # monotonic: comparing against a value that is itself clamped by the
+        # envelope never reaches zero.
+        deadline = min(
+            deadline,
+            datetime.now(timezone.utc)  # noqa: UP017
+            + timedelta(seconds=limits.timeout_seconds),
+        )
         try:
             process = subprocess.Popen(
                 [self._docker_bin, "exec", name, *request.command],
@@ -663,25 +726,46 @@ class DockerExecutor:
             reader.start()
 
         timed_out = False
+        cancelled = False
         cleanup_ok: bool | None = None
+        exit_code: int | None = None
         try:
-            exit_code = process.wait(
-                timeout=max(0.0, self._remaining(deadline, limits))
-            )
-        except subprocess.TimeoutExpired:
-            timed_out = True
-            cleanup_ok = self._remove(name)
-            if process.poll() is None:
-                process.kill()
-            process.wait()
-            exit_code = None
+            # Poll rather than block for the whole job: a cancel must be
+            # observed within roughly one poll interval, and the deadline has
+            # to be re-evaluated the same way.
+            while True:
+                if is_cancelled(cancellation):
+                    cancelled = True
+                    break
+                remaining = (
+                    deadline - datetime.now(timezone.utc)  # noqa: UP017
+                ).total_seconds()
+                if remaining <= 0:
+                    timed_out = True
+                    break
+                try:
+                    exit_code = process.wait(
+                        timeout=min(_CANCEL_POLL_SECONDS, remaining)
+                    )
+                    break
+                except subprocess.TimeoutExpired:
+                    continue
+            if cancelled or timed_out:
+                # Remove the container first: that kills the job's process
+                # tree, including anything it forked. The client is then
+                # killed so this call cannot hang on the daemon.
+                cleanup_ok = self._remove(name)
+                if process.poll() is None:
+                    process.kill()
+                process.wait()
+                exit_code = None
         finally:
             for reader in readers:
                 reader.join()
             stdout_pipe.close()
             stderr_pipe.close()
 
-        if read_errors and not timed_out:
+        if read_errors and not timed_out and not cancelled:
             raise _SandboxFailure(
                 "SANDBOX_TRANSFER_FAILED", "The sandbox output stream broke."
             )
@@ -691,6 +775,7 @@ class DockerExecutor:
             stdout=stdout_bytes.decode("utf-8", errors="replace")[:cap],
             stderr=stderr_bytes.decode("utf-8", errors="replace")[:cap],
             timed_out=timed_out,
+            cancelled=cancelled,
             cleanup_ok=cleanup_ok,
         )
 

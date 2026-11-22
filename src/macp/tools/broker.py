@@ -52,6 +52,7 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
+from macp.sandbox.cancel import cancellation_scope
 from macp.sandbox.policy import SandboxLimits
 from macp.tools.registry import ToolDefinition, ToolRegistry
 from macp.tools.result import ToolResult
@@ -389,17 +390,77 @@ def _deadline_ok(deadline_at: Any) -> bool:
 
 
 def _cancellation_state(source: Any) -> bool | None:
-    """Return ``True`` when cancelled, ``False`` when clear, ``None`` unknown."""
+    """Return ``True`` when cancelled, ``False`` when clear, ``None`` unknown.
+
+    Three shapes are accepted because callers arrive from different layers: a
+    token with ``is_cancelled`` (the sandbox's own form), a zero-argument
+    callable returning a boolean or such a token, and a bare boolean. A value
+    that answers none of them is unknown, and unknown denies.
+    """
 
     if source is None:
         return False
     try:
         value = source() if callable(source) else source
+        if isinstance(value, bool):
+            return value
+        probe = getattr(value, "is_cancelled", None)
+        if callable(probe):
+            answer = probe()
+            return answer if isinstance(answer, bool) else None
+        return None
     except Exception:  # noqa: BLE001 - unreadable cancellation denies
         return None
-    if not isinstance(value, bool):
-        return None
-    return value
+
+
+def _apply_post_run_conditions(
+    result: ToolResult, cancellation_source: Any, deadline_at: datetime | None
+) -> ToolResult:
+    """Downgrade a completed call that was cancelled or overran its budget.
+
+    The handler's output is kept — it is evidence of what actually happened —
+    and only the verdict changes. A call that finished after the caller asked
+    it to stop, or after its deadline, must not be reported as a clean success.
+    ``exit_code`` is left as observed: it reports what the process did, while
+    ``timed_out`` reports the budget verdict.
+
+    Refusals are returned untouched: they never ran, so there is nothing to
+    downgrade.
+    """
+
+    if not result.ok:
+        return result
+    if _cancellation_state(cancellation_source) is not False:
+        return result.validated_copy(
+            update={"ok": False, "error_code": ToolErrorCode.CANCELLED}
+        )
+    if deadline_at is not None and not _deadline_ok(deadline_at):
+        return result.validated_copy(
+            update={
+                "ok": False,
+                "error_code": ToolErrorCode.DEADLINE_EXCEEDED,
+                "timed_out": True,
+            }
+        )
+    return result
+
+
+class _CancellationToken:
+    """Adapt the broker's cancellation source to the handler token protocol.
+
+    The source may be a token, a boolean, or a zero-argument callable returning
+    one. ``_cancellation_state`` already normalises those shapes; an unreadable
+    source becomes ``None`` there, and here that counts as cancelled, because
+    work must not continue on the strength of a stop signal that cannot be read.
+    """
+
+    __slots__ = ("_source",)
+
+    def __init__(self, source: Any) -> None:
+        self._source = source
+
+    def is_cancelled(self) -> bool:
+        return _cancellation_state(self._source) is not False
 
 
 def _grant_is_current(grant: Any) -> bool:
@@ -929,7 +990,19 @@ class ToolBroker:
             )
 
         try:
-            value = handler(**normalised_params)
+            # A handler that runs a container needs to poll the same stop
+            # signal the broker fences on. Handlers keep their signatures; the
+            # token travels in a context variable that is restored afterwards,
+            # so nested dispatch cannot leak one scope into another. With no
+            # source at all the scope installs ``NullToken``, so a handler can
+            # always ask without a ``None`` check.
+            scope_token = (
+                None
+                if cancellation_source is None
+                else _CancellationToken(cancellation_source)
+            )
+            with cancellation_scope(scope_token):
+                value = handler(**normalised_params)
         except Exception as exc:  # noqa: BLE001 - a tool must not crash the host
             return ToolResult(
                 operation_id=operation_id,
@@ -1022,18 +1095,26 @@ class ToolBroker:
                         duration_ms=self._elapsed_ms(started),
                         safe_summary="Tool output could not be published.",
                     )
-            return self._normalise(
-                operation_id=operation_id,
-                tool_name=tool_name,
-                value=published,
-                duration_ms=self._elapsed_ms(started),
+            return _apply_post_run_conditions(
+                self._normalise(
+                    operation_id=operation_id,
+                    tool_name=tool_name,
+                    value=published,
+                    duration_ms=self._elapsed_ms(started),
+                ),
+                cancellation_source,
+                deadline_at,
             )
 
-        return self._normalise(
-            operation_id=operation_id,
-            tool_name=tool_name,
-            value=value,
-            duration_ms=self._elapsed_ms(started),
+        return _apply_post_run_conditions(
+            self._normalise(
+                operation_id=operation_id,
+                tool_name=tool_name,
+                value=value,
+                duration_ms=self._elapsed_ms(started),
+            ),
+            cancellation_source,
+            deadline_at,
         )
 
     def _check_params(

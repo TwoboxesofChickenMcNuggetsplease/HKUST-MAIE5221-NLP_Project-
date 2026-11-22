@@ -115,7 +115,14 @@ Stable constants in `macp.tools.broker.ToolErrorCode`:
 | `SCHEMA_UNAVAILABLE` | Validator missing, schema malformed, or `$ref` unresolvable | No | `None` |
 | `HANDLER_ERROR` | Handler raised | Yes (partially) | `None` |
 | `STALE_GENERATION` | `generation` does not match `expected_generation` or the value read from `generation_source`, or either is not a non-negative integer | No | `None` |
-| `DEADLINE_EXCEEDED` | `deadline_at` is missing, naive, malformed, or past | No | `None` |
+| `DEADLINE_EXCEEDED` | `deadline_at` is missing, naive, malformed, or past | No (`None`) — admission | `None` |
+| `CANCELLED` | A cancellation source was set before execution, or while the handler ran | No (admission) / Yes (downgrade) | `None` |
+
+`DEADLINE_EXCEEDED` and `CANCELLED` appear twice on purpose. Before the handler
+they are refusals: nothing ran. After it, they are verdicts: the output is kept
+as evidence and only `ok` changes, so D can tell "refused" from "ran and
+overran". A downgraded result never carries a rewritten `exit_code`; that field
+still reports what the process did.
 
 `HANDLER_ERROR` is the only code where a side effect may have occurred before
 the failure. D should treat such an operation as indeterminate for artifact
@@ -150,7 +157,14 @@ tool's result rather than a broker decision:
 | `SANDBOX_CLEANUP_FAILED` | The job ran but its container could not be removed | Yes |
 | `INVALID_PATH` | A staged or exported workspace path was refused | Yes (nothing copied) |
 | `SANDBOX_TRANSFER_FAILED` | A file exists in the container but could not be copied out | Yes |
-| `SANDBOX_GATE_FAILED` | The container's entry gate could not be released | Yes (no command run) |
+| `SANDBOX_CANCELLED` | The executor killed the container because the token was set | Yes (partial output kept) |
+| `SANDBOX_TIMEOUT` | The job exceeded its deadline and its container was removed | Yes (partial output kept) |
+| `SANDBOX_COPY_FAILED` | The input could not be written into the mounted workspace | Yes (no command run) |
+| `QUOTA_EXCEEDED` | The write would exceed the workspace byte or file budget | Yes (nothing written) |
+| `RESOURCE_NOT_FOUND` | An authorised artifact or note identifier does not exist | Yes (no content returned) |
+
+`python.run` maps `SANDBOX_CANCELLED` to the broker's `CANCELLED`, so a caller
+sees one cancellation code whichever layer noticed it first.
 
 ## 5. Real payloads
 
@@ -267,6 +281,27 @@ ToolDefinition(
 
 Registration fails unless the parameter is present in `properties` and listed
 in `required`, because the broker cannot enforce a scope it cannot read.
+
+`resource_kind` says what the identifier names — `"file"`, `"artifact"`, or
+`"note"` — so a denial can name the right thing and a policy layer can tell
+"may read a file" from "may download a delivered artifact". It defaults to
+`"file"`; the shipped `artifact.read` and `note.read` set it explicitly:
+
+```python
+ToolDefinition(
+    name="note.read",
+    description="Read one confirmed note by identifier.",
+    parameters=NOTE_SCHEMA,
+    resource_parameter="note_id",
+    resource_access="read",
+    resource_kind="note",
+)
+```
+
+Those two tools read injected, read-only stores. They never write, never list a
+directory, and never invent an identifier; scope denial happens in the broker
+before the handler, so the handler only ever distinguishes "known" from
+"unknown".
 
 A tool that touches two kinds of resource declares them with `resources`
 instead of the single shorthand. ``python.run`` reads the script and writes the
