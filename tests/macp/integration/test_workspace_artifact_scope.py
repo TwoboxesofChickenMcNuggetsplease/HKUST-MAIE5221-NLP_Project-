@@ -214,3 +214,47 @@ def test_an_unknown_identifier_is_uniformly_not_found() -> None:
     assert result.ok is False
     assert result.error_code == "RESOURCE_NOT_FOUND"
     assert result.stdout in (None, "")
+
+
+def test_no_registered_tool_can_write_outside_the_workspace(tmp_path: Path) -> None:
+    """A structural check behind "acceptance cannot enable external writes".
+
+    Nothing in this layer is a UI, so the claim reduces to: every write-capable
+    binding in the registry targets a workspace file or an exported artifact.
+    A tool that could write anywhere would have to declare a different kind.
+    """
+
+    from macp.tools import python_tool
+    from macp.tools.file_tools import register_file_tools
+
+    workspace = _workspace(tmp_path)
+    workspace.write_bytes("main.py", b"print(1)\n")
+    registry = ToolRegistry()
+    register_file_tools(registry, workspace)
+    python_tool.register_python_tool(registry, workspace, _NoExecutor())
+    register_protected_resource_tools(
+        registry, artifacts={_ARTIFACT_ID: b"x"}, notes={_NOTE_ID: "note"}
+    )
+
+    writes = [
+        (name, binding.parameter, binding.kind)
+        for name in registry.names()
+        for binding in registry.get_definition(name).resources
+        if binding.access == "write"
+    ]
+
+    assert writes, "expected at least one write-capable tool"
+    assert {kind for _, _, kind in writes} <= {"file", "artifact"}
+    # Downloads are read-only by construction: neither tool declares a write.
+    protected_writes = [item for item in writes if item[0].startswith(("artifact.", "note."))]
+    assert protected_writes == []
+
+
+class _NoExecutor:
+    """Structural test only: the handler is never invoked."""
+
+    def availability(self) -> object:
+        raise AssertionError("no call is dispatched in this test")
+
+    def run(self, request: object, *, cancellation: object = None) -> object:
+        raise AssertionError("no call is dispatched in this test")

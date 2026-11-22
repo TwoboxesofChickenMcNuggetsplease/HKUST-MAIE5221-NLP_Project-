@@ -33,9 +33,9 @@ Week 3 for C, as assigned in the plan (§19.2):
 | `tests/macp/integration/conftest.py` | shared real-daemon fixture; skips name the missing prerequisite |
 | `tests/macp/integration/test_tool_timeout.py` | 4 cases, `-m sandbox` |
 | `tests/macp/integration/test_tool_cancellation.py` | 4 cases, `-m sandbox` |
-| `tests/macp/integration/test_workspace_escape.py` | 8 cases, `-m sandbox` |
+| `tests/macp/integration/test_workspace_escape.py` | 11 cases, `-m sandbox` |
 | `tests/macp/integration/test_workspace_quota.py` | 4 cases, `-m sandbox` |
-| `tests/macp/integration/test_workspace_artifact_scope.py` | 10 cases, no container needed |
+| `tests/macp/integration/test_workspace_artifact_scope.py` | 11 cases, no container needed |
 | `tests/macp/unit/test_week3_cancellation.py` | 18 cases |
 | `tests/macp/unit/test_week3_snapshot.py` | 23 cases |
 | `tests/macp/unit/test_week3_quota.py` | 10 cases |
@@ -88,13 +88,19 @@ The run also cannot outlive its own envelope: `_execute` clamps the deadline to
 `now + limits.timeout_seconds` before polling. Without that clamp, comparing
 against a value that is itself clamped by the envelope never reaches zero.
 
-### 2.4 Control plane is not on the output mount
+### 2.4 Output is bounded on the host, not by an in-container file
 
-The job's stdout/stderr live on a 16 MiB `/tmp` tmpfs; the ready/done/status
-files live on a separate 64 KiB tmpfs at `/run` (carried over from the week-2
-follow-up). A 20 MiB flood therefore fails the *job* (its own exit status, with
-the captured prefix returned) instead of destroying the status write and
-reporting `SANDBOX_WAIT_FAILED` with no output.
+The job runs as a foreground `docker exec`; both pipes are drained by reader
+threads that keep reading after the retention cap so a chatty job cannot block
+on a full host pipe, and only the prefix is kept. There is no status file inside
+the container, so there is no control-plane mount to protect: the earlier design
+(staging gate plus `/tmp/.macp.status`, with a 64 KiB `/run` tmpfs) was removed
+with the rewrite in the week-2 follow-up, and the container now mounts exactly
+two tmpfs — `/workspace` and `/tmp`.
+
+Consequence worth stating: output is **bounded by the reader, not by the
+container**. A job that prints 20 MiB still succeeds (its fourth line is
+discarded, not stored) and the caller receives the 4000-character prefix.
 
 ## 3. Quotas
 
@@ -150,13 +156,13 @@ python -m pytest -q -m sandbox tests/macp/integration/test_tool_timeout.py \
     tests/macp/integration/test_workspace_quota.py
 ```
 
-**20 passed** in 10.9 s, none skipped.
+**23 passed**, none skipped.
 
 ```bash
 python -m pytest -q -m sandbox tests/macp/integration
 ```
 
-**34 passed, 40 deselected** in 20.8 s — the 20 above plus the 12 week-2
+**37 passed, 41 deselected** — the 23 above plus the 12 week-2
 isolation cases and 2 broker cases. No container with
 `label=macp.sandbox=1` remains afterwards (`0`).
 
@@ -164,16 +170,16 @@ isolation cases and 2 broker cases. No container with
 python -m pytest -q
 ```
 
-**1112 passed, 29 skipped, 34 deselected**. The skips are 26 PowerShell-only
+**1113 passed, 29 skipped, 37 deselected**. The skips are 26 PowerShell-only
 bootstrap cases and 3 Windows-only device-name cases; none is a sandbox pass.
 
 | Suite | Cases |
 | --- | --- |
 | `test_tool_timeout.py` | 4 |
 | `test_tool_cancellation.py` | 4 |
-| `test_workspace_escape.py` | 8 |
+| `test_workspace_escape.py` | 11 |
 | `test_workspace_quota.py` | 4 |
-| `test_workspace_artifact_scope.py` | 10 |
+| `test_workspace_artifact_scope.py` | 11 |
 | `test_week3_cancellation.py` | 18 |
 | `test_week3_snapshot.py` | 23 |
 | `test_week3_quota.py` | 10 |
@@ -186,6 +192,11 @@ python scripts/check_project_artifacts.py
 ```
 
 All passed.
+
+For D, `docs/acceptance/week-03-member-c.json` carries the same numbers in
+machine-readable form: host and image versions, per-file case counts, the
+pass/fail/skip counts of both selections, the residual-container count, and the
+explicit not-run list. It is generated from the run above, not typed by hand.
 
 ### 6.1 What the executed cases actually demonstrate
 
@@ -204,6 +215,20 @@ All passed.
 | Malformed input is typed | a non-string `args` entry returns `INVALID_PARAMS`, no traceback, no host path |
 | Candidate transfer is immutable | editing the workspace after `capture` does not change the snapshot; `verify_against` reports the difference |
 | Artifact/note scope holds | the same call succeeds with the resource in the grant and is `UNAUTHORIZED` without it |
+| The container policy is what the daemon reports | `docker inspect` on the live container: read-only root, `NetworkMode=none`, `User=65534:65534`, 512 MiB memory and swap, `PidsLimit=128`, `CapDrop=[ALL]`, `no-new-privileges`, exactly two tmpfs |
+| Another agent's workspace is unreachable | a file that exists only in a sibling workspace comes back as "not here"; its content never appears |
+| Evaluator-private fixtures are unreachable | an absolute fixture path is refused lexically, with no I/O and no content |
+
+### 6.2 RFT contribution
+
+The week-3 evidence IDs C is responsible for. The flows themselves belong to A,
+B and D; this column is only what the tool and isolation layer contributes.
+
+| RFT | C's contribution | Evidence |
+| --- | --- | --- |
+| RFT-06 | The Reviewer receives an immutable, verifiable candidate; a candidate cannot be edited or silently truncated in transfer; artifact and note reads are refused unless the grant names the resource | `test_week3_snapshot.py`, `test_workspace_artifact_scope.py` |
+| RFT-08 | A teammate's note is readable only through a grant that names it, and only as inert text; an unlisted note is denied before the handler runs | `test_workspace_artifact_scope.py` (note cases), `test_week3_scope.py` |
+| RFT-10 | Cancellation removes the container, so a late spawn or late result has nothing to run in and nothing to publish; a cancelled or timed-out run never publishes; an unresolved cleanup is reported rather than hidden | `test_tool_cancellation.py`, `test_tool_timeout.py`, `test_week3_cancellation.py` |
 
 ## 7. Not run and known limits
 
@@ -214,9 +239,9 @@ All passed.
   `NullToken`. Passing the token explicitly is the caller's responsibility.
 * **A symlinked artifact is followed inside the container.** The exported bytes
   are the link target's; nothing on the host is reachable that way.
-* **Output beyond the 16 MiB buffer fails the job.** The prefix is returned and
-  the status is readable, but it is reported as a failure, not as a truncated
-  success.
+* **Output is bounded by the reader, not the container.** A job may print far
+  more than `max_output_chars` and still succeed; the excess is discarded, not
+  stored, and the caller receives the prefix.
 * **Live provider smoke (`-m live`) is not C's scope** and was not run here;
   B records it separately.
 * **Linux and Windows runners were not exercised.** The evidence above is one

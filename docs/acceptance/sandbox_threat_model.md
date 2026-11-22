@@ -472,15 +472,15 @@ Result:
 843 passed, 29 skipped in 22.46s    context isolation and copy semantics
 951 passed, 29 skipped in 30.26s    week-2 tools and self-review (unit only)
 984 passed, 29 skipped in 29.53s     week-2 runtime-review fixes (unit only)
-1112 passed, 29 skipped in 39.93s    week-3 cancellation, quota, snapshot, scope
+1113 passed, 29 skipped              week-3 cancellation, quota, snapshot, scope
 ```
 
 A combined run of the same unit tree plus
 `tests/macp/integration/test_tool_broker.py` reports **1090 passed, 29 skipped in
 36.41s**; the integration file adds 20 cases and no skips.
 
-The week-3 sandbox suites add 20 real-container cases
-(`-m sandbox tests/macp/integration`, 34 passed, 40 deselected in 20.83 s).
+The week-3 sandbox suites add 23 cases
+(`-m sandbox tests/macp/integration`, 37 passed, 41 deselected).
 
 The skips are 26 PowerShell-only `test_reference_bootstrap.py` cases plus 3
 Windows-only device-semantics cases; none is a passing isolation check.
