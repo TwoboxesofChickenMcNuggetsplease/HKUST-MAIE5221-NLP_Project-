@@ -1,6 +1,6 @@
 {
   "record": "week-03-member-c",
-  "generated_at": "2026-11-22T07:30:39.510334+00:00",
+  "generated_at": "2026-11-22T14:31:11.559930+00:00",
   "host": {
     "platform": "macOS darwin/arm64",
     "docker_client": "29.8.0",
@@ -20,16 +20,16 @@
   },
   "results": {
     "sandbox": {
-      "passed": 37,
+      "passed": 39,
       "failed": 0,
       "skipped": 0,
       "deselected": 41
     },
     "offline": {
-      "passed": 1113,
+      "passed": 1132,
       "failed": 0,
       "skipped": 29,
-      "deselected": 37
+      "deselected": 39
     }
   },
   "files": [
@@ -58,6 +58,12 @@
       "status": "pass"
     },
     {
+      "path": "tests/macp/integration/test_python_inputs.py",
+      "suite": "sandbox",
+      "cases": 2,
+      "status": "pass"
+    },
+    {
       "path": "tests/macp/integration/test_workspace_artifact_scope.py",
       "suite": "none",
       "cases": 11,
@@ -66,23 +72,29 @@
     {
       "path": "tests/macp/unit/test_week3_cancellation.py",
       "suite": "unit",
-      "cases": 18,
+      "cases": 23,
       "status": "pass"
     },
     {
       "path": "tests/macp/unit/test_week3_snapshot.py",
       "suite": "unit",
-      "cases": 23,
+      "cases": 25,
       "status": "pass"
     },
     {
       "path": "tests/macp/unit/test_week3_quota.py",
       "suite": "unit",
-      "cases": 10,
+      "cases": 12,
       "status": "pass"
     },
     {
       "path": "tests/macp/unit/test_week3_scope.py",
+      "suite": "unit",
+      "cases": 10,
+      "status": "pass"
+    },
+    {
+      "path": "tests/macp/unit/test_week3_inputs.py",
       "suite": "unit",
       "cases": 10,
       "status": "pass"

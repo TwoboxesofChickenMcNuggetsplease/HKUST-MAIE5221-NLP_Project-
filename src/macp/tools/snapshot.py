@@ -204,7 +204,9 @@ class WorkspaceSnapshot:
         """
 
         try:
-            current = workspace.snapshot()
+            # The same strict read as capture: if the tree cannot be read in
+            # full, the answer is "unreadable", never "no drift".
+            current = workspace.snapshot(strict=True)
         except (WorkspaceError, WorkspaceQuotaError):
             return ("unreadable:<workspace>",)
 
@@ -279,8 +281,10 @@ def capture(workspace: PrivateWorkspace) -> WorkspaceSnapshot:
             contains a path the manifest cannot represent.
     """
 
+    # Strict: a candidate that silently dropped an unreadable file would
+    # compare equal to itself later and look exact.
     try:
-        files = workspace.snapshot()
+        files = workspace.snapshot(strict=True)
     except WorkspaceQuotaError as exc:
         raise SnapshotError("The workspace exceeds its quota.") from exc
     except WorkspaceError as exc:

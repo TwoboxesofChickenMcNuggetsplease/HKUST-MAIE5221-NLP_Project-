@@ -23,7 +23,7 @@ from macp.tools.snapshot import (
     capture,
     from_manifest,
 )
-from macp.tools.workspace import PrivateWorkspace
+from macp.tools.workspace import PrivateWorkspace, WorkspaceError
 
 
 def _workspace(tmp_path: Path, name: str, **limits: Any) -> PrivateWorkspace:
@@ -281,3 +281,50 @@ def test_manifest_rejects_a_surrogate_path(tmp_path: Path) -> None:
 
     with pytest.raises(SnapshotError):
         from_manifest(payload, {"\ud800bad.txt": b"aaa"})
+
+
+def test_capture_refuses_an_unreadable_regular_file(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A candidate missing one file must not become a valid-looking snapshot.
+
+    ``PrivateWorkspace.snapshot`` skips a file it cannot read, which is right
+    for staging (the entry simply is not part of the input) and wrong for a
+    reviewer candidate: the snapshot and a later verification would both drop
+    the same file and agree, so an incomplete candidate would verify as exact.
+    """
+
+    source = _workspace(tmp_path, "coder")
+    source.write_bytes("a.py", b"a")
+    source.write_bytes("b.py", b"b")
+
+    original = PrivateWorkspace._read_descriptor
+
+    def flaky(path: Path, limit: int, *, truncate: bool = False) -> bytes:
+        if path.name == "b.py":
+            raise WorkspaceError("simulated read failure")
+        return original(path, limit, truncate=truncate)
+
+    monkeypatch.setattr(
+        PrivateWorkspace, "_read_descriptor", staticmethod(flaky)
+    )
+
+    with pytest.raises(SnapshotError):
+        capture(source)
+
+
+def test_verify_reports_an_unreadable_tree_instead_of_no_drift(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    source = _workspace(tmp_path, "coder")
+    source.write_bytes("a.py", b"a")
+    snapshot = capture(source)
+
+    def broken(path: Path, limit: int, *, truncate: bool = False) -> bytes:
+        raise WorkspaceError("simulated read failure")
+
+    monkeypatch.setattr(
+        PrivateWorkspace, "_read_descriptor", staticmethod(broken)
+    )
+
+    assert snapshot.verify_against(source) == ("unreadable:<workspace>",)

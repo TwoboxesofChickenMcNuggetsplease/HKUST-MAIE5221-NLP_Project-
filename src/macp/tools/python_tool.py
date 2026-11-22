@@ -11,7 +11,7 @@ from __future__ import annotations
 
 import hashlib
 import os
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from typing import Any
 
 from macp.sandbox.cancel import current_token, is_cancelled
@@ -34,6 +34,11 @@ _SCHEMA = {
     "type": "object",
     "properties": {
         "path": {"type": "string", "minLength": 1, "maxLength": 256},
+        "input_paths": {
+            "type": "array",
+            "items": {"type": "string", "minLength": 1, "maxLength": 256},
+            "maxItems": 32,
+        },
         "args": {
             "type": "array",
             "items": {"type": "string", "maxLength": 4096},
@@ -50,18 +55,27 @@ _SCHEMA = {
 }
 
 
-def _artifact_id(relative: str, content: bytes) -> str:
-    """Deterministic identifier for an exported artifact.
+ArtifactMinter = Callable[..., str]
 
-    The id is derived from the path and content, so re-running the same job
-    produces the same reference and the evaluator can de-duplicate without a
-    registry lookup.
+
+def default_artifact_id(*, path: str, sha256: str, size: int) -> str:
+    """Deterministic ``ArtifactId`` for an exported artifact.
+
+    A's ``OperationObservation.artifact_ids`` accepts the ``artifact_<uuid4>``
+    grammar, not an arbitrary hash. The value is derived from the destination,
+    the content digest and the size, so re-running the same job yields the same
+    reference, and the version/variant nibbles are fixed so the grammar holds.
+
+    A host that keeps its own artifact registry should pass its own minter to
+    :func:`register_python_tool`; this default exists so the tool is usable
+    without one.
     """
 
-    digest = hashlib.sha256(
-        relative.encode("utf-8") + b"\x00" + content
-    ).hexdigest()
-    return f"artifact_{digest[:32]}"
+    material = f"{path}\x00{sha256}\x00{size}".encode()
+    chars = list(hashlib.sha256(material).hexdigest()[:32])
+    chars[12] = "4"
+    chars[16] = "89ab"[int(chars[16], 16) % 4]
+    return "artifact_" + "".join(chars)
 
 
 def _tool_result(
@@ -184,8 +198,15 @@ def register_python_tool(
     *,
     limits: SandboxLimits | None = None,
     name: str = "python.run",
+    artifact_minter: ArtifactMinter = default_artifact_id,
 ) -> None:
-    """Register a tool that runs one workspace script in the sandbox."""
+    """Register a tool that runs one workspace script in the sandbox.
+
+    Args:
+        artifact_minter: Maps an exported artifact to an ``ArtifactId``. The
+            default is deterministic; a host that keeps an artifact registry
+            passes its own so the id returned here is the id it registered.
+    """
 
     effective = limits or workspace.limits
 
@@ -193,6 +214,7 @@ def register_python_tool(
         path: str,
         args: list[str] | None = None,
         artifact_paths: list[str] | None = None,
+        input_paths: list[str] | None = None,
     ) -> ToolResult | PublicationCandidate:
         # The broker installs the caller's token for the duration of this
         # handler. Reading it here is what turns a host-side "stop" into a
@@ -232,26 +254,61 @@ def register_python_tool(
                 safe_summary=f"Script not found: {path!r}.",
             )
 
-        # Only the explicitly requested script is an input to this tool.  A
-        # full workspace snapshot would hand an executor private files that
-        # were not named in the grant.  Imports/dependencies must be granted
-        # through separate tools or an explicitly staged tool in a future
-        # version; least privilege is the safe default here.
-        relative_script = target.relative_to(workspace.root).as_posix()
-        try:
-            files = {
-                relative_script: workspace.read_bytes(
-                    relative_script,
-                    max_bytes=effective.workspace_mb * 1024 * 1024,
+        # Only named paths enter the container: the script plus any declared
+        # inputs. A full workspace snapshot would hand the executor files that
+        # were never named in the grant, so every input is read individually
+        # (after the broker has authorised it as a resource) and the total is
+        # bounded by the workspace quota.
+        limit = effective.workspace_mb * 1024 * 1024
+        files: dict[str, bytes] = {}
+        total = 0
+        for candidate in (path, *(input_paths or ())):
+            try:
+                resolved = workspace.resolve(candidate)
+                relative = resolved.relative_to(workspace.root).as_posix()
+            except SandboxSecurityError:
+                return ToolResult(
+                    operation_id="sandbox",
+                    ok=False,
+                    error_code="PATH_REJECTED",
+                    safe_summary=f"Input path rejected: {candidate!r}.",
                 )
-            }
-        except WorkspaceError:
-            return ToolResult(
-                operation_id="sandbox",
-                ok=False,
-                error_code="WORKSPACE_ERROR",
-                safe_summary="The workspace cannot be snapshotted.",
-            )
+            except (ValueError, OSError, RuntimeError):
+                return ToolResult(
+                    operation_id="sandbox",
+                    ok=False,
+                    error_code="PATH_REJECTED",
+                    safe_summary=f"Input path rejected: {candidate!r}.",
+                )
+            if relative in files:
+                continue
+            if not resolved.is_file():
+                return ToolResult(
+                    operation_id="sandbox",
+                    ok=False,
+                    error_code="WORKSPACE_ERROR",
+                    safe_summary=f"Input unavailable: {relative!r}.",
+                )
+            try:
+                content = workspace.read_bytes(
+                    relative, max_bytes=limit - total
+                )
+            except WorkspaceQuotaError:
+                return ToolResult(
+                    operation_id="sandbox",
+                    ok=False,
+                    error_code="QUOTA_EXCEEDED",
+                    safe_summary="The declared inputs exceed the workspace quota.",
+                )
+            except WorkspaceError:
+                return ToolResult(
+                    operation_id="sandbox",
+                    ok=False,
+                    error_code="WORKSPACE_ERROR",
+                    safe_summary=f"Input unavailable: {relative!r}.",
+                )
+            files[relative] = content
+            total += len(content)
 
         container_path = "/workspace/" + target.relative_to(workspace.root).as_posix()
         request = SandboxRequest(
@@ -273,6 +330,20 @@ def register_python_tool(
         cleanup_ok = getattr(result, "cleanup_ok", True)
 
         if getattr(result, "cancelled", False):
+            # A cancellation request says what the host asked for, not what the
+            # machine did. If the container could not be confirmed gone, the
+            # caller must see that so it can block replacement work; reporting
+            # a clean CANCELLED here would hide a possible orphan.
+            if cleanup_ok is not True:
+                return _tool_result(
+                    result,
+                    artifact_ids=(),
+                    summary=(
+                        "The job was cancelled but its container could not be "
+                        "confirmed removed."
+                    ),
+                    error_code="SANDBOX_CLEANUP_FAILED",
+                )
             # The executor says what happened to the container; the tool layer
             # speaks the broker's vocabulary. One cancellation code reaches the
             # caller, whichever layer noticed first.
@@ -317,7 +388,12 @@ def register_python_tool(
             )
 
         artifact_ids = tuple(
-            _artifact_id(relative, content) for relative, content in returned.items()
+            artifact_minter(
+                path=relative,
+                sha256=hashlib.sha256(content).hexdigest(),
+                size=len(content),
+            )
+            for relative, content in returned.items()
         )
         missing = tuple(getattr(result, "missing_artifacts", ()))
         summary = (
@@ -333,6 +409,16 @@ def register_python_tool(
         )
 
         def commit() -> ToolResult:
+            # Decisive check: it runs under the broker's publication lock,
+            # immediately before the bytes change. A stop that wins here leaves
+            # the workspace untouched and returns no artifact ids.
+            if is_cancelled(current_token()):
+                return _tool_result(
+                    result,
+                    artifact_ids=(),
+                    summary="The job was cancelled before its artifacts were published.",
+                    error_code="CANCELLED",
+                )
             # All destinations have already been checked above.  The workspace
             # transaction stages and atomically commits the whole mapping, so
             # a late failure cannot leave an earlier artifact overwritten.
@@ -356,14 +442,23 @@ def register_python_tool(
             parameters=_SCHEMA,
             capability="execution",
             requires=("docker",),
-            # The script is read; the declared destinations are written. Two
-            # different authorities, so two bindings: a grant that may write
-            # ``out.txt`` does not thereby may read ``main.py``.
+            # The script and every declared input are read; the declared
+            # destinations are written. Separate authorities, so separate
+            # bindings: a grant that may write ``out.txt`` does not thereby may
+            # read ``main.py`` — and adding a test file to ``input_paths`` needs
+            # its own read grant.
             resources=(
                 ResourceBinding(
                     parameter="path",
                     access="read",
                     kind="file",
+                    resolver=workspace.resource_id,
+                ),
+                ResourceBinding(
+                    parameter="input_paths",
+                    access="read",
+                    kind="file",
+                    optional=True,
                     resolver=workspace.resource_id,
                 ),
                 ResourceBinding(

@@ -457,7 +457,7 @@ class DockerExecutor:
             if is_cancelled(cancellation):
                 raise _SandboxCancelled()
             if request.files:
-                self._stage(name, request, limits, deadline)
+                self._stage(name, request, limits, deadline, cancellation)
             execution = self._execute(name, request, limits, deadline, cancellation)
             stdout = execution.stdout
             stderr = execution.stderr
@@ -477,17 +477,33 @@ class DockerExecutor:
                 post_deadline = datetime.now(timezone.utc) + timedelta(  # noqa: UP017
                     seconds=_POST_RUN_SECONDS
                 )
-                try:
-                    artifacts, missing = self._export(
-                        name, request.artifact_paths, limits, post_deadline
-                    )
-                except _SandboxFailure as exc:
-                    error_code = exc.code
-                    stderr = stderr or exc.message
-                    timed_out = isinstance(exc, _SandboxTimeout)
-                except Exception:  # noqa: BLE001 - output failures stay in-band
-                    error_code = "SANDBOX_TRANSFER_FAILED"
-                    stderr = stderr or "The output collector failed."
+                if is_cancelled(cancellation):
+                    # A stop that arrives after the process exited still wins:
+                    # the host asked for no result, so none is collected.
+                    cancelled = True
+                    error_code = "SANDBOX_CANCELLED"
+                else:
+                    try:
+                        artifacts, missing = self._export(
+                            name,
+                            request.artifact_paths,
+                            limits,
+                            post_deadline,
+                            cancellation,
+                        )
+                    except _SandboxCancelled:
+                        # Winners discard the whole batch: a partial export is
+                        # not a result the caller asked to keep.
+                        cancelled = True
+                        error_code = "SANDBOX_CANCELLED"
+                        artifacts, missing = {}, ()
+                    except _SandboxFailure as exc:
+                        error_code = exc.code
+                        stderr = stderr or exc.message
+                        timed_out = isinstance(exc, _SandboxTimeout)
+                    except Exception:  # noqa: BLE001 - output failures stay in-band
+                        error_code = "SANDBOX_TRANSFER_FAILED"
+                        stderr = stderr or "The output collector failed."
             if timed_out or error_code is not None or exit_code != 0:
                 artifacts = {}
                 missing = ()
@@ -622,6 +638,7 @@ class DockerExecutor:
         request: SandboxRequest,
         limits: SandboxLimits,
         deadline: datetime,
+        cancellation: Any = None,
     ) -> None:
         """Write the input tree into the mounted workspace.
 
@@ -632,6 +649,10 @@ class DockerExecutor:
         """
 
         for safe, content in _staging_plan(request.files):
+            # One cancellation point per file: a stop during a large copy must
+            # not be followed by another exec.
+            if is_cancelled(cancellation):
+                raise _SandboxCancelled()
             directory = safe.rpartition("/")[0]
             parent = f"/workspace/{directory}" if directory else "/workspace"
             completed = self._docker(
@@ -677,6 +698,10 @@ class DockerExecutor:
         timeout = self._remaining(deadline, limits)
         if timeout <= 0:
             raise _SandboxTimeout("The job deadline passed before the run step.")
+        # Last point before a process exists: a cancel that arrives during
+        # staging must not start the job at all.
+        if is_cancelled(cancellation):
+            raise _SandboxCancelled()
         # The run may not outlive its own envelope, even when the caller passed
         # a more generous absolute deadline. Clamping once keeps the poll loop
         # monotonic: comparing against a value that is itself clamped by the
@@ -806,9 +831,17 @@ class DockerExecutor:
         paths: tuple[str, ...],
         limits: SandboxLimits,
         deadline: datetime,
+        cancellation: Any = None,
     ) -> tuple[dict[str, bytes], tuple[str, ...]]:
-        """Export declared artifacts, reporting the ones that were not found."""
+        """Export declared artifacts, reporting the ones that were not found.
 
+        Cancellation is observed before every file and before the batch is
+        returned; a stop that wins raises :class:`_SandboxCancelled` so the
+        caller discards the exported bytes instead of reporting success.
+        """
+
+        if is_cancelled(cancellation):
+            raise _SandboxCancelled()
         exported: dict[str, bytes] = {}
         missing: list[str] = []
         total_bytes = 0
@@ -818,6 +851,8 @@ class DockerExecutor:
             )
         quota = limits.workspace_mb * 1024 * 1024
         for relative in paths:
+            if is_cancelled(cancellation):
+                raise _SandboxCancelled()
             safe = _validate_relative(relative)
             inside = f"/workspace/{safe}"
             if not self._exists(name, inside, limits, deadline):

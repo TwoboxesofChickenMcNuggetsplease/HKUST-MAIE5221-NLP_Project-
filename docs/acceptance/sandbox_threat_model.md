@@ -427,6 +427,10 @@ Model-generated code is treated as **untrusted and potentially adversarial**. It
 | Whole-tree byte and file-count quota | Workspace | Implemented, run | `test_workspace_quota.py` (4), `test_week3_quota.py` (10) |
 | Reviewer snapshot is immutable and tamper-evident | Snapshot | Implemented | `test_week3_snapshot.py` (23), `test_workspace_artifact_scope.py` (10) |
 | Artifact / note download scope denial | Broker | Implemented | `test_workspace_artifact_scope.py`, `test_week3_scope.py` (10) |
+| Stop and publication have one outcome | Broker | Implemented | `test_week3_cancellation.py` (before and after commit) |
+| Quota accounting is serialised with the write | Workspace | Implemented | `test_week3_quota.py` (two concurrent races) |
+| Reviewer capture is strict about unreadable files | Snapshot | Implemented | `test_week3_snapshot.py` (capture and verify) |
+| Declared inputs need their own read grant | Python tool | Implemented, run | `test_python_inputs.py`, `test_week3_inputs.py` |
 | Exit status is independent of workload identity | Launcher | Implemented, not run | Foreground `docker exec` status; no workload-writable status file; `test_docker_executor.py` |
 | Timeout stops workload before diagnostics | Launcher | Implemented, not run | Immediate forced container removal; `test_docker_executor.py` |
 | Typed grant paths resolve to host ResourceIds | Broker | Implemented | `test_pr17_followup.py` |

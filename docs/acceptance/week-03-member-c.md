@@ -35,11 +35,13 @@ Week 3 for C, as assigned in the plan (§19.2):
 | `tests/macp/integration/test_tool_cancellation.py` | 4 cases, `-m sandbox` |
 | `tests/macp/integration/test_workspace_escape.py` | 11 cases, `-m sandbox` |
 | `tests/macp/integration/test_workspace_quota.py` | 4 cases, `-m sandbox` |
+| `tests/macp/integration/test_python_inputs.py` | 2 cases, `-m sandbox` |
 | `tests/macp/integration/test_workspace_artifact_scope.py` | 11 cases, no container needed |
 | `tests/macp/unit/test_week3_cancellation.py` | 18 cases |
 | `tests/macp/unit/test_week3_snapshot.py` | 23 cases |
 | `tests/macp/unit/test_week3_quota.py` | 10 cases |
 | `tests/macp/unit/test_week3_scope.py` | 10 cases |
+| `tests/macp/unit/test_week3_inputs.py` | 10 cases |
 
 ## 2. Cancellation and timeout
 
@@ -63,11 +65,16 @@ Week 3 for C, as assigned in the plan (§19.2):
 | --- | --- |
 | Entry, before any lookup | `CANCELLED`, no effect |
 | Immediately before the handler | `CANCELLED`, no effect |
-| At the publication lock, before commit | `CANCELLED`; the workspace is not modified |
-| After a non-candidate handler returns | Downgraded to `ok=False, error_code=CANCELLED`, output kept |
-| Deadline passed during the handler | Downgraded to `DEADLINE_EXCEEDED` with `timed_out=True` |
+| At the publication lock, before commit | `CANCELLED`; no bytes change and no artifact ids are returned |
+| After a successful commit | The call succeeded. It is **not** relabelled: a stop that lost the race must not rewrite history |
 
-`exit_code` is never rewritten: it reports what the process did, while
+This replaced an earlier design that checked cancellation again after the write
+and downgraded the result. That produced two contradictory outcomes for the same
+call — bytes changed *and* `CANCELLED` returned — and the review caught both
+orderings. The rule now is that the fence under the publication lock decides
+once.
+
+`exit_code` is never rewritten either: it reports what the process did, while
 `timed_out` reports the budget verdict. Conflating them would erase the
 distinction the evaluator keys on.
 
@@ -76,6 +83,12 @@ distinction the evaluator keys on.
 The job runs as a foreground `docker exec` with both pipes drained by reader
 threads, so a chatty job cannot block on a full host pipe. The main loop polls
 the token and the deadline every 100 ms instead of blocking for the whole job.
+
+Cancellation is observed at four more points, because a stop can arrive between
+any two steps: before each staged file, immediately before the main process is
+spawned, before the export step, and before each exported file. A stop during
+staging therefore starts no process, and a stop during export discards the whole
+batch rather than returning a partial result.
 
 Stopping a job removes the **container** first and kills the client second.
 Removal is what stops the process tree, including anything the job forked;
@@ -115,6 +128,12 @@ Two independent budgets, both enforced and both measured:
 `usage_bytes()` and `file_count()` read the tree rather than a counter, so a
 rejected write cannot inflate them; the quota tests assert both after a failure.
 
+The check and the write are one critical section per workspace. Without that,
+two concurrent 600 KiB writes both measured an empty tree, both passed a 1 MiB
+budget, and the tree ended at 1.2 MiB; the review found exactly this. The
+workspace lock covers single writes and batch publication alike, and two
+concurrent tests pin it.
+
 ## 4. Immutable candidate transfer
 
 `WorkspaceSnapshot` is a frozen capture: construction re-verifies every entry's
@@ -122,7 +141,13 @@ size and SHA-256, the total, and the manifest digest, and the content mapping is
 a `MappingProxyType`. A snapshot cannot be edited by mutating a field or a bytes
 object, and an inconsistent one cannot be constructed.
 
-* `capture(workspace)` reads the tree once.
+* `capture(workspace)` reads the tree once, in **strict** mode: a regular file
+  that cannot be read aborts the capture instead of being dropped. The lenient
+  read is right for staging (a vanished entry is simply not part of the input)
+  and wrong for a candidate, where the snapshot and a later verification would
+  drop the same file and agree — an incomplete candidate would verify as exact.
+  `verify_against` uses the same strict read and reports `unreadable:<workspace>`
+  rather than "no drift".
 * `verify_against(workspace)` reports `changed:`/`missing:`/`extra:` markers —
   the check a Reviewer needs when a candidate may have gone stale.
 * `materialize(target)` refuses a non-empty target, checks the target's quota
@@ -144,6 +169,28 @@ Notes are returned as text. A note containing `rm -rf /` is data: nothing in the
 path parses or executes it, and the integration case asserts the text comes back
 unchanged with `exit_code=0`.
 
+### 5.1 Declared inputs and artifact identity
+
+`python.run` now takes an optional `input_paths` list beside the entry script.
+D's four Docker cases exposed why: the workspace held the candidate and its
+public tests, but only the entry script entered the container, so `pytest`
+returned 4 — not one test ran. With declared inputs, both files are staged and
+the same invocation reports `1 passed`.
+
+* each input is a **read** resource with its own grant; one unauthorised name
+  refuses the whole call before anything runs;
+* the same lexical rules as `path` apply, and the staged total is bounded by
+  `workspace_mb`;
+* the parameter is optional, so single-script callers are unaffected — the
+  failing mode is kept as a test (`test_python_inputs.py`).
+
+Artifact ids are now minted through an injectable function
+(`artifact_minter`, default `default_artifact_id`). The default produces the
+`artifact_<uuid4>` shape A's `OperationObservation` requires; a host with an
+artifact registry passes its own so the id it registered is the id the caller
+receives. Previously the tool returned `artifact_` plus a truncated SHA-256,
+which is content-derived but not host-acceptable.
+
 ## 6. Verification
 
 Environment: macOS darwin/arm64, Docker client and server `29.8.0`, image
@@ -156,13 +203,13 @@ python -m pytest -q -m sandbox tests/macp/integration/test_tool_timeout.py \
     tests/macp/integration/test_workspace_quota.py
 ```
 
-**23 passed**, none skipped.
+**25 passed**, none skipped.
 
 ```bash
 python -m pytest -q -m sandbox tests/macp/integration
 ```
 
-**37 passed, 41 deselected** — the 23 above plus the 12 week-2
+**39 passed, 41 deselected** — the 25 above plus the 12 week-2
 isolation cases and 2 broker cases. No container with
 `label=macp.sandbox=1` remains afterwards (`0`).
 
@@ -170,7 +217,7 @@ isolation cases and 2 broker cases. No container with
 python -m pytest -q
 ```
 
-**1113 passed, 29 skipped, 37 deselected**. The skips are 26 PowerShell-only
+**1132 passed, 29 skipped, 39 deselected**. The skips are 26 PowerShell-only
 bootstrap cases and 3 Windows-only device-name cases; none is a sandbox pass.
 
 | Suite | Cases |
@@ -178,12 +225,14 @@ bootstrap cases and 3 Windows-only device-name cases; none is a sandbox pass.
 | `test_tool_timeout.py` | 4 |
 | `test_tool_cancellation.py` | 4 |
 | `test_workspace_escape.py` | 11 |
+| `test_python_inputs.py` | 2 |
 | `test_workspace_quota.py` | 4 |
 | `test_workspace_artifact_scope.py` | 11 |
-| `test_week3_cancellation.py` | 18 |
-| `test_week3_snapshot.py` | 23 |
-| `test_week3_quota.py` | 10 |
+| `test_week3_cancellation.py` | 23 |
+| `test_week3_snapshot.py` | 25 |
+| `test_week3_quota.py` | 12 |
 | `test_week3_scope.py` | 10 |
+| `test_week3_inputs.py` | 10 |
 
 ```bash
 python -m ruff check src/macp tests/macp scripts
@@ -218,6 +267,12 @@ explicit not-run list. It is generated from the run above, not typed by hand.
 | The container policy is what the daemon reports | `docker inspect` on the live container: read-only root, `NetworkMode=none`, `User=65534:65534`, 512 MiB memory and swap, `PidsLimit=128`, `CapDrop=[ALL]`, `no-new-privileges`, exactly two tmpfs |
 | Another agent's workspace is unreachable | a file that exists only in a sibling workspace comes back as "not here"; its content never appears |
 | Evaluator-private fixtures are unreachable | an absolute fixture path is refused lexically, with no I/O and no content |
+| Declared inputs reach the container | without `input_paths` the same pytest call returns 4; with them it reports `1 passed` |
+| A stop has exactly one outcome | before commit: no bytes, no ids; after commit: success, not relabelled |
+| A stop during the quota check writes nothing | the token is set inside `reserve`, after the first fence |
+| A cancelled run distinguishes cleanup | confirmed → `CANCELLED`; unconfirmed → `SANDBOX_CLEANUP_FAILED` |
+| Concurrent writers share one budget | two 600 KiB races against 1 MiB: exactly one succeeds, tree is 600 KiB |
+| An unreadable file cannot vanish from a candidate | strict capture raises; verification says `unreadable` |
 
 ### 6.2 RFT contribution
 
@@ -228,13 +283,19 @@ B and D; this column is only what the tool and isolation layer contributes.
 | --- | --- | --- |
 | RFT-06 | The Reviewer receives an immutable, verifiable candidate; a candidate cannot be edited or silently truncated in transfer; artifact and note reads are refused unless the grant names the resource | `test_week3_snapshot.py`, `test_workspace_artifact_scope.py` |
 | RFT-08 | A teammate's note is readable only through a grant that names it, and only as inert text; an unlisted note is denied before the handler runs | `test_workspace_artifact_scope.py` (note cases), `test_week3_scope.py` |
-| RFT-10 | Cancellation removes the container, so a late spawn or late result has nothing to run in and nothing to publish; a cancelled or timed-out run never publishes; an unresolved cleanup is reported rather than hidden | `test_tool_cancellation.py`, `test_tool_timeout.py`, `test_week3_cancellation.py` |
+| RFT-10 | Cancellation removes the container, so a late spawn or late result has nothing to run in and nothing to publish; a cancelled or timed-out run never publishes; an unresolved cleanup is reported rather than hidden. A runtime that dispatches through `ToolBroker` must pass the host signal as `cancellation=`; a handler called outside the broker sees `NullToken` and cannot be stopped | `test_tool_cancellation.py`, `test_tool_timeout.py`, `test_week3_cancellation.py` |
 
 ## 7. Not run and known limits
 
 * **Host-handler interruption is cooperative.** The broker cannot pre-empt a
   Python handler that never polls. The container path is different: the job is
   executed as a container process, and stopping it removes the container.
+* **A stop that loses the race does not rewrite the result.** The fence under
+  the publication lock decides once; a cancellation arriving after a successful
+  commit leaves the call reported as a success.
+* **A stop during the batch write itself is not observed.** The decisive check
+  is immediately before the write; the write itself is one atomic transaction
+  and is not interruptible halfway.
 * **A worker thread a handler starts does not inherit the token**; it sees
   `NullToken`. Passing the token explicitly is the caller's responsibility.
 * **A symlinked artifact is followed inside the container.** The exported bytes

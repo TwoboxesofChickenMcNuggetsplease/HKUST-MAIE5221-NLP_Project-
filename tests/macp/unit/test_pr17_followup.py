@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import os
 from collections.abc import Mapping
 from datetime import datetime, timedelta, timezone
@@ -19,7 +20,7 @@ from macp.sandbox.docker import (
 )
 from macp.tools.broker import ToolBroker, ToolErrorCode
 from macp.tools.file_tools import register_file_tools
-from macp.tools.python_tool import _artifact_id, register_python_tool
+from macp.tools.python_tool import default_artifact_id, register_python_tool
 from macp.tools.registry import ToolRegistry
 from macp.tools.workspace import PrivateWorkspace, WorkspaceError
 
@@ -226,7 +227,13 @@ def test_python_commits_the_snapshot_used_for_artifact_ids(tmp_path: Path) -> No
 
     assert result.ok is True
     assert workspace.read_bytes("out.txt") == b"original"
-    assert result.artifact_ids == (_artifact_id("out.txt", b"original"),)
+    assert result.artifact_ids == (
+        default_artifact_id(
+            path="out.txt",
+            sha256=hashlib.sha256(b"original").hexdigest(),
+            size=len(b"original"),
+        ),
+    )
 
 
 def test_workspace_batch_rejects_ancestor_destinations_before_mutation(

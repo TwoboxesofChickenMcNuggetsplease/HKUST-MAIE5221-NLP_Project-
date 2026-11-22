@@ -14,12 +14,15 @@ are streamed back out after validation.
 from __future__ import annotations
 
 import errno
+import functools
 import hashlib
 import os
 import stat
+import threading
 import uuid
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from pathlib import Path
+from typing import Any
 
 from macp.sandbox.policy import (
     SandboxLimits,
@@ -51,6 +54,23 @@ class WorkspaceQuotaError(WorkspaceError):
     Separate from :class:`WorkspaceError` so a directory walk can skip an entry
     that vanished without also skipping one that would blow the quota.
     """
+
+
+def _serialised(method: Callable[..., None]) -> Callable[..., None]:
+    """Run a write with the workspace lock held.
+
+    Quota accounting is a read-modify-write over the whole tree: the check and
+    the write must be one critical section, or two concurrent writers both pass
+    the same check. The lock is per workspace and re-entrant, because a batch
+    commit may call the single-file path.
+    """
+
+    @functools.wraps(method)
+    def wrapper(self: PrivateWorkspace, *args: Any, **kwargs: Any) -> None:
+        with self._write_lock:
+            method(self, *args, **kwargs)
+
+    return wrapper
 
 
 class PrivateWorkspace:
@@ -105,6 +125,13 @@ class PrivateWorkspace:
                 if not resource:
                     raise WorkspaceError("A resource id cannot be empty.")
                 self._resource_ids[canonical] = resource
+
+        # Quota accounting is a read-modify-write over the whole tree, so the
+        # check and the write have to be one critical section per workspace.
+        # Without this, two concurrent 600 KiB writes both pass a 1 MiB check
+        # and the tree ends at 1.2 MiB. Re-entrant because a batch commit calls
+        # the single-file path internally.
+        self._write_lock = threading.RLock()
 
     @property
     def root(self) -> Path:
@@ -307,6 +334,11 @@ class PrivateWorkspace:
     def reserve(self, relative: str, size: int) -> None:
         """Check that writing ``size`` bytes to ``relative`` fits the quota.
 
+        Only meaningful as part of a critical section: the public write
+        methods take the workspace lock around this check and the write, so
+        a concurrent writer cannot pass the same check. Calling it on its own
+        reserves nothing.
+
         The budget covers the whole tree, not one file: without this, 512 files
         of 64 MiB each all pass a per-file check. An overwrite only counts the
         difference, so re-writing a file does not double-count it.
@@ -340,6 +372,7 @@ class PrivateWorkspace:
         if info is None and count + 1 > self._limits.max_workspace_files:
             raise WorkspaceQuotaError("The workspace file limit would be exceeded.")
 
+    @_serialised
     def write_bytes(self, relative: str, content: bytes) -> None:
         """Write one file, refusing symlinks and oversized content.
 
@@ -403,6 +436,7 @@ class PrivateWorkspace:
             if descriptor >= 0:
                 os.close(descriptor)
 
+    @_serialised
     def write_bytes_atomic(self, relative: str, content: bytes) -> None:
         """Write one file through a temporary sibling and an atomic rename.
 
@@ -417,6 +451,7 @@ class PrivateWorkspace:
 
         self.write_bytes_atomic_batch({relative: content})
 
+    @_serialised
     def write_bytes_atomic_batch(self, contents: Mapping[str, bytes]) -> None:
         """Publish a set of files as one host-side write-back transaction.
 
@@ -691,7 +726,7 @@ class PrivateWorkspace:
             raise WorkspaceError("The directory has too many entries.")
         return tuple(names)
 
-    def snapshot(self) -> Mapping[str, bytes]:
+    def snapshot(self, *, strict: bool = False) -> Mapping[str, bytes]:
         """Return every regular file, bounded by the workspace quota.
 
         Symlinks are skipped rather than followed, so a link planted in the
@@ -699,6 +734,18 @@ class PrivateWorkspace:
         read through a single descriptor with the remaining quota as its bound,
         so a file that grows after the directory walk still cannot push the
         snapshot past the quota.
+
+        Args:
+            strict: When true, a regular file that cannot be read aborts the
+                snapshot instead of being skipped. Reviewer capture and
+                verification use this: a tree missing one file would otherwise
+                compare equal to a snapshot missing the same file, and an
+                incomplete candidate would look exact. The lenient default is
+                for staging, where a vanished entry is simply not part of the
+                input.
+
+        Raises:
+            WorkspaceError: In strict mode, if a regular file cannot be read.
         """
 
         limit = self._limits.workspace_mb * 1024 * 1024
@@ -723,7 +770,11 @@ class PrivateWorkspace:
                     content = self._read_descriptor(path, remaining)
                 except WorkspaceQuotaError:
                     raise
-                except WorkspaceError:
+                except WorkspaceError as exc:
+                    if strict:
+                        raise WorkspaceError(
+                            f"The workspace entry {name!r} could not be read."
+                        ) from exc
                     # A vanished or non-regular entry is not part of the tree.
                     continue
                 total += len(content)

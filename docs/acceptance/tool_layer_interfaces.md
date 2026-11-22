@@ -116,7 +116,7 @@ Stable constants in `macp.tools.broker.ToolErrorCode`:
 | `HANDLER_ERROR` | Handler raised | Yes (partially) | `None` |
 | `STALE_GENERATION` | `generation` does not match `expected_generation` or the value read from `generation_source`, or either is not a non-negative integer | No | `None` |
 | `DEADLINE_EXCEEDED` | `deadline_at` is missing, naive, malformed, or past | No (`None`) — admission | `None` |
-| `CANCELLED` | A cancellation source was set before execution, or while the handler ran | No (admission) / Yes (downgrade) | `None` |
+| `CANCELLED` | A cancellation source was set before execution, or the run was stopped before publication | No (admission) / Yes (no publication) | `None` |
 
 `DEADLINE_EXCEEDED` and `CANCELLED` appear twice on purpose. Before the handler
 they are refusals: nothing ran. After it, they are verdicts: the output is kept
@@ -349,6 +349,55 @@ broker.dispatch(
 
 Workspace containment is a second, independent check: a path inside the
 workspace is still refused unless the grant names it.
+
+### 6.1 `python.run`: declared inputs and artifact ids
+
+`python.run` accepts an optional `input_paths` list beside the entry `path`:
+
+```json
+{
+  "path": "run_tests.py",
+  "args": ["-q", "public_tests/test_smoke.py"],
+  "input_paths": ["public_tests/test_smoke.py"]
+}
+```
+
+* every declared input is authorised as a **read** resource, independently of
+  the script: adding a test file needs its own grant, and one unauthorised entry
+  refuses the whole call before anything runs;
+* the same lexical rules apply as for `path` (relative, canonical, inside the
+  workspace), and the total staged bytes are bounded by `workspace_mb`;
+* a name declared twice is staged once;
+* `input_paths` is optional, so a caller that omits it keeps the single-script
+  behaviour exactly. Without it, `pytest public_tests/...` returns 4 because the
+  test file is not in the container — that failure mode is pinned by
+  `test_python_inputs.py`.
+
+Artifact ids are produced by a minter, not by the tool:
+
+```python
+register_python_tool(registry, workspace, executor, artifact_minter=my_registry.mint)
+# signature: (*, path: str, sha256: str, size: int) -> str
+```
+
+The default (`default_artifact_id`) is deterministic and satisfies A's
+`ArtifactId` grammar (`artifact_` plus a UUID4-shaped hex string). A host that
+keeps an artifact registry passes its own minter so the id returned to the
+caller is the id it registered; the tool never invents a second identity for
+the same bytes.
+
+### 6.2 What cancellation means at this boundary
+
+The decision has exactly one outcome, taken under the publication lock:
+
+* a stop observed **before** the commit → `CANCELLED`, no bytes changed, no
+  artifact ids;
+* a stop observed **after** a successful commit → the call succeeded; it is not
+  retroactively relabelled.
+
+A stopped run that could not confirm its container was removed is reported as
+`SANDBOX_CLEANUP_FAILED`, not as a clean `CANCELLED`, so the host can block
+replacement work.
 
 ## 7. Reproducing the examples
 

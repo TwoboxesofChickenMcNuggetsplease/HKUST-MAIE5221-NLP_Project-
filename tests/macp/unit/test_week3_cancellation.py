@@ -13,7 +13,7 @@ from __future__ import annotations
 import subprocess
 import threading
 import time
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Any
 
 import pytest
@@ -25,10 +25,18 @@ from macp.sandbox.cancel import (
     current_token,
     is_cancelled,
 )
-from macp.sandbox.docker import DockerAvailability, DockerExecutor, SandboxRequest
+from macp.sandbox.docker import (
+    DockerAvailability,
+    DockerExecutor,
+    SandboxRequest,
+    _SandboxCancelled,
+)
 from macp.sandbox.policy import SandboxLimits
-from macp.tools.broker import ToolBroker, ToolErrorCode
+from macp.tools.broker import PublicationCandidate, ToolBroker, ToolErrorCode
+from macp.tools.file_tools import register_file_tools
 from macp.tools.registry import ToolDefinition, ToolRegistry
+from macp.tools.result import ToolResult
+from macp.tools.workspace import PrivateWorkspace
 
 OPERATION_ID = "operation_" + "d" * 64
 USABLE = DockerAvailability("test", "test", "1.0", True, "")
@@ -140,21 +148,82 @@ def test_broken_token_denies_execution() -> None:
     assert calls == []
 
 
-def test_cancellation_during_the_handler_keeps_the_output() -> None:
+def test_a_finished_call_is_not_relabelled_by_a_late_stop() -> None:
+    """A stop that did not win before the effect must not rewrite the verdict.
+
+    The handler completed; the token is set while its return value is still in
+    flight. Reporting CANCELLED here would claim work did not happen when it
+    did.
+    """
+
     token = CancelToken()
 
     def handler(**_: Any) -> str:
         token.cancel()
-        return "partial work"
+        return "work that happened"
 
     result = _broker(handler).dispatch(
         OPERATION_ID, "echo.value", {}, {"allowed_tools": ("echo.value",)},
         cancellation=token,
     )
 
+    assert result.ok is True
+    assert result.error_code is None
+    assert result.stdout == "work that happened"
+
+
+def test_a_stop_before_publication_leaves_no_bytes_and_no_ids(tmp_path) -> None:
+    """The winning stop is the one seen under the publication lock."""
+
+    token = CancelToken()
+    written: list[bytes] = []
+
+    def handler(**_: Any) -> PublicationCandidate:
+        # The handler produced a result, then the host asked it to stop.
+        token.cancel()
+        outcome = ToolResult(operation_id=OPERATION_ID, ok=True, exit_code=0)
+
+        def commit() -> ToolResult:
+            written.append(b"published")
+            return outcome
+
+        return PublicationCandidate(result=outcome, commit=commit)
+
+    result = _broker(handler).dispatch(
+        OPERATION_ID, "echo.value", {}, {"allowed_tools": ("echo.value",)},
+        cancellation=token,
+    )
+
+    assert written == []
     assert result.ok is False
     assert result.error_code == ToolErrorCode.CANCELLED
-    assert result.stdout == "partial work"
+    assert result.artifact_ids == ()
+
+
+def test_a_stop_after_commit_does_not_undo_the_publication() -> None:
+    """Both orderings must have exactly one outcome, and this is the other."""
+
+    token = CancelToken()
+    written: list[bytes] = []
+
+    def handler(**_: Any) -> PublicationCandidate:
+        outcome = ToolResult(operation_id=OPERATION_ID, ok=True, exit_code=0)
+
+        def commit() -> ToolResult:
+            written.append(b"published")
+            token.cancel()
+            return outcome
+
+        return PublicationCandidate(result=outcome, commit=commit)
+
+    result = _broker(handler).dispatch(
+        OPERATION_ID, "echo.value", {}, {"allowed_tools": ("echo.value",)},
+        cancellation=token,
+    )
+
+    assert written == [b"published"]
+    assert result.ok is True
+    assert result.error_code is None
 
 
 def test_handler_can_read_the_current_token() -> None:
@@ -188,15 +257,14 @@ def test_null_token_is_installed_when_none_is_supplied() -> None:
     assert seen == [True]
 
 
-def test_deadline_overrun_downgrades_a_finished_call(
+def test_a_late_but_finished_call_is_not_relabelled(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """A handler that finishes after its budget is a timeout, not a success.
+    """A call that completed keeps its outcome; lateness is not a rewrite.
 
-    The clock is stubbed rather than slept through: the broker evaluates the
-    deadline on entry, before the handler, and once afterwards, so the third
-    evaluation returning ``False`` reproduces "the handler overran" without a
-    timing-dependent test.
+    The deadline governs admission. Once the handler has run, turning a real
+    result into DEADLINE_EXCEEDED would tell the caller that a side effect did
+    not happen when it did — the same class of lie as relabelling a publication.
     """
 
     import macp.tools.broker as broker_module
@@ -204,9 +272,6 @@ def test_deadline_overrun_downgrades_a_finished_call(
     overran = {"value": False}
 
     def fake_deadline_ok(_value: Any) -> bool:
-        # Admission checks pass; every check after the handler sees an expired
-        # budget. Keying on the handler avoids depending on how many admission
-        # checks the broker happens to perform.
         return not overran["value"]
 
     monkeypatch.setattr(broker_module, "_deadline_ok", fake_deadline_ok)
@@ -223,10 +288,9 @@ def test_deadline_overrun_downgrades_a_finished_call(
         deadline_at=datetime.now(timezone.utc),  # noqa: UP017
     )
 
-    assert result.ok is False
-    assert result.error_code == ToolErrorCode.DEADLINE_EXCEEDED
-    assert result.timed_out is True
-    # The evidence survives the downgrade: the call did run.
+    assert result.ok is True
+    assert result.error_code is None
+    assert result.timed_out is False
     assert result.stdout == "late work"
 
 
@@ -420,26 +484,124 @@ def test_cancelled_output_prefix_is_kept(
     assert len(result.stdout) <= 100
 
 
-def test_cancellation_preserves_truncated_output_evidence() -> None:
-    """The downgrade must not re-truncate an already bounded stream.
+def test_a_refused_publication_returns_no_artifact_ids() -> None:
+    """A stop that wins at publication must not leave references behind.
 
-    ``validated_copy`` keeps the recorded original length for fields it does
-    not replace, so the marker still reports 100000 characters rather than the
-    marker-bearing length. This is the week-2 evidence rule applied to the
-    week-3 verdict change.
+    Artifact ids are the handle a host uses to accept work; returning them for
+    a call reported as cancelled would let a stopped result be accepted.
     """
 
     token = CancelToken()
 
-    def handler(**_: Any) -> str:
+    def handler(**_: Any) -> PublicationCandidate:
         token.cancel()
-        return "x" * 100_000
+        outcome = ToolResult(
+            operation_id=OPERATION_ID,
+            ok=True,
+            exit_code=0,
+            artifact_ids=("artifact_" + "a" * 32,),
+        )
+
+        def commit() -> ToolResult:
+            return outcome
+
+        return PublicationCandidate(result=outcome, commit=commit)
 
     result = _broker(handler).dispatch(
-        OPERATION_ID, "echo.value", {}, {"allowed_tools": ("echo.value",)},
+        OPERATION_ID,
+        "echo.value",
+        {},
+        {"allowed_tools": ("echo.value",)},
         cancellation=token,
     )
 
     assert result.ok is False
     assert result.error_code == ToolErrorCode.CANCELLED
-    assert "of 100000 characters" in (result.stdout or "")
+    assert result.artifact_ids == ()
+
+
+def test_a_stop_during_the_quota_check_writes_nothing(
+    tmp_path: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The reviewer's case: cancellation arrives while the tree is measured.
+
+    ``file.write`` validates the quota and only then writes. Both are inside the
+    commit, so the second cancellation check sits between them: a stop that
+    arrives during the measurement still wins, and no bytes change.
+    """
+
+    workspace = PrivateWorkspace(tmp_path, limits=SandboxLimits(workspace_mb=1))
+    catalog = ToolRegistry()
+    register_file_tools(catalog, workspace)
+    broker = ToolBroker(catalog)
+    token = CancelToken()
+
+    original = workspace.reserve
+
+    def reserve_then_cancel(relative: str, size: int) -> None:
+        original(relative, size)
+        token.cancel()
+
+    monkeypatch.setattr(workspace, "reserve", reserve_then_cancel)
+
+    result = broker.dispatch(
+        OPERATION_ID,
+        "file.write",
+        {"path": "a.txt", "content": "x"},
+        {"allowed_tools": ("file.write",), "writable_resources": ("a.txt",)},
+        cancellation=token,
+    )
+
+    assert result.ok is False
+    assert result.error_code == "CANCELLED"
+    assert not (tmp_path / "a.txt").exists()
+
+
+def test_a_stop_during_staging_starts_no_process(
+    local_exec: list[subprocess.Popen[bytes]], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The client is spawned only after a final token check."""
+
+    docker = _Docker()
+    token = CancelToken()
+    executor = _executor(docker)
+
+    def stage_and_cancel(*args: Any, **kwargs: Any) -> None:
+        token.cancel()
+
+    monkeypatch.setattr(executor, "_stage", stage_and_cancel)
+
+    result = executor.run(
+        SandboxRequest(command=("python", "-c", "print(1)"), files={"a.py": b"x"}),
+        cancellation=token,
+    )
+
+    assert result.cancelled is True
+    assert local_exec == [], "the job was spawned after the stop"
+    assert "remove" in docker.calls
+
+
+def test_export_discards_the_batch_when_a_stop_wins(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A partial export is not a result the caller asked to keep."""
+
+    token = CancelToken()
+    executor = DockerExecutor("macp-sandbox:test", availability=USABLE)
+
+    executor._exists = lambda *args: True  # type: ignore[method-assign]
+
+    def read_then_cancel(*args: Any, **kwargs: Any) -> bytes:
+        token.cancel()
+        return b"artifact"
+
+    executor._read_file = read_then_cancel  # type: ignore[method-assign]
+
+    with pytest.raises(_SandboxCancelled):
+        executor._export(
+            "macp-0123456789ab",
+            ("a.txt", "b.txt"),
+            SandboxLimits(),
+            datetime.now(timezone.utc) + timedelta(seconds=10),  # noqa: UP017
+            token,
+        )

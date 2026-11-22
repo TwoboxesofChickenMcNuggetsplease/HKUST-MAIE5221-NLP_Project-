@@ -413,38 +413,6 @@ def _cancellation_state(source: Any) -> bool | None:
         return None
 
 
-def _apply_post_run_conditions(
-    result: ToolResult, cancellation_source: Any, deadline_at: datetime | None
-) -> ToolResult:
-    """Downgrade a completed call that was cancelled or overran its budget.
-
-    The handler's output is kept — it is evidence of what actually happened —
-    and only the verdict changes. A call that finished after the caller asked
-    it to stop, or after its deadline, must not be reported as a clean success.
-    ``exit_code`` is left as observed: it reports what the process did, while
-    ``timed_out`` reports the budget verdict.
-
-    Refusals are returned untouched: they never ran, so there is nothing to
-    downgrade.
-    """
-
-    if not result.ok:
-        return result
-    if _cancellation_state(cancellation_source) is not False:
-        return result.validated_copy(
-            update={"ok": False, "error_code": ToolErrorCode.CANCELLED}
-        )
-    if deadline_at is not None and not _deadline_ok(deadline_at):
-        return result.validated_copy(
-            update={
-                "ok": False,
-                "error_code": ToolErrorCode.DEADLINE_EXCEEDED,
-                "timed_out": True,
-            }
-        )
-    return result
-
-
 class _CancellationToken:
     """Adapt the broker's cancellation source to the handler token protocol.
 
@@ -989,18 +957,17 @@ class ToolBroker:
                 started,
             )
 
+        # A handler that runs a container needs to poll the same stop signal
+        # the broker fences on, and so does a deferred publication: the commit
+        # runs after the handler has returned, and it must still see the token.
+        # Handlers keep their signatures; the token travels in a context
+        # variable that is restored afterwards, so nested dispatch cannot leak
+        # one scope into another. With no source at all the scope installs
+        # ``NullToken``, so a caller can always ask without a ``None`` check.
+        scope_token = (
+            None if cancellation_source is None else _CancellationToken(cancellation_source)
+        )
         try:
-            # A handler that runs a container needs to poll the same stop
-            # signal the broker fences on. Handlers keep their signatures; the
-            # token travels in a context variable that is restored afterwards,
-            # so nested dispatch cannot leak one scope into another. With no
-            # source at all the scope installs ``NullToken``, so a handler can
-            # always ask without a ``None`` check.
-            scope_token = (
-                None
-                if cancellation_source is None
-                else _CancellationToken(cancellation_source)
-            )
             with cancellation_scope(scope_token):
                 value = handler(**normalised_params)
         except Exception as exc:  # noqa: BLE001 - a tool must not crash the host
@@ -1019,7 +986,7 @@ class ToolBroker:
             # every host-owned fence while holding one lock across the check
             # and commit so a cooperating authority writer cannot revoke the
             # grant between those two operations.
-            with self._publication_lock:
+            with self._publication_lock, cancellation_scope(scope_token):
                 fencing = self._fencing_failure(
                     operation_id,
                     generation,
@@ -1095,26 +1062,18 @@ class ToolBroker:
                         duration_ms=self._elapsed_ms(started),
                         safe_summary="Tool output could not be published.",
                     )
-            return _apply_post_run_conditions(
-                self._normalise(
-                    operation_id=operation_id,
-                    tool_name=tool_name,
-                    value=published,
-                    duration_ms=self._elapsed_ms(started),
-                ),
-                cancellation_source,
-                deadline_at,
-            )
-
-        return _apply_post_run_conditions(
-            self._normalise(
+            return self._normalise(
                 operation_id=operation_id,
                 tool_name=tool_name,
-                value=value,
+                value=published,
                 duration_ms=self._elapsed_ms(started),
-            ),
-            cancellation_source,
-            deadline_at,
+            )
+
+        return self._normalise(
+            operation_id=operation_id,
+            tool_name=tool_name,
+            value=value,
+            duration_ms=self._elapsed_ms(started),
         )
 
     def _check_params(

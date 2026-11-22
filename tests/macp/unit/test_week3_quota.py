@@ -156,3 +156,63 @@ def test_usage_ignores_symlinks(tmp_path: Path, request: pytest.FixtureRequest) 
 
     assert workspace.usage_bytes() == 100
     assert workspace.file_count() == 1
+
+
+def _race(first: Any, second: Any) -> list[BaseException]:
+    """Run two writers that start together and collect their failures."""
+
+    import threading
+
+    barrier = threading.Barrier(2)
+    failures: list[BaseException] = []
+
+    def run(action: Any) -> None:
+        barrier.wait()
+        try:
+            action()
+        except BaseException as exc:  # noqa: BLE001 - the test inspects them
+            failures.append(exc)
+
+    threads = [threading.Thread(target=run, args=(item,)) for item in (first, second)]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join(10)
+
+    return failures
+
+
+def test_concurrent_writes_cannot_both_pass_the_same_quota(tmp_path: Path) -> None:
+    """The quota check and the write are one critical section per workspace.
+
+    Without the workspace lock, both writers measure an empty tree, both pass
+    the 1 MiB budget, and the tree ends at 1.2 MiB with two files.
+    """
+
+    workspace = _workspace(tmp_path, workspace_mb=1, max_workspace_files=1)
+
+    failures = _race(
+        lambda: workspace.write_bytes("a.bin", b"a" * 600_000),
+        lambda: workspace.write_bytes("b.bin", b"b" * 600_000),
+    )
+
+    assert len(failures) == 1
+    assert isinstance(failures[0], WorkspaceQuotaError)
+    assert workspace.usage_bytes() == 600_000
+    assert workspace.file_count() == 1
+
+
+def test_a_batch_and_a_single_write_share_the_same_budget(tmp_path: Path) -> None:
+    workspace = _workspace(tmp_path, workspace_mb=1)
+
+    failures = _race(
+        lambda: workspace.write_bytes("a.bin", b"a" * 600_000),
+        lambda: workspace.write_bytes_atomic_batch({"b.bin": b"b" * 600_000}),
+    )
+
+    assert len(failures) == 1
+    assert isinstance(failures[0], WorkspaceQuotaError)
+    assert workspace.usage_bytes() == 600_000
+    assert workspace.file_count() == 1
+    names = sorted(p.name for p in workspace.root.iterdir())
+    assert names in (["a.bin"], ["b.bin"])
