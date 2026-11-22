@@ -110,11 +110,18 @@ def test_fifo_write_is_refused(tmp_path: Path) -> None:
 
 
 def test_snapshot_fails_when_the_tree_exceeds_the_quota(tmp_path: Path) -> None:
+    """The quota is also enforced on the way out.
+
+    ``write_bytes`` refuses the second write now, so this grows the tree behind
+    the workspace's back — which is what an external process or a container
+    writing into a bind mount would look like — and checks the snapshot guard.
+    """
+
     root = tmp_path / "ws"
     root.mkdir()
     workspace = PrivateWorkspace(root, limits=SandboxLimits(workspace_mb=1))
-    workspace.write_bytes("a.txt", b"a" * 600_000)
-    workspace.write_bytes("b.txt", b"b" * 600_000)
+    (root / "a.txt").write_bytes(b"a" * 600_000)
+    (root / "b.txt").write_bytes(b"b" * 600_000)
 
     with pytest.raises(WorkspaceError):
         workspace.snapshot()
@@ -153,7 +160,9 @@ class _FakeExecutor:
     def availability(self, *, refresh: bool = False) -> DockerAvailability:
         return USABLE
 
-    def run(self, request: SandboxRequest) -> SandboxRunResult:
+    def run(
+        self, request: SandboxRequest, *, cancellation: Any = None
+    ) -> SandboxRunResult:
         self.requests.append(request)
         return self.result
 

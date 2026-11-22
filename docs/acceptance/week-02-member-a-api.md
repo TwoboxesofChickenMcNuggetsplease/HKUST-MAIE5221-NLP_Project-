@@ -326,3 +326,6 @@ Run
 `python scripts/verify_week02_a.py` for the full offline regression, commands,
 JUnit and raw evidence under ignored `.macp/week-02-member-a/`.
 Both commands exclude `sandbox` and `live`; passing them cannot close RFT-05.
+
+For the separate generic `python.run` report path and D's registered-ID
+readback, see [the A-to-D export handoff](python-run-export-handoff.md).

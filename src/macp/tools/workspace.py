@@ -14,13 +14,17 @@ are streamed back out after validation.
 from __future__ import annotations
 
 import errno
+import functools
 import hashlib
 import os
 import stat
+import threading
 import uuid
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from pathlib import Path
+from typing import Any
 
+from macp.sandbox.cancel import CancellationToken, is_cancelled
 from macp.sandbox.policy import (
     SandboxLimits,
     SandboxSecurityError,
@@ -28,7 +32,12 @@ from macp.sandbox.policy import (
     validate_workspace_path,
 )
 
-__all__ = ["PrivateWorkspace", "WorkspaceError", "WorkspaceQuotaError"]
+__all__ = [
+    "PrivateWorkspace",
+    "WorkspaceError",
+    "WorkspaceQuotaError",
+    "WorkspaceWriteCancelled",
+]
 
 _MAX_LIST_ENTRIES = 1000
 
@@ -45,12 +54,33 @@ class WorkspaceError(Exception):
     """
 
 
+class WorkspaceWriteCancelled(WorkspaceError):
+    """A stop was observed before the target file was opened for writing."""
+
+
 class WorkspaceQuotaError(WorkspaceError):
     """A read would exceed the caller's byte budget.
 
     Separate from :class:`WorkspaceError` so a directory walk can skip an entry
     that vanished without also skipping one that would blow the quota.
     """
+
+
+def _serialised(method: Callable[..., None]) -> Callable[..., None]:
+    """Run a write with the workspace lock held.
+
+    Quota accounting is a read-modify-write over the whole tree: the check and
+    the write must be one critical section, or two concurrent writers both pass
+    the same check. The lock is per workspace and re-entrant, because a batch
+    commit may call the single-file path.
+    """
+
+    @functools.wraps(method)
+    def wrapper(self: PrivateWorkspace, *args: Any, **kwargs: Any) -> None:
+        with self._write_lock:
+            method(self, *args, **kwargs)
+
+    return wrapper
 
 
 class PrivateWorkspace:
@@ -105,6 +135,13 @@ class PrivateWorkspace:
                 if not resource:
                     raise WorkspaceError("A resource id cannot be empty.")
                 self._resource_ids[canonical] = resource
+
+        # Quota accounting is a read-modify-write over the whole tree, so the
+        # check and the write have to be one critical section per workspace.
+        # Without this, two concurrent 600 KiB writes both pass a 1 MiB check
+        # and the tree ends at 1.2 MiB. Re-entrant because a batch commit calls
+        # the single-file path internally.
+        self._write_lock = threading.RLock()
 
     @property
     def root(self) -> Path:
@@ -253,22 +290,129 @@ class PrivateWorkspace:
         finally:
             os.close(descriptor)
 
-    def write_bytes(self, relative: str, content: bytes) -> None:
+    def usage_bytes(self) -> int:
+        """Total size of the regular files currently in the workspace.
+
+        Symlinks are not followed and therefore contribute nothing. A vanished
+        entry is skipped rather than failing the measurement.
+        """
+
+        total = 0
+        for directory, child_dirs, filenames in os.walk(
+            self._root, followlinks=False
+        ):
+            child_dirs[:] = [
+                name
+                for name in child_dirs
+                if not (Path(directory) / name).is_symlink()
+            ]
+            for name in filenames:
+                path = Path(directory) / name
+                if path.is_symlink():
+                    continue
+                try:
+                    info = path.stat()
+                except OSError:
+                    continue
+                if stat.S_ISREG(info.st_mode):
+                    total += info.st_size
+        return total
+
+    def file_count(self) -> int:
+        """Number of regular files in the workspace."""
+
+        count = 0
+        for directory, child_dirs, filenames in os.walk(
+            self._root, followlinks=False
+        ):
+            child_dirs[:] = [
+                name
+                for name in child_dirs
+                if not (Path(directory) / name).is_symlink()
+            ]
+            for name in filenames:
+                path = Path(directory) / name
+                if path.is_symlink():
+                    continue
+                try:
+                    if stat.S_ISREG(path.stat().st_mode):
+                        count += 1
+                except OSError:
+                    continue
+        return count
+
+    def reserve(self, relative: str, size: int) -> None:
+        """Check that writing ``size`` bytes to ``relative`` fits the quota.
+
+        Only meaningful as part of a critical section: the public write
+        methods take the workspace lock around this check and the write, so
+        a concurrent writer cannot pass the same check. Calling it on its own
+        reserves nothing.
+
+        The budget covers the whole tree, not one file: without this, 512 files
+        of 64 MiB each all pass a per-file check. An overwrite only counts the
+        difference, so re-writing a file does not double-count it.
+
+        Raises:
+            WorkspaceQuotaError: If the tree or the file count would exceed the
+                limits.
+            SandboxSecurityError: If the path escapes the workspace.
+        """
+
+        if size < 0:
+            raise WorkspaceError("The size cannot be negative.")
+        path = self._resolve(relative)
+        quota = self._limits.workspace_mb * 1024 * 1024
+        existing = 0
+        try:
+            info = path.lstat()
+        except OSError:
+            info = None
+        if info is not None and stat.S_ISREG(info.st_mode):
+            existing = info.st_size
+        elif info is not None and stat.S_ISLNK(info.st_mode):
+            raise SandboxSecurityError(
+                "Refusing to write through a symbolic link.",
+                requested_path=relative,
+            )
+        projected = self.usage_bytes() - existing + size
+        if projected > quota:
+            raise WorkspaceQuotaError("The workspace quota would be exceeded.")
+        count = self.file_count()
+        if info is None and count + 1 > self._limits.max_workspace_files:
+            raise WorkspaceQuotaError("The workspace file limit would be exceeded.")
+
+    @_serialised
+    def write_bytes(
+        self,
+        relative: str,
+        content: bytes,
+        *,
+        cancellation: CancellationToken | None = None,
+    ) -> None:
         """Write one file, refusing symlinks and oversized content.
 
         The parent directory is created only after re-checking that it resolves
         inside the workspace, and the final open uses ``O_NOFOLLOW`` so a
         planted symlink cannot redirect the write.
+
+        The quota is checked against the whole tree (see :meth:`reserve`) before
+        the open, so a workspace cannot be grown past ``workspace_mb`` in total
+        or past ``max_workspace_files`` entries. A cancellation during quota
+        accounting or path preparation is observed before opening the target.
         """
 
         if not isinstance(content, (bytes, bytearray)):
             raise WorkspaceError("Content must be bytes.")
         limit = self._limits.workspace_mb * 1024 * 1024
         if len(content) > limit:
-            raise WorkspaceError("Content exceeds the workspace quota.")
+            raise WorkspaceQuotaError("Content exceeds the workspace quota.")
+        self.reserve(relative, len(content))
 
         path = self._resolve(relative)
         parent = path.parent
+        if is_cancelled(cancellation):
+            raise WorkspaceWriteCancelled()
         try:
             parent.mkdir(parents=True, exist_ok=True)
         except OSError as exc:
@@ -287,6 +431,8 @@ class PrivateWorkspace:
             # Ignored for regular files, but stops a FIFO planted in the
             # workspace from blocking the host while it is opened for writing.
             flags |= os.O_NONBLOCK
+        if is_cancelled(cancellation):
+            raise WorkspaceWriteCancelled()
         try:
             descriptor = os.open(path, flags, 0o600)
         except OSError as exc:
@@ -311,6 +457,7 @@ class PrivateWorkspace:
             if descriptor >= 0:
                 os.close(descriptor)
 
+    @_serialised
     def write_bytes_atomic(self, relative: str, content: bytes) -> None:
         """Write one file through a temporary sibling and an atomic rename.
 
@@ -325,6 +472,7 @@ class PrivateWorkspace:
 
         self.write_bytes_atomic_batch({relative: content})
 
+    @_serialised
     def write_bytes_atomic_batch(self, contents: Mapping[str, bytes]) -> None:
         """Publish a set of files as one host-side write-back transaction.
 
@@ -349,6 +497,8 @@ class PrivateWorkspace:
 
         limit = self._limits.workspace_mb * 1024 * 1024
         total = 0
+        replaced = 0
+        new_files = 0
         targets: list[tuple[str, Path, bytes]] = []
         seen_paths: set[str] = set()
         for relative, raw in contents.items():
@@ -402,6 +552,11 @@ class PrivateWorkspace:
                 raise WorkspaceError("The target cannot be inspected.") from exc
             if info is not None and not stat.S_ISREG(info.st_mode):
                 raise WorkspaceError("The target is not a regular file.")
+            if info is None:
+                new_files += 1
+            else:
+                # An overwrite only adds the difference, not a second copy.
+                replaced += info.st_size
             parent = path.parent
             try:
                 resolved_parent = parent.resolve(strict=False)
@@ -410,6 +565,20 @@ class PrivateWorkspace:
             except (OSError, RuntimeError) as exc:
                 raise WorkspaceError("The parent directory cannot be resolved.") from exc
             targets.append((relative, path, data))
+
+        # A batch that fits on its own can still push the whole tree over its
+        # budget, so the projection includes what the workspace already holds.
+        # Like the single-file check this is not atomic with the commit; it is
+        # the last cheap point before any filesystem mutation.
+        projected = self.usage_bytes() - replaced + total
+        if projected > limit:
+            raise WorkspaceQuotaError(
+                "Returned artifacts would exceed the workspace quota."
+            )
+        if self.file_count() + new_files > self._limits.max_workspace_files:
+            raise WorkspaceQuotaError(
+                "Returned artifacts would exceed the workspace file limit."
+            )
 
         # A destination cannot also be another destination's parent. Without
         # this check, staging `a` and `a/b` could turn one entry into a
@@ -578,7 +747,7 @@ class PrivateWorkspace:
             raise WorkspaceError("The directory has too many entries.")
         return tuple(names)
 
-    def snapshot(self) -> Mapping[str, bytes]:
+    def snapshot(self, *, strict: bool = False) -> Mapping[str, bytes]:
         """Return every regular file, bounded by the workspace quota.
 
         Symlinks are skipped rather than followed, so a link planted in the
@@ -586,13 +755,26 @@ class PrivateWorkspace:
         read through a single descriptor with the remaining quota as its bound,
         so a file that grows after the directory walk still cannot push the
         snapshot past the quota.
+
+        Args:
+            strict: Require every directory to be enumerated and every regular
+                file to be read for reviewer capture and verification.
+                Staging uses the lenient default and skips unavailable entries.
+
+        Raises:
+            WorkspaceError: In strict mode, if traversal or a file read fails.
         """
+
+        def raise_walk_error(error: OSError) -> None:
+            raise WorkspaceError(
+                "The workspace directory cannot be enumerated."
+            ) from error
 
         limit = self._limits.workspace_mb * 1024 * 1024
         total = 0
         files: dict[str, bytes] = {}
         for directory, child_dirs, filenames in os.walk(
-            self._root, followlinks=False
+            self._root, onerror=raise_walk_error if strict else None, followlinks=False
         ):
             child_dirs[:] = [
                 name
@@ -610,7 +792,11 @@ class PrivateWorkspace:
                     content = self._read_descriptor(path, remaining)
                 except WorkspaceQuotaError:
                     raise
-                except WorkspaceError:
+                except WorkspaceError as exc:
+                    if strict:
+                        raise WorkspaceError(
+                            f"The workspace entry {name!r} could not be read."
+                        ) from exc
                     # A vanished or non-regular entry is not part of the tree.
                     continue
                 total += len(content)

@@ -107,7 +107,10 @@ class SandboxLimits:
         pids_limit: Maximum number of processes and threads, which bounds
             fork bombs.
         timeout_seconds: Wall-clock budget for one tool operation.
-        workspace_mb: Capacity of the writable ``tmpfs`` workspace.
+        workspace_mb: Capacity of the writable ``tmpfs`` workspace. Applies to
+            the whole tree, not just to one file.
+        max_workspace_files: Maximum number of regular files in the workspace.
+            Bounds directory-walk and snapshot cost independently of bytes.
         max_output_chars: Per-stream truncation applied by
             :class:`macp.tools.result.ToolResult`.
         read_only_root: Whether the container root filesystem is mounted
@@ -125,6 +128,7 @@ class SandboxLimits:
     pids_limit: int = 128
     timeout_seconds: float = 30.0
     workspace_mb: int = 64
+    max_workspace_files: int = 512
     max_output_chars: int = 4000
     read_only_root: bool = True
     network_enabled: bool = False
@@ -146,6 +150,7 @@ class SandboxLimits:
             "memory_mb": self.memory_mb,
             "pids_limit": self.pids_limit,
             "workspace_mb": self.workspace_mb,
+            "max_workspace_files": self.max_workspace_files,
             "max_output_chars": self.max_output_chars,
             "run_as_uid": self.run_as_uid,
             "run_as_gid": self.run_as_gid,
@@ -157,6 +162,8 @@ class SandboxLimits:
                 raise ValueError(f"{name} cannot be negative.")
         if self.memory_mb == 0 or self.pids_limit == 0 or self.workspace_mb == 0:
             raise ValueError("Memory, PID, and workspace limits must be positive.")
+        if self.max_workspace_files == 0:
+            raise ValueError("The workspace file limit must be positive.")
 
     def planned_docker_flags(self) -> tuple[str, ...]:
         """Return the Docker CLI flags that would enforce these limits.
