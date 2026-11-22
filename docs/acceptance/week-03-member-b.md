@@ -1,0 +1,81 @@
+# Week 3 Member B: Review and continuity adapters
+
+Date: 2026-11-20 (America/New_York). Owner: Member B. Local baseline:
+`1b458e4` on branch `B`. This is an additive offline component delivery, not the
+combined Week 3 release record. The Week 1 and Week 2 records and frozen source,
+fixtures, contracts, policy, migrations, and existing CLI are unchanged.
+
+## Delivered and observed
+
+| Gate / contribution | Offline evidence | Not established by these checks |
+| --- | --- | --- |
+| RFT-06: review and bounded rework | The fixed inclusive-sum flow binds an admitted Reviewer target, a hashed patch and the exact checks. Review exposes a report-only scope. A request for changes feeds bounded findings to a fresh Coder and permits one new Coder/Reviewer pair. The replay uses 14 unique requests/reservations across four child sessions and one fake root ledger. Missing, failing, tampered or stale evidence cannot yield a completed synthesis. | Real tool observations, production dispatch/root budget reconciliation, independent evaluation and human delivery acceptance. |
+| RFT-07: next-turn human correction | The runner records the projected input revision and newly included message hashes for observed requests. A mid-request clarification discards the old proposal but retains its charge. Wrong recipients, agent-authored corrections, unapproved references, and missing or oversized input fail closed. | Authenticated workspace API, production thread/receipt storage and final candidate delivery checks. |
+| RFT-08: confirmed notes | A note is keyed by workspace and stable teammate, with confirmation source, per-note version and snapshot hash. SQLite versions survive reopening in a fresh session. A separate teammate cannot read the snapshot; an authorized withdrawal only removes it from future projections. | Production membership and sandbox review for the host's chosen database location and callbacks. |
+| Retry accounting | Invalid JSON produces one separately admitted correction. The integration test saves the failed receipt, reconstructs the runner, requires a new request and reservation, and rejects another correction after the second failure. Explicitly classified transient transport failures can get one separately charged retry; cancellation, authority failures and opaque provider errors do not. | A live or automatic retry loop. Unknown usage stays null. |
+
+## Host integration
+
+- Use `WorkspaceTurnRunner` through `WorkspaceTurnHost` for these flows. It
+  composes the existing EvoAgentX Action once per turn with a fresh authorized
+  projection. The legacy Coder runner and its Week 2 replay remain unchanged.
+- Before admitting a Reviewer turn, bind both children to the same run and
+  store the validated Coder `submit_handoff`, assembled `HandoffResult`,
+  candidate snapshot, and required check IDs as `ReviewEvidence`. The candidate
+  resolver must supply the complete UTF-8 patch (up to the v1 preview limit of
+  1,024 characters); a Reviewer sees only that artifact, up to eight matching
+  check summaries, eligible human clarifications, and its own confirmed notes.
+  No Coder transcript, mutable workspace, raw streams or tool capabilities are
+  transferred. Revalidate the current candidate and input revision in storage.
+- `ReviewPlan.with_revision` returns an updated plan; persist it under the same
+  work item before admitting the new pair. Pass the persisted `RevisionPair` to
+  the new Coder runner so it receives only the review's bounded findings. The
+  host must serialize competing transitions and supply the original root
+  budget/deadline. `synthesize_report` cites the evidence but is advisory only.
+- `load_thread_inputs` returns the current revision and selected authorized
+  messages, including each pending correction after the given receipt cursor.
+  Keep the original assignment binding on restart and restore its turn history.
+  The runner does not truncate new corrections silently: the v1 limits support
+  up to eight pending messages of 512 characters each within the context budget.
+- Before any request, the host must persist and verify admission and a reservation
+  on the original root ledger. The request/result callback validates current
+  authority, candidate release, input revision and retry lineage; verify again
+  at dispatch. Persist each `TurnReceipt` before accepting a proposal or admitting
+  a follow-up. Keep full messages, check observations and request traces on the
+  host. Local history and deadlines do not replace durable scheduling, generation
+  fences or crash reconciliation.
+- Put `TeammateNotes` in a host-owned SQLite file outside every worker workspace.
+  Authenticate confirmation of the exact note text and source message, and check
+  current membership and teammate scope in the supplied callbacks. Notes and
+  correction bodies remain task data, not permissions or verdicts.
+
+## Reproduction
+
+Use the existing Windows Python 3.11 environment. No credentials are required.
+
+```cmd
+python -m pytest -q tests/macp/integration/test_handoff_review.py tests/macp/unit/test_retry_policy.py tests/macp/unit/test_teammate_notes.py tests/macp/integration/test_workspace_corrections.py
+python -m pytest -q
+python -m ruff check src/macp tests/macp scripts
+python scripts/check_english.py
+python scripts/check_project_artifacts.py
+python scripts/check_week02_b_baseline.py --sync-record docs/acceptance/week-02-member-b-develop-sync.json
+```
+
+### Verification results
+
+Windows, Python 3.11.15, Pydantic 2.14.3, pytest 9.2.0, and Ruff 0.17.4.
+Package-index access was disabled for the full regression. Evidence is retained
+locally under the ignored `.macp/week-03-member-b/` directory.
+
+| Check | Observed result | Local evidence |
+| --- | --- | --- |
+| Focused Week 3 suite | **39 passed** in 5.24 seconds | `focused.log`, `focused.xml` |
+| Complete MACP offline suite | **897 passed, 9 skipped** in 205.69 seconds; no failures. Seven skips require Windows symlink privileges and two depend on Windows device stat behavior. | `full.log`, `full.xml` |
+| Review/rework and separate retry request trace | Three scenarios passed; observed fake request IDs, statuses, durations and attempt counts are recorded. The test cases are independent ledger instances, not one aggregated run. | `attempt-trace.log` |
+| Static and baseline checks | Ruff, English/artifact/provenance validation, and synchronized Week 2 entry snapshot checks passed. The 503 original paths and 62 frozen v1 files are preserved. | `static.log` |
+| Imported `tests/src/agents/test_agent.py::TestAgentAsyncExecution` | Attempted, but could not collect without optional `litellm` (exit 4). The focused suite exercises the same imported Agent/Action through the fake adapter. | `imported-agent.log`, `imported-agent.xml` |
+
+DeepSeek/HKGAI live and real Docker verification were **not run**; the adapter
+here remains fake-only. No production tool, external provider, or sandbox claim
+is made.
