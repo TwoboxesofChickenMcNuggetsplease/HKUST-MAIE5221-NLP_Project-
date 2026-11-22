@@ -79,3 +79,42 @@ locally under the ignored `.macp/week-03-member-b/` directory.
 DeepSeek/HKGAI live and real Docker verification were **not run**; the adapter
 here remains fake-only. No production tool, external provider, or sandbox claim
 is made.
+
+## PR #22 review follow-up (2026-11-23)
+
+- The review of `a6f5a76` identified a context overflow after saving four
+  full-length Chinese notes. Before the fix, the new CJK, supplementary Unicode,
+  and exact-capacity cases failed with `context_limit_exceeded`; the ASCII control
+  passed. The runner now fits a prefix of complete notes in stable note-ID order
+  using the existing 12,000-byte serialized context check, including JSON
+  escaping. `omitted_count` marks a partial projection when the note envelope
+  fits; if the envelope itself cannot fit, only required data is sent. Saved
+  notes, snapshot hashes and versions, and required corrections and review
+  evidence are unchanged. The receipt identifies the full authorized snapshot,
+  not the subset sent to the model.
+- The local merge of `develop` at `a6ce2a6` keeps `sandbox_executor`,
+  `labelled_containers`, and `week03_host`. The original baseline command is
+  specific to the earlier base: it rejects the new upstream CI workflow digest.
+  The [cumulative sync record](week-03-member-b-develop-sync.json) records that
+  exact upstream change without replacing the original records or frozen hashes.
+
+Local Windows/Python 3.11.15 verification used the commands above against the
+merged base with package-index access disabled. The follow-up evidence is under
+`.macp/week-03-member-b/pr22-review-20261123/`.
+
+| Check | Observed follow-up result | Local evidence |
+| --- | --- | --- |
+| Focused Week 3 suite | 43 passed in 29.18 seconds, including all four new cases | `focused.log`, `focused.xml` |
+| `python -m pytest -q tests/team_integration` | 14 passed in 4.46 seconds | `team.log`, `team.xml` |
+| Full offline suite | 2,155 passed, 17 skipped, 46 deselected in 733.32 seconds; no failures. Skips cover Chrome, running-cancel opt-in, and platform capabilities. Four JUnit property warnings were retained. | `full.log`, `full.xml` |
+| `python scripts/check_evaluation.py` | 187 passed. An initial run with a longer custom output path failed writing `complete.json`; the rerun used the default CI path and passed. | `evaluation.log`, `evaluation-ci-path.log`, `.macp/d-evidence/d-components-8c4e7769061b45698dcf4eccb17ace36/` |
+| Fixture registration, Ruff, English text, artifact and baseline checks | All three fixtures registered; static checks passed. The cumulative sync check verified 503 original files and unchanged frozen v1 files. | `fixture-registration.log`, `static.log`, `baseline-current.log` |
+
+Use the follow-up record when repeating the baseline verification on this base:
+
+```cmd
+python scripts/check_week02_b_baseline.py --sync-record docs/acceptance/week-03-member-b-develop-sync.json
+```
+
+Real Docker, Chrome, live providers, and GitHub CI on the updated branch were
+not run in this local follow-up.
