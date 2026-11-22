@@ -62,6 +62,7 @@ def check(owner_root: Path, output: Path) -> tuple[str, str]:
     if different:
         return "NOT RUN", "The retained record differs from A's published fields: " + ", ".join(different) + "."
     env = {**os.environ, "MACP_WORKBENCH_E2E": "1", "MACP_RETAINED_DEMO": str(raw),
+           "MACP_EXPECTED_THREAD": "thread_323bb792f1684beca71696a42448c027",
            "MACP_BROWSER_EVIDENCE": str(output), "PYTHONPATH": os.pathsep.join([str(ROOT / "src"), str(ROOT)])}
     env.pop("PYTEST_ADDOPTS", None)
     junit = output / "browser.xml"

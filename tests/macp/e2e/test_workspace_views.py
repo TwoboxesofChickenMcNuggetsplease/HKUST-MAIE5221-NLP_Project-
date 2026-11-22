@@ -28,6 +28,17 @@ def test_message_preview_and_event_cursor():
     assert render_view("/v1/events", {"events": [], "next_cursor": 13}) == {"html": "", "cursor": 13}
 
 
+def test_check_with_unknown_origin_preserves_failed_exit_and_missing_provenance():
+    handoff = {"handoff_id": "handoff_1", "summary": "Check failed.", "artifact_refs": [],
+               "checks": [{"operation_id": "operation_1", "exit_code": 1, "stdout": "", "stderr": "Check failed."}]}
+    stage = {"candidate_snapshot": {"snapshot_id": "snapshot_1", "content_hash": "a" * 64},
+             "run_id": "run_1", "verdict": "rejected", "check_origin": None}
+    view = render_view("/v1/evidence", {"work_item_id": "workitem_1", "delivery_accepted": False,
+                                       "coding_stages": [{"stage": stage, "handoff": handoff}]})["html"]
+    assert "<dt>Exit code</dt><dd>1</dd>" in view and "<dd>rejected</dd>" in view
+    assert "<dt>Backend</dt><dd>None recorded</dd>" in view
+
+
 @contextmanager
 def running_host(state, image=None):
     command = [sys.executable, "-m", "macp.workspace.views", "--state", str(state), "--port", "0"]
@@ -200,12 +211,24 @@ def test_retained_run_matches_cli_for_owner_and_member():
     with running_host(state, image) as url, sync_playwright() as engine:
         browser = engine.chromium.launch(channel="chrome")
         page = browser.new_page(viewport={"width": 1400, "height": 1000})
-        writes = []
+        blocked_requests = []
         reads = []
-        page.on("request", lambda req: writes.append(req.method) if req.method != "GET" else None)
+        def allow_read(route):
+            target = urlsplit(route.request.url)
+            if route.request.method != "GET" or (target.scheme, target.netloc) != ("http", urlsplit(url).netloc):
+                blocked_requests.append(route.request.method)
+                route.abort()
+            else:
+                route.continue_()
+
+        page.route("**/*", allow_read)
         page.on("response", lambda res: reads.append((urlsplit(res.url).path, res.status)))
         sign_in(page, url, tokens[owner])
         item = cli(state, url, owner, "/v1/item?work_item_id=" + work)
+        assert item["work_item_id"] == work
+        expected_thread = os.getenv("MACP_EXPECTED_THREAD")
+        if expected_thread:
+            assert item["thread_id"] == expected_thread
         evidence = cli(state, url, owner, "/v1/evidence?work_item_id=" + work)
         assert all(evidence[k] == demo[k] for k in ("coding_stages", "root_checks", "run_state", "delivery_accepted"))
         (coding,), (final,) = evidence["coding_stages"], evidence["root_checks"]
@@ -265,13 +288,14 @@ def test_retained_run_matches_cli_for_owner_and_member():
                                                       coder["operation_id"], final["operation_id"]))
         for kind, field in (("runtime_coding_stage", "verdict"), ("runtime_root_validation", "root_final_validation")):
             event, = [e for e in events["events"] if e["work_item_id"] == work and e["kind"] == kind]
+            assert event["thread_id"] == item["thread_id"]
             row = page.locator(f'#events li[data-sequence="{event["sequence"]}"]')
             row.locator("summary").click()
             displayed = json.loads(row.locator("pre").inner_text())
             rows.append((f"Shared {kind}", "accepted", displayed[field]))
             rows.append((f"Shared {kind} backend", "docker", displayed["check_backend"]))
             row.locator("summary").click()
-        assert not writes
+        assert not blocked_requests
         assert {("/v1/item", 200), ("/v1/events", 200), ("/v1/evidence", 200), ("/v1/evidence", 403)} <= set(reads)
         rows.extend([("Member shared delivery", item["delivery_state"], visible_field(selected, "Delivery")),
                      ("Member private detail", "Evidence is private.", detail.inner_text())])

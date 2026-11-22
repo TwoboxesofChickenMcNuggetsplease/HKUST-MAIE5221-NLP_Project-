@@ -68,8 +68,9 @@ def _evidence(data: dict) -> str:
     return "".join(rows)
 
 
-def _check(operation: str, observation: dict, origin: dict) -> str:
-    return _fields([("Operation", operation), ("Backend", origin["backend"]), ("Image", origin["image_id"]),
+def _check(operation: str, observation: dict, origin: dict | None) -> str:
+    source = origin or {}
+    return _fields([("Operation", operation), ("Backend", source.get("backend")), ("Image", source.get("image_id")),
                     ("Exit code", observation["exit_code"])]) + (
         f'<details><summary>Captured output</summary><pre>{_text(observation.get("stdout", ""))}'
         f'\n{_text(observation.get("stderr", ""))}</pre></details>'

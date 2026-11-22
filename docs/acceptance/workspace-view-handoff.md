@@ -80,7 +80,7 @@ local reproduction. A's original DB and vault are private to A's host.
 | Shared thread | 22 persisted events. Both members saw the same item. |
 | Human acceptance | False. The board displayed `in_progress` and execution `succeeded`. |
 
-The four view tests cover inert text rendering, a shared thread before any
+The view tests cover inert text rendering, incomplete check provenance, a shared thread before any
 Run, pagination past 100 events, disconnected/backfilled messages without
 duplicates, deadline failure and confirmed cancellation, and same-run evidence
 and denial for two members. A further 82 tests passed across the bridge,
@@ -92,3 +92,7 @@ Raw local evidence is in `.macp/w23-host-mwriwqfo/`: `fixture-demo.txt`,
 `owner-view.png`, `member-view.png`, `browser-tests.txt`, `browser-tests.xml`,
 `integration-tests.txt`, `integration-tests.xml` and `sources.txt`.
 The state DB, vault and credentials are outside that evidence directory.
+The post-merge browser readback is in `.macp/w23-release-mwrjs2v2/final/`
+on D's machine. It includes masked screenshots, the expected and observed
+fields, and the event and failure traces. The [Week 2 verification](week-02-d-verification.md)
+records the remaining owner-host check and the scope of D's integration run.
