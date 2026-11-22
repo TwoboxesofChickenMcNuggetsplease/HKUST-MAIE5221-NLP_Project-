@@ -13,7 +13,7 @@ not inside the container. The container only receives a snapshot for the
 from __future__ import annotations
 
 from macp.sandbox.policy import SandboxLimits, SandboxSecurityError
-from macp.tools.registry import ToolDefinition, ToolRegistry
+from macp.tools.registry import ResourceBinding, ToolDefinition, ToolRegistry
 from macp.tools.result import ToolResult
 from macp.tools.workspace import PrivateWorkspace, WorkspaceError
 
@@ -142,8 +142,12 @@ def register_file_tools(
             description="Read a UTF-8 text file from the private workspace.",
             parameters=_READ_SCHEMA,
             capability="filesystem",
-            resource_parameter="path",
-            resource_access="read",
+            resources=(
+                ResourceBinding(
+                    parameter="path", access="read", kind="file",
+                    resolver=workspace.resource_id,
+                ),
+            ),
         ),
         read_file,
     )
@@ -153,8 +157,12 @@ def register_file_tools(
             description="Write a UTF-8 text file into the private workspace.",
             parameters=_WRITE_SCHEMA,
             capability="filesystem",
-            resource_parameter="path",
-            resource_access="write",
+            resources=(
+                ResourceBinding(
+                    parameter="path", access="write", kind="file",
+                    resolver=workspace.resource_id,
+                ),
+            ),
         ),
         write_file,
     )
@@ -164,8 +172,12 @@ def register_file_tools(
             description="List entries in a private workspace directory.",
             parameters=_LIST_SCHEMA,
             capability="filesystem",
-            resource_parameter="path",
-            resource_access="read",
+            resources=(
+                ResourceBinding(
+                    parameter="path", access="read", kind="file",
+                    resolver=workspace.resource_id,
+                ),
+            ),
         ),
         list_directory,
     )

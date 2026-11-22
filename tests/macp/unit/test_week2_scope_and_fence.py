@@ -11,13 +11,14 @@ Two findings from a real-runtime review:
 
 from __future__ import annotations
 
+import threading
 from pathlib import Path
 from typing import Any
 
 import pytest
 
 from macp.sandbox.docker import DockerAvailability, SandboxRequest, SandboxRunResult
-from macp.tools.broker import ToolBroker, ToolErrorCode
+from macp.tools.broker import PublicationCandidate, ToolBroker, ToolErrorCode
 from macp.tools.file_tools import register_file_tools
 from macp.tools.python_tool import register_python_tool
 from macp.tools.registry import (
@@ -26,6 +27,7 @@ from macp.tools.registry import (
     ToolRegistry,
     ToolRegistryError,
 )
+from macp.tools.result import ToolResult
 from macp.tools.workspace import PrivateWorkspace
 
 OPERATION_ID = "operation_" + "c" * 64
@@ -36,8 +38,9 @@ USABLE = DockerAvailability("test", "test", "1.0", True, "")
 class _Executor:
     """Records whether the sandbox was asked to run anything."""
 
-    def __init__(self) -> None:
+    def __init__(self, artifacts: dict[str, bytes] | None = None) -> None:
         self.requests: list[SandboxRequest] = []
+        self.artifacts = artifacts or {}
 
     def availability(self, *, refresh: bool = False) -> DockerAvailability:
         return USABLE
@@ -53,6 +56,7 @@ class _Executor:
             stderr="",
             timed_out=False,
             duration_ms=1,
+            artifacts=self.artifacts,
         )
 
 
@@ -176,9 +180,11 @@ def test_listing_needs_read_scope_on_the_directory(workspace: PrivateWorkspace) 
 
 def _python_broker(
     workspace: PrivateWorkspace,
+    *,
+    artifacts: dict[str, bytes] | None = None,
 ) -> tuple[ToolBroker, _Executor]:
     registry = ToolRegistry()
-    executor = _Executor()
+    executor = _Executor(artifacts)
     register_python_tool(registry, workspace, executor)  # type: ignore[arg-type]
     return ToolBroker(registry), executor
 
@@ -250,6 +256,110 @@ def test_no_artifact_destinations_needs_no_write_scope(
 
     assert result.ok is True
     assert len(executor.requests) == 1
+
+
+def test_live_grant_is_reloaded_before_artifact_publication(
+    workspace: PrivateWorkspace,
+) -> None:
+    broker, _ = _python_broker(workspace, artifacts={"out.txt": b"new"})
+    original = {
+        "allowed_tools": ("python.run",),
+        "readable_resources": ("main.py",),
+        "writable_resources": ("out.txt",),
+    }
+    current = {"allowed_tools": ("python.run",), "readable_resources": ("main.py",)}
+
+    result = broker.dispatch(
+        OPERATION_ID,
+        "python.run",
+        {"path": "main.py", "artifact_paths": ["out.txt"]},
+        original,
+        grant_source=lambda: current,
+    )
+
+    assert result.error_code == ToolErrorCode.UNAUTHORIZED
+    assert result.artifact_ids == ()
+    assert not (workspace.root / "out.txt").exists()
+
+
+def test_unreadable_live_grant_denies_publication(workspace: PrivateWorkspace) -> None:
+    broker, _ = _python_broker(workspace, artifacts={"out.txt": b"new"})
+
+    def unreadable() -> Any:
+        raise RuntimeError("grant store unavailable")
+
+    result = broker.dispatch(
+        OPERATION_ID,
+        "python.run",
+        {"path": "main.py", "artifact_paths": ["out.txt"]},
+        {
+            "allowed_tools": ("python.run",),
+            "readable_resources": ("main.py",),
+            "writable_resources": ("out.txt",),
+        },
+        grant_source=unreadable,
+    )
+
+    assert result.error_code == ToolErrorCode.UNAUTHORIZED
+    assert not (workspace.root / "out.txt").exists()
+
+
+def test_shared_publication_lock_serializes_revocation_and_commit() -> None:
+    registry = ToolRegistry()
+    entered_handler = threading.Event()
+    committed: list[bool] = []
+
+    def commit() -> ToolResult:
+        committed.append(True)
+        return ToolResult(
+            operation_id=OPERATION_ID,
+            ok=True,
+            exit_code=0,
+            safe_summary="Published.",
+        )
+
+    def handler() -> PublicationCandidate:
+        entered_handler.set()
+        return PublicationCandidate(
+            result=ToolResult(
+                operation_id=OPERATION_ID,
+                ok=True,
+                exit_code=0,
+                safe_summary="Candidate.",
+            ),
+            commit=commit,
+        )
+
+    registry.register(
+        ToolDefinition(name="artifact.publish", description="Publish."),
+        handler,
+    )
+    publication_lock = threading.RLock()
+    broker = ToolBroker(registry, publication_lock=publication_lock)
+    grant: dict[str, Any] = {"allowed_tools": ("artifact.publish",)}
+    result: list[ToolResult] = []
+
+    with publication_lock:
+        worker = threading.Thread(
+            target=lambda: result.append(
+                broker.dispatch(
+                    OPERATION_ID,
+                    "artifact.publish",
+                    {},
+                    grant,
+                    grant_source=lambda: grant,
+                )
+            )
+        )
+        worker.start()
+        assert entered_handler.wait(timeout=2)
+        grant["revocation_state"] = "revoked"
+
+    worker.join(timeout=2)
+
+    assert not worker.is_alive()
+    assert result[0].error_code == ToolErrorCode.UNAUTHORIZED
+    assert committed == []
 
 
 def test_conflicting_duplicate_binding_is_a_registration_error() -> None:

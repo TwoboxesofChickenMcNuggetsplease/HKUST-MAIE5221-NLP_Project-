@@ -13,6 +13,7 @@ from __future__ import annotations
 import io
 import shlex
 import subprocess
+from datetime import datetime, timedelta, timezone
 from typing import Any
 
 import pytest
@@ -22,6 +23,7 @@ from macp.sandbox.docker import (
     DockerAvailability,
     DockerExecutor,
     SandboxRequest,
+    _ExecResult,
     _SandboxFailure,
     _SandboxTimeout,
     _staging_plan,
@@ -42,26 +44,32 @@ class _Recorder:
     def __init__(
         self,
         *,
-        status: bytes = b"0",
+        exit_code: int = 0,
         timeout_on: str | None = None,
         capture_error: Exception | None = None,
         payload: bytes = b"",
+        stdout: bytes = b"",
+        stderr: bytes = b"",
         present: tuple[str, ...] | None = None,
         remove_code: int = 0,
         inspect: tuple[int, bytes] = (0, b""),
         stage_error: bytes | None = None,
     ) -> None:
         self.calls: list[str] = []
-        self.status = status
+        self.exit_code = exit_code
         self.timeout_on = timeout_on
         self.capture_error = capture_error
         self.payload = payload
+        self.stdout = stdout
+        self.stderr = stderr
         self.present = present
         self.remove_code = remove_code
         self.inspect = inspect
         self.stage_error = stage_error
         self.stage_args: list[list[str]] = []
         self.stage_input: list[bytes] = []
+        self.create_args: list[str] = []
+        self.run_args: list[str] = []
 
     def docker(
         self,
@@ -74,14 +82,15 @@ class _Recorder:
         self.calls.append(what)
         if what == self.timeout_on:
             raise _SandboxTimeout(f"{what} timed out")
+        if what == "create":
+            self.create_args = args
+            return _completed(args, 0)
         if what == "copy-in":
             self.stage_args.append(args)
             self.stage_input.append(input_bytes or b"")
             if self.stage_error is not None:
                 return _completed(args, 1, b"", self.stage_error)
             return _completed(args, 0)
-        if what == "status":
-            return _completed(args, 0, self.status)
         if what == "probe":
             # ``docker exec ... sh -c "test -f <path>"``: the path is the last
             # word of the shell command, not of the argv.
@@ -118,6 +127,26 @@ def _executor(
     executor = DockerExecutor("macp-sandbox:test", availability=USABLE, limits=limits)
     executor._docker = recorder.docker  # type: ignore[method-assign]
     executor._read_file = recorder.read_file  # type: ignore[method-assign]
+
+    def execute(name: str, request: SandboxRequest, *_: Any) -> _ExecResult:
+        recorder.calls.append("run")
+        recorder.run_args = ["exec", name, *request.command]
+        if recorder.timeout_on == "run":
+            cleanup_ok = executor._remove(name)
+            return _ExecResult(
+                None,
+                recorder.stdout.decode("utf-8", errors="replace"),
+                recorder.stderr.decode("utf-8", errors="replace"),
+                timed_out=True,
+                cleanup_ok=cleanup_ok,
+            )
+        return _ExecResult(
+            recorder.exit_code,
+            recorder.stdout.decode("utf-8", errors="replace"),
+            recorder.stderr.decode("utf-8", errors="replace"),
+        )
+
+    executor._execute = execute  # type: ignore[method-assign]
     return executor
 
 
@@ -181,10 +210,7 @@ def test_isolation_flags_are_fixed_and_privilege_free() -> None:
     assert "--security-opt=no-new-privileges" in flags
     assert "--tmpfs=/workspace" in flags
     assert "--tmpfs=/tmp" in flags
-    # Control state has its own mount: a job that fills the output buffer must
-    # still be able to write its exit status.
-    assert "--tmpfs=/run" in flags
-    assert "size=64k" in flags
+    assert "--tmpfs=/run" not in flags
     assert "size=64m" in flags
     assert "--label=macp.sandbox=1" in flags
     # The local log driver compresses by default and refuses to start when
@@ -202,7 +228,7 @@ def test_isolation_flags_are_fixed_and_privilege_free() -> None:
 # ---------------------------------------------------------------------------
 
 
-def test_staging_runs_after_start_and_before_the_gate() -> None:
+def test_staging_runs_after_start_and_before_foreground_exec() -> None:
     """The tmpfs is only mounted once the container runs.
 
     Copying before ``start`` wrote into the read-only container filesystem and
@@ -218,25 +244,20 @@ def test_staging_runs_after_start_and_before_the_gate() -> None:
     order = recorder.calls
     assert result.ok is True
     assert order.index("start") < order.index("copy-in")
-    assert order.index("copy-in") < order.index("gate")
-    assert order.index("gate") < order.index("wait")
+    assert order.index("copy-in") < order.index("run")
 
 
 def test_collection_runs_before_teardown() -> None:
-    """Both tmpfs mounts disappear when the container stops.
-
-    Reading after ``docker wait`` returned nothing, yet the job was reported as
-    a success with empty output.
-    """
+    """Artifacts are exported while the idle container still holds tmpfs."""
 
     recorder = _Recorder()
     executor = _executor(recorder)
 
-    executor.run(_request())
+    executor.run(_request(artifact_paths=("out.txt",)))
 
     order = recorder.calls
     assert order.index("probe") < order.index("remove")
-    assert order.index("status") < order.index("remove")
+    assert order.index("run") < order.index("remove")
 
 
 def test_lifecycle_order_is_complete() -> None:
@@ -249,50 +270,26 @@ def test_lifecycle_order_is_complete() -> None:
         "create",
         "start",
         "copy-in",
-        "gate",  # release the command
-        "wait",  # until the status file appears
-        "status",
-        "probe",  # stdout exists
-        "stream",
-        "probe",  # stderr exists
-        "stream",
-        "gate",  # release the entry process
+        "run",  # foreground exec; its daemon status is authoritative
         "remove",
     ]
 
 
-def test_the_status_file_is_not_on_the_output_mount() -> None:
-    """A job that fills ``/tmp`` must not be able to block its own status.
-
-    With the status on the same tmpfs as the streams, a 20 MiB flood left the
-    status file empty and the run was reported as ``SANDBOX_WAIT_FAILED`` with
-    no output at all.
-    """
-
-    from macp.sandbox import docker as module
-
-    assert module._STATUS.startswith("/run/")
-    assert module._READY.startswith("/run/")
-    assert module._DONE.startswith("/run/")
-    assert module._STDOUT.startswith("/tmp/")
-    assert module._STDERR.startswith("/tmp/")
-
-
-def test_an_unreadable_status_keeps_the_output() -> None:
-    """A status failure is a failure, but the captured streams are evidence."""
-
-    recorder = _Recorder(status=b"", payload=b"job said something")
+def test_idle_container_holds_tmpfs_and_foreground_exec_uses_argv() -> None:
+    recorder = _Recorder()
     executor = _executor(recorder)
+    command = ("python", "-c", "print('ok')")
 
-    result = executor.run(_request())
+    result = executor.run(_request(command=command))
 
-    assert result.ok is False
-    assert result.error_code == "SANDBOX_WAIT_FAILED"
-    assert result.stdout == "job said something"
+    assert result.ok is True
+    assert recorder.create_args[-2:] == ["sleep", "infinity"]
+    assert recorder.run_args[0] == "exec"
+    assert recorder.run_args[2:] == list(command)
 
 
 def test_normal_exit_is_reported_with_the_real_status() -> None:
-    recorder = _Recorder(status=b"3")
+    recorder = _Recorder(exit_code=3)
     executor = _executor(recorder)
 
     result = executor.run(_request())
@@ -301,6 +298,152 @@ def test_normal_exit_is_reported_with_the_real_status() -> None:
     assert result.exit_code == 3
     assert result.timed_out is False
     assert result.error_code is None
+    assert "wait" not in recorder.calls
+
+
+class _FakeExecProcess:
+    def __init__(
+        self,
+        stdout: bytes,
+        stderr: bytes,
+        *,
+        exit_code: int = 0,
+        timeout: bool = False,
+        events: list[str] | None = None,
+    ) -> None:
+        self.stdout = _CountingBytesIO(stdout)
+        self.stderr = _CountingBytesIO(stderr)
+        self.returncode: int | None = None if timeout else exit_code
+        self.timeout = timeout
+        self.events = events if events is not None else []
+        self.wait_calls = 0
+
+    def wait(self, timeout: float | None = None) -> int:
+        self.wait_calls += 1
+        if self.timeout and self.wait_calls == 1:
+            self.events.append("client-wait-timeout")
+            raise subprocess.TimeoutExpired("docker exec", timeout)
+        self.events.append("client-wait")
+        return self.returncode or 0
+
+    def poll(self) -> int | None:
+        return self.returncode
+
+    def kill(self) -> None:
+        self.events.append("client-kill")
+        self.returncode = -9
+
+
+class _CountingBytesIO(io.BytesIO):
+    def __init__(self, value: bytes) -> None:
+        super().__init__(value)
+        self.bytes_read = 0
+
+    def read1(self, size: int = -1) -> bytes:
+        chunk = super().read1(size)
+        self.bytes_read += len(chunk)
+        return chunk
+
+
+class _FailingBytesIO(io.BytesIO):
+    def read1(self, size: int = -1) -> bytes:
+        raise RuntimeError("stream read failed")
+
+
+def _future_deadline() -> datetime:
+    return datetime.now(timezone.utc) + timedelta(seconds=10)  # noqa: UP017
+
+
+def test_foreground_exec_drains_both_streams_and_keeps_bounded_prefixes(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    limits = SandboxLimits(timeout_seconds=5, max_output_chars=8)
+    stdout = b"a" * 1_000_000
+    stderr = b"error-detail"
+    process = _FakeExecProcess(stdout, stderr, exit_code=3)
+    calls: list[tuple[list[str], dict[str, Any]]] = []
+
+    def fake_popen(args: list[str], **kwargs: Any) -> _FakeExecProcess:
+        calls.append((args, kwargs))
+        return process
+
+    monkeypatch.setattr("macp.sandbox.docker.subprocess.Popen", fake_popen)
+    executor = DockerExecutor("macp-sandbox:test", availability=USABLE, limits=limits)
+    command = ("python", "-c", "print('safe')")
+
+    result = executor._execute(
+        "macp-0123456789ab",
+        _request(command=command),
+        limits,
+        _future_deadline(),
+    )
+
+    assert result.exit_code == 3
+    assert result.stdout == "a" * 8
+    assert result.stderr == "error-de"
+    assert process.stdout.bytes_read == len(stdout)
+    assert process.stderr.bytes_read == len(stderr)
+    assert calls[0][0] == ["docker", "exec", "macp-0123456789ab", *command]
+    assert calls[0][1]["stdout"] is subprocess.PIPE
+    assert calls[0][1]["stderr"] is subprocess.PIPE
+
+
+def test_foreground_exec_removes_container_before_client_cleanup_on_timeout(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    events: list[str] = []
+    process = _FakeExecProcess(
+        b"partial output", b"partial error", timeout=True, events=events
+    )
+
+    def fake_popen(*args: Any, **kwargs: Any) -> _FakeExecProcess:
+        return process
+
+    monkeypatch.setattr("macp.sandbox.docker.subprocess.Popen", fake_popen)
+    executor = DockerExecutor("macp-sandbox:test", availability=USABLE)
+
+    def remove(name: str) -> bool:
+        events.append("daemon-remove")
+        return False
+
+    executor._remove = remove  # type: ignore[method-assign]
+    result = executor._execute(
+        "macp-0123456789ab", _request(), SandboxLimits(), _future_deadline()
+    )
+
+    assert result.timed_out is True
+    assert result.exit_code is None
+    assert result.cleanup_ok is False
+    assert result.stdout == "partial output"
+    assert result.stderr == "partial error"
+    assert events.index("daemon-remove") < events.index("client-kill")
+
+
+@pytest.mark.parametrize("timeout", [False, True])
+def test_stream_read_failure_keeps_the_run_outcome_classification(
+    monkeypatch: pytest.MonkeyPatch, timeout: bool
+) -> None:
+    """A pipe failure is a transfer error unless the deadline already won."""
+
+    process = _FakeExecProcess(b"", b"", timeout=timeout)
+    process.stdout = _FailingBytesIO()
+
+    def fake_popen(*args: Any, **kwargs: Any) -> _FakeExecProcess:
+        return process
+
+    monkeypatch.setattr("macp.sandbox.docker.subprocess.Popen", fake_popen)
+    executor = DockerExecutor("macp-sandbox:test", availability=USABLE)
+    executor._create = lambda *args: None  # type: ignore[method-assign]
+    executor._start = lambda *args: None  # type: ignore[method-assign]
+    executor._remove = lambda name: True  # type: ignore[method-assign]
+
+    result = executor.run(_request())
+
+    assert result.ok is False
+    assert result.error_code == (
+        "SANDBOX_TIMEOUT" if timeout else "SANDBOX_TRANSFER_FAILED"
+    )
+    assert result.timed_out is timeout
 
 
 # ---------------------------------------------------------------------------
@@ -308,7 +451,7 @@ def test_normal_exit_is_reported_with_the_real_status() -> None:
 # ---------------------------------------------------------------------------
 
 
-@pytest.mark.parametrize("step", ["create", "copy-in", "start", "wait"])
+@pytest.mark.parametrize("step", ["create", "copy-in", "start", "run"])
 def test_a_timeout_in_any_step_is_reported_as_a_timeout(step: str) -> None:
     recorder = _Recorder(timeout_on=step)
     executor = _executor(recorder)
@@ -329,6 +472,45 @@ def test_a_timed_out_create_still_reconciles_by_name() -> None:
     executor.run(_request())
 
     assert "remove" in recorder.calls
+
+
+def test_timeout_force_removes_container_before_any_artifact_diagnostics() -> None:
+    """A timeout stops the full container without reading its tmpfs."""
+
+    recorder = _Recorder(timeout_on="run")
+    executor = _executor(recorder)
+    result = executor.run(_request(artifact_paths=("out.txt",)))
+
+    assert result.error_code == "SANDBOX_TIMEOUT"
+    assert result.timed_out is True
+    assert "remove" in recorder.calls
+    assert recorder.calls.index("run") < recorder.calls.index("remove")
+    assert "probe" not in recorder.calls
+
+
+def test_timeout_result_is_not_replaced_by_output_collector_failure() -> None:
+    recorder = _Recorder(timeout_on="run")
+    executor = _executor(recorder)
+
+    result = executor.run(_request(artifact_paths=("out.txt",)))
+
+    assert result.error_code == "SANDBOX_TIMEOUT"
+    assert result.timed_out is True
+    assert result.artifacts == {}
+
+
+def test_collection_failure_after_normal_completion_is_not_a_timeout() -> None:
+    recorder = _Recorder()
+    executor = _executor(recorder)
+    executor._export = lambda *args, **kwargs: (_ for _ in ()).throw(  # type: ignore[method-assign]
+        _SandboxFailure("SANDBOX_TRANSFER_FAILED", "export broke")
+    )
+
+    result = executor.run(_request(artifact_paths=("out.txt",)))
+
+    assert result.error_code == "SANDBOX_TRANSFER_FAILED"
+    assert result.timed_out is False
+    assert result.ok is False
 
 
 # ---------------------------------------------------------------------------
@@ -367,28 +549,16 @@ def test_cleanup_refuses_a_foreign_container_name() -> None:
 # ---------------------------------------------------------------------------
 
 
-def test_transfer_failure_is_not_reported_as_empty_output() -> None:
+def test_artifact_transfer_failure_is_not_reported_as_success() -> None:
     recorder = _Recorder(
         capture_error=_SandboxFailure("SANDBOX_TRANSFER_FAILED", "copy broke")
     )
     executor = _executor(recorder)
 
-    result = executor.run(_request())
+    result = executor.run(_request(artifact_paths=("out.txt",)))
 
     assert result.ok is False
     assert result.error_code == "SANDBOX_TRANSFER_FAILED"
-
-
-def test_absent_stream_is_genuinely_empty() -> None:
-    recorder = _Recorder(present=())
-    executor = _executor(recorder)
-
-    result = executor.run(_request())
-
-    assert result.ok is True
-    assert result.stdout == ""
-    assert result.stderr == ""
-    assert "stream" not in recorder.calls
 
 
 def test_missing_artifact_is_reported_and_present_one_exported() -> None:

@@ -9,22 +9,16 @@ Docker socket.
 Lifecycle for one job:
 
 1. probe the daemon; if it is unusable, refuse (never fall back to the host);
-2. ``docker create`` a named container with a read-only root and three tmpfs
-   mounts — workspace, output buffer, and a 64 KiB control plane;
-3. ``docker start`` — the tmpfs mounts exist only while the container runs, so
-   nothing can be staged before this point;
-4. stream the input tree into ``/workspace`` through ``docker exec`` (stdin);
-5. release the gate so the command starts;
-6. wait for the command's status file with a deadline, then kill on timeout;
-7. read both streams and the declared artifacts **while the container is still
-   running**, because the tmpfs disappears with it;
-8. release the gate again so the entry process can exit, then remove the
-   container and reconcile the removal by name.
-
-Why the gate exists: the tmpfs mounts exist only while the container runs, and
-nothing may be written before they are mounted. The entry process waits for
-``/run/.macp.ready`` before running the command, which gives the host a window
-to stage files into the mounted ``/workspace``.
+2. ``docker create`` a named, unprivileged idle container with a read-only root
+   and tmpfs mounts for the workspace and user scratch space;
+3. ``docker start`` and stream the input tree into ``/workspace`` through
+   ``docker exec`` (stdin);
+4. run the command as a foreground ``docker exec`` while bounded host readers
+   drain stdout and stderr; the daemon's exec status is authoritative;
+5. on timeout, force-remove the container immediately before diagnostics;
+6. on normal completion, the host has already captured bounded streams; read
+   declared artifacts while the idle container keeps the tmpfs mounted, then
+   remove and reconcile by name.
 
 Why files move through ``docker exec`` and never ``docker cp``: ``docker cp``
 resolves a container path against the container's root filesystem on the daemon
@@ -34,12 +28,12 @@ in silently lands on the read-only root filesystem and dies on an ``lsetxattr``.
 ``docker exec`` runs inside the container's mount namespace, so both directions
 observe exactly the tmpfs the job observes.
 
-The same reasoning applies in reverse at the end: reading ``/tmp`` or
-``/workspace`` after the container exits returns nothing, so collection happens
-before teardown. The exit status travels through ``/run/.macp.status`` because
-the container is still alive when it is produced — and because that file is on
-its own mount, a job that exhausts the 16 MiB output buffer still reports its
-status instead of failing as an unreadable wait.
+The same reasoning applies in reverse at the end: reading ``/workspace`` after
+the container exits returns nothing, so artifact export happens before
+teardown. The workload never writes a status control file; its foreground exec
+status comes directly from Docker. On timeout, the container is removed before
+final stream capture, while bounded output already drained from the host pipes
+is retained.
 """
 
 from __future__ import annotations
@@ -79,44 +73,14 @@ _CONTAINER_NAME = re.compile(r"macp-[0-9a-f]{12}")
 #: the shape is validated here rather than trusted from configuration.
 _IMAGE_REFERENCE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._/:@+-]{0,254}")
 
-#: Gate protocol paths. They live on a separate, tiny tmpfs so that a job which
-#: floods its output cannot make the control files unwritable: once ``/tmp`` is
-#: full, a status write there failed and the run was reported as a wait failure
-#: with no output at all. Control state must not share a budget with untrusted
-#: output. ``/workspace`` never holds a control file the program could see.
-_READY = "/run/.macp.ready"
-_DONE = "/run/.macp.done"
-_STATUS = "/run/.macp.status"
-_STDOUT = "/tmp/.macp.out"
-_STDERR = "/tmp/.macp.err"
-
-#: Size of the control-plane tmpfs. The three files are empty or hold a few
-#: digits, so anything larger would only be space a job could waste.
-_CONTROL_SIZE = "64k"
-
-#: Entry process. It waits for the staging window, runs the command with the two
-#: streams captured separately, records the exit status, and then holds the
-#: container open until the host has collected everything.
-_GATE_SCRIPT = (
-    "set -u; "
-    f"while [ ! -e {_READY} ]; do sleep 0.05; done; "
-    f"rm -f {_READY}; "
-    f'"$@" >{_STDOUT} 2>{_STDERR}; '
-    "status=$?; "
-    f'printf "%s" "$status" >{_STATUS}; '
-    f"while [ ! -e {_DONE} ]; do sleep 0.05; done; "
-    'exit "$status"'
-)
-
 #: Staging runs *inside* the container: only ``docker exec`` shares the mount
 #: namespace where the workspace tmpfs exists. The destination arrives as a
 #: positional parameter, so a file name is never interpolated into the script.
 #: ``umask 077`` reproduces the 0600/0700 modes the tar archive used to carry.
 _STAGE_SCRIPT = 'umask 077; mkdir -p -- "$1" && cat > "$2"'
 
-#: Budget for reading streams and artifacts after the job has finished. This is
-#: deliberately separate from the job deadline: a job that hit its timeout must
-#: still yield its partial output.
+#: Budget for reading artifacts after the job has finished. Stream capture
+#: runs concurrently with foreground execution under bounded host buffers.
 _POST_RUN_SECONDS = 15.0
 
 #: How much of one exported file is read per ``read`` call. Bounds the memory a
@@ -215,6 +179,17 @@ class _SandboxTimeout(_SandboxFailure):
 
     def __init__(self, message: str = "The job deadline was exceeded.") -> None:
         super().__init__("SANDBOX_TIMEOUT", message)
+
+
+@dataclass(frozen=True, slots=True)
+class _ExecResult:
+    """Bounded output and trusted status from one foreground Docker exec."""
+
+    exit_code: int | None
+    stdout: str
+    stderr: str
+    timed_out: bool = False
+    cleanup_ok: bool | None = None
 
 
 def _client_version(docker_bin: str, timeout: float) -> str | None:
@@ -417,6 +392,7 @@ class DockerExecutor:
         result: SandboxRunResult | None = None
         create_attempted = False
         cleaned = True
+        cleanup_completed = False
 
         try:
             if not request.command:
@@ -433,48 +409,48 @@ class DockerExecutor:
                 )
 
             create_attempted = True
-            self._create(name, request, limits)
+            self._create(name, limits)
             # The tmpfs mounts only exist while the container runs, so staging
-            # must happen after start. The gate keeps the command waiting.
+            # must happen after start. The idle process keeps the mounts alive.
             self._start(name, limits, deadline)
             if request.files:
                 self._stage(name, request, limits, deadline)
-            self._mark(name, _READY, limits, deadline)
-
-            timed_out = self._await_completion(name, limits, deadline)
-
-            # Collection gets its own budget and happens before teardown: the
-            # tmpfs is gone once the container stops.
-            post_deadline = datetime.now(timezone.utc) + timedelta(  # noqa: UP017
-                seconds=_POST_RUN_SECONDS
-            )
-            exit_code: int | None = None
-            status_failure: _SandboxFailure | None = None
-            if not timed_out:
-                try:
-                    exit_code = self._exit_code(name, limits, post_deadline)
-                except _SandboxFailure as exc:
-                    # An unreadable status is a failure, but the job's output is
-                    # still evidence. Raising here discarded both streams and
-                    # reported a chatty job as if nothing had been captured.
-                    status_failure = exc
-            stdout, stderr = self._collect_streams(name, limits, post_deadline)
-            if exit_code == 0 and not timed_out:
-                artifacts, missing = self._export(
-                    name, request.artifact_paths, limits, post_deadline
-                )
-
+            execution = self._execute(name, request, limits, deadline)
+            stdout = execution.stdout
+            stderr = execution.stderr
             error_code: str | None = None
+            timed_out = execution.timed_out
+            exit_code = execution.exit_code
             if timed_out:
                 error_code = "SANDBOX_TIMEOUT"
-            elif status_failure is not None:
-                error_code = status_failure.code
-                if not stderr:
-                    stderr = status_failure.message
+                cleaned = execution.cleanup_ok is True
+                cleanup_completed = True
+            elif exit_code == 0:
+                post_deadline = datetime.now(timezone.utc) + timedelta(  # noqa: UP017
+                    seconds=_POST_RUN_SECONDS
+                )
+                try:
+                    artifacts, missing = self._export(
+                        name, request.artifact_paths, limits, post_deadline
+                    )
+                except _SandboxFailure as exc:
+                    error_code = exc.code
+                    stderr = stderr or exc.message
+                    timed_out = isinstance(exc, _SandboxTimeout)
+                except Exception:  # noqa: BLE001 - output failures stay in-band
+                    error_code = "SANDBOX_TRANSFER_FAILED"
+                    stderr = stderr or "The output collector failed."
+            if timed_out or error_code is not None or exit_code != 0:
+                artifacts = {}
+                missing = ()
 
             result = SandboxRunResult(
-                ok=exit_code == 0 and not timed_out,
-                exit_code=exit_code,
+                ok=(
+                    not timed_out
+                    and error_code is None
+                    and exit_code == 0
+                ),
+                exit_code=None if timed_out else exit_code,
                 stdout=stdout,
                 stderr=stderr,
                 timed_out=timed_out,
@@ -504,11 +480,9 @@ class DockerExecutor:
                 error_code="SANDBOX_ERROR",
             )
         finally:
-            # Let the gate exit cleanly, then reconcile teardown by name. A
-            # create that timed out may still have produced a container, so the
-            # attempt — not its success — decides whether to clean up.
-            if create_attempted:
-                self._mark_quietly(name, _DONE)
+            # A create that timed out may still have produced a container, so
+            # reconcile teardown by the generated name after every attempt.
+            if create_attempted and (not cleanup_completed or not cleaned):
                 cleaned = self._remove(name)
 
         if result is None:  # defensive; every branch above assigns
@@ -527,14 +501,12 @@ class DockerExecutor:
 
     # -- lifecycle ---------------------------------------------------------
 
-    def _create(self, name: str, request: SandboxRequest, limits: SandboxLimits) -> None:
+    def _create(self, name: str, limits: SandboxLimits) -> None:
         args = ["create", "--name", name]
         args.extend(self._resource_flags(limits))
         args.append(self._image)
-        # The gate waits for staging, then runs the argv with the two streams
-        # captured separately. No shell string is built from tool input: the
-        # command is passed as positional arguments after ``sh -c ... sh``.
-        args.extend(["sh", "-c", _GATE_SCRIPT, "sh", *request.command])
+        # Keep the tmpfs mounts alive between staging and foreground execution.
+        args.extend(["sleep", "infinity"])
         completed = self._docker(args, limits.timeout_seconds, what="create")
         if completed.returncode != 0:
             raise _SandboxFailure(
@@ -581,14 +553,6 @@ class DockerExecutor:
             "nosuid,nodev,noexec"
         )
         flags.append("--tmpfs=/tmp:rw,size=16m,mode=1777,nosuid,nodev,noexec")
-        # The gate's own files. Small and separate on purpose: a job that fills
-        # ``/tmp`` with output must still be able to report its exit status.
-        flags.append(
-            "--tmpfs=/run:rw,size="
-            f"{_CONTROL_SIZE},mode=0700,"
-            f"uid={limits.run_as_uid},gid={limits.run_as_gid},"
-            "nosuid,nodev,noexec"
-        )
         return flags
 
     def _start(self, name: str, limits: SandboxLimits, deadline: datetime) -> None:
@@ -641,128 +605,115 @@ class DockerExecutor:
                     _diagnostic(completed.stderr, "staging the input failed"),
                 )
 
-    def _mark(
-        self, name: str, path: str, limits: SandboxLimits, deadline: datetime
-    ) -> None:
-        """Create a gate file inside the running container.
-
-        ``: > path`` uses only shell builtins, so it works in any image that can
-        run the gate script at all.
-        """
-
-        completed = self._docker(
-            ["exec", name, "sh", "-c", f": > {shlex.quote(path)}"],
-            self._remaining(deadline, limits),
-            what="gate",
-        )
-        if completed.returncode != 0:
-            raise _SandboxFailure(
-                "SANDBOX_GATE_FAILED",
-                _diagnostic(completed.stderr, "the container gate failed"),
-            )
-
-    def _mark_quietly(self, name: str, path: str) -> None:
-        """Best-effort gate release used during teardown."""
-
-        try:
-            self._docker(
-                ["exec", name, "sh", "-c", f": > {shlex.quote(path)}"],
-                _TEARDOWN_SECONDS,
-                what="gate",
-            )
-        except Exception:  # noqa: BLE001, S110 - teardown is best effort
-            pass
-
-    def _await_completion(
-        self, name: str, limits: SandboxLimits, deadline: datetime
-    ) -> bool:
-        """Block until the command writes its status file.
-
-        Returns ``True`` when the deadline passed first. A single blocking
-        ``docker exec`` is used rather than polling: it returns as soon as the
-        file appears, so a one-second job does not cost twenty round trips.
-        """
-
-        try:
-            self._docker(
-                [
-                    "exec",
-                    name,
-                    "sh",
-                    "-c",
-                    f"while [ ! -f {shlex.quote(_STATUS)} ]; do sleep 0.1; done",
-                ],
-                self._remaining(deadline, limits),
-                what="wait",
-            )
-        except _SandboxTimeout:
-            return True
-        return False
-
-    def _exit_code(
-        self, name: str, limits: SandboxLimits, deadline: datetime
-    ) -> int | None:
-        completed = self._docker(
-            ["exec", name, "cat", _STATUS],
-            self._remaining(deadline, limits),
-            what="status",
-        )
-        if completed.returncode != 0:
-            raise _SandboxFailure(
-                "SANDBOX_WAIT_FAILED", "The job exit status could not be read."
-            )
-        try:
-            return int((completed.stdout or b"").decode("ascii").strip())
-        except (ValueError, UnicodeDecodeError) as exc:
-            raise _SandboxFailure(
-                "SANDBOX_WAIT_FAILED", "The job exit status was unparseable."
-            ) from exc
-
-    def _collect_streams(
-        self, name: str, limits: SandboxLimits, deadline: datetime
-    ) -> tuple[str, str]:
-        """Read both captured streams while the container is still running.
-
-        The read is bounded and streamed: only the bytes that will be kept are
-        held in memory, not the whole ``docker cp`` archive.
-        """
-
-        limit = min(limits.max_output_chars * 4 + 64, _MAX_ARTIFACT_BYTES)
-        stdout = self._read_one(name, _STDOUT, limits, deadline, limit, truncate=True)
-        stderr = self._read_one(name, _STDERR, limits, deadline, limit, truncate=True)
-        cap = limits.max_output_chars
-        return (
-            stdout.decode("utf-8", errors="replace")[:cap],
-            stderr.decode("utf-8", errors="replace")[:cap],
-        )
-
-    def _read_one(
+    def _execute(
         self,
         name: str,
-        absolute_path: str,
+        request: SandboxRequest,
         limits: SandboxLimits,
         deadline: datetime,
-        max_bytes: int,
-        *,
-        truncate: bool,
-    ) -> bytes:
-        """Copy one file out of the running container.
+    ) -> _ExecResult:
+        """Run a foreground exec while keeping both output pipes drained.
 
-        A missing file is genuinely empty output. A file that exists but cannot
-        be transferred is a failure: silently returning ``b""`` turned a broken
-        copy into "the program printed nothing".
+        The readers retain at most the same per-stream cap used by the former
+        tmpfs collector, but continue draining after that cap so a chatty job
+        cannot block on a full host pipe. On timeout, daemon removal happens
+        before waiting for the Docker CLI or joining either reader.
         """
 
-        if not self._exists(name, absolute_path, limits, deadline):
-            return b""
-        return self._read_file(
-            name,
-            absolute_path,
-            self._remaining(deadline, limits),
-            max_bytes=max_bytes,
-            truncate=truncate,
-            what="stream",
+        timeout = self._remaining(deadline, limits)
+        if timeout <= 0:
+            raise _SandboxTimeout("The job deadline passed before the run step.")
+        try:
+            process = subprocess.Popen(
+                [self._docker_bin, "exec", name, *request.command],
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+            )
+        except OSError as exc:
+            raise _SandboxFailure(
+                "SANDBOX_EXEC_FAILED", "The sandbox command could not be started."
+            ) from exc
+
+        stdout_pipe = process.stdout
+        stderr_pipe = process.stderr
+        if stdout_pipe is None or stderr_pipe is None:  # pragma: no cover
+            process.kill()
+            process.wait()
+            raise _SandboxFailure(
+                "SANDBOX_EXEC_FAILED", "The sandbox output pipes are unavailable."
+            )
+
+        byte_cap = min(limits.max_output_chars * 4 + 64, _MAX_ARTIFACT_BYTES)
+        stdout_bytes = bytearray()
+        stderr_bytes = bytearray()
+        read_errors: list[bool] = []
+        readers = (
+            threading.Thread(
+                target=self._drain_output,
+                args=(stdout_pipe, stdout_bytes, byte_cap, read_errors),
+                daemon=True,
+            ),
+            threading.Thread(
+                target=self._drain_output,
+                args=(stderr_pipe, stderr_bytes, byte_cap, read_errors),
+                daemon=True,
+            ),
         )
+        for reader in readers:
+            reader.start()
+
+        timed_out = False
+        cleanup_ok: bool | None = None
+        try:
+            exit_code = process.wait(
+                timeout=max(0.0, self._remaining(deadline, limits))
+            )
+        except subprocess.TimeoutExpired:
+            timed_out = True
+            cleanup_ok = self._remove(name)
+            if process.poll() is None:
+                process.kill()
+            process.wait()
+            exit_code = None
+        finally:
+            for reader in readers:
+                reader.join()
+            stdout_pipe.close()
+            stderr_pipe.close()
+
+        if read_errors and not timed_out:
+            raise _SandboxFailure(
+                "SANDBOX_TRANSFER_FAILED", "The sandbox output stream broke."
+            )
+        cap = limits.max_output_chars
+        return _ExecResult(
+            exit_code=exit_code,
+            stdout=stdout_bytes.decode("utf-8", errors="replace")[:cap],
+            stderr=stderr_bytes.decode("utf-8", errors="replace")[:cap],
+            timed_out=timed_out,
+            cleanup_ok=cleanup_ok,
+        )
+
+    @staticmethod
+    def _drain_output(
+        pipe: Any,
+        retained: bytearray,
+        byte_cap: int,
+        read_errors: list[bool],
+    ) -> None:
+        """Drain one pipe fully while retaining only its bounded prefix."""
+
+        try:
+            read = getattr(pipe, "read1", pipe.read)
+            while True:
+                chunk = read(_READ_CHUNK)
+                if not chunk:
+                    return
+                remaining = byte_cap - len(retained)
+                if remaining > 0:
+                    retained.extend(chunk[:remaining])
+        except Exception:  # noqa: BLE001 - report any broken stream to the caller
+            read_errors.append(True)
 
     def _export(
         self,

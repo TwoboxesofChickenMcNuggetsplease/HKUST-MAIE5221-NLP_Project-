@@ -147,12 +147,19 @@ class ResourceBinding:
     access: Literal["read", "write"] = "read"
     kind: Literal["file", "artifact", "note"] = "file"
     optional: bool = False
+    # Human-facing workspace tools may receive a canonical path while a typed
+    # host Grant carries a ResourceId.  The resolver is host-owned and is
+    # never exposed in the provider-facing schema.  Generic resource tools can
+    # leave it unset and pass ResourceId values directly.
+    resolver: Callable[[str], str | None] | None = None
 
     def __post_init__(self) -> None:
         if not isinstance(self.parameter, str) or not self.parameter:
             raise ToolRegistryError("A resource binding needs a parameter name.")
         if not isinstance(self.optional, bool):
             raise ToolRegistryError("A resource binding optional flag must be bool.")
+        if self.resolver is not None and not callable(self.resolver):
+            raise ToolRegistryError("A resource binding resolver must be callable.")
         if self.access not in {"read", "write"}:
             raise ToolRegistryError(
                 f"Resource binding {self.parameter!r} access must be 'read' or "
