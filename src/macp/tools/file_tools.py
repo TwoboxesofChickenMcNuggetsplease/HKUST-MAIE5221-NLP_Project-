@@ -17,7 +17,12 @@ from macp.sandbox.policy import SandboxLimits, SandboxSecurityError
 from macp.tools.broker import PublicationCandidate
 from macp.tools.registry import ResourceBinding, ToolDefinition, ToolRegistry
 from macp.tools.result import ToolResult
-from macp.tools.workspace import PrivateWorkspace, WorkspaceError, WorkspaceQuotaError
+from macp.tools.workspace import (
+    PrivateWorkspace,
+    WorkspaceError,
+    WorkspaceQuotaError,
+    WorkspaceWriteCancelled,
+)
 
 __all__ = ["register_file_tools"]
 
@@ -103,11 +108,6 @@ def register_file_tools(
     def write_file(
         path: str, content: str
     ) -> ToolResult | PublicationCandidate:
-        # A write is the only file operation with a lasting effect. Two checks
-        # bound it: this one refuses an already-cancelled call before doing any
-        # work, and the commit re-checks under the broker's publication lock,
-        # immediately before the bytes change. The second check is the decisive
-        # one — a stop that wins there leaves no changed bytes.
         if is_cancelled(current_token()):
             return _failure("CANCELLED", "The operation was cancelled.")
         try:
@@ -133,26 +133,13 @@ def register_file_tools(
                     "CANCELLED",
                     "The operation was cancelled before it was published.",
                 )
-            # The quota check walks the tree and can take a while, so the stop
-            # is observed again after it. A cancellation that arrives during
-            # the check therefore still wins, and nothing is written.
             try:
-                workspace.reserve(path, len(encoded))
-            except SandboxSecurityError:
-                return _failure("PATH_REJECTED", f"Path rejected: {path!r}.")
-            except WorkspaceQuotaError:
-                return _failure(
-                    "QUOTA_EXCEEDED", "The workspace quota is exhausted."
-                )
-            except WorkspaceError:
-                return _failure("WORKSPACE_ERROR", f"File not writable: {path!r}.")
-            if is_cancelled(current_token()):
+                workspace.write_bytes(path, encoded, cancellation=current_token())
+            except WorkspaceWriteCancelled:
                 return _failure(
                     "CANCELLED",
-                    "The operation was cancelled while its quota was checked.",
+                    "The operation was cancelled before it was published.",
                 )
-            try:
-                workspace.write_bytes(path, encoded)
             except SandboxSecurityError:
                 return _failure("PATH_REJECTED", f"Path rejected: {path!r}.")
             except WorkspaceQuotaError:

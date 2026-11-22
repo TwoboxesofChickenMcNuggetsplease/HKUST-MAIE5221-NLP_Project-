@@ -37,3 +37,99 @@ jobs:
         run: python -m pytest -q tests/macp/unit/test_fixture_registry.py tests/macp/unit/test_packaging.py
       - name: Lint project-owned Python
         run: python -m ruff check src/macp tests/macp scripts
+      - name: Record D component acceptance evidence
+        if: ${{ !cancelled() }}
+        run: python scripts/check_evaluation.py
+      - name: Verify integrated B and C evidence interfaces
+        if: ${{ !cancelled() && hashFiles('src/macp/agents/runner.py') != '' && hashFiles('src/macp/tools/broker.py') != '' }}
+        run: python -m pytest -q tests/team_integration --junitxml .macp/team-evidence/junit.xml
+      - name: Verify workbench state and reconnect in Chrome
+        if: runner.os == 'Linux'
+        shell: bash
+        env:
+          MACP_WORKBENCH_E2E: "1"
+          MACP_BROWSER_EVIDENCE: .macp/d-evidence/workbench
+        run: |
+          python -m pip install playwright==1.65.2
+          if ! command -v google-chrome >/dev/null; then python -m playwright install --with-deps chrome; fi
+          google-chrome --version
+          mkdir -p "$MACP_BROWSER_EVIDENCE"
+          python -m pytest -q -o junit_family=legacy --junitxml="$MACP_BROWSER_EVIDENCE/junit.xml" \
+            tests/macp/e2e/test_workspace_views.py::test_chat_reconnects_to_same_board_without_duplicate_messages \
+            tests/macp/e2e/test_workspace_views.py::test_deadline_failure_and_confirmed_cancellation_match_cli
+          python - <<'PY'
+          import os
+          from pathlib import Path
+          from xml.etree import ElementTree
+
+          report = Path(os.environ["MACP_BROWSER_EVIDENCE"]) / "junit.xml"
+          cases = ElementTree.parse(report).findall(".//testcase")
+          if len(cases) != 2 or any(case.find("skipped") is not None for case in cases):
+              raise SystemExit("Both Chrome tests must execute.")
+          PY
+      - name: Retain D component evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: d-component-evidence-${{ matrix.os }}
+          path: .macp/d-evidence/
+          include-hidden-files: true
+          if-no-files-found: warn
+          retention-days: 14
+      - name: Retain team interface evidence when integrated
+        if: ${{ always() && hashFiles('src/macp/agents/runner.py') != '' && hashFiles('src/macp/tools/broker.py') != '' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: team-interface-evidence-${{ matrix.os }}
+          path: .macp/team-evidence/
+          include-hidden-files: true
+          if-no-files-found: warn
+          retention-days: 14
+
+  sandbox:
+    name: Implemented Docker cases
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      MACP_SANDBOX_IMAGE: macp-sandbox:ci-${{ github.run_id }}-${{ github.run_attempt }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Detect integrated Docker executor
+        id: owner
+        shell: bash
+        run: |
+          mkdir -p .macp/sandbox-evidence
+          if [ -f src/macp/sandbox/docker.py ]; then
+            echo 'available=true' >> "$GITHUB_OUTPUT"
+          else
+            echo 'available=false' >> "$GITHUB_OUTPUT"
+            echo 'Docker cases: NOT RUN. C executor is not integrated; isolation acceptance is not established.' | tee .macp/sandbox-evidence/not-run.txt >> "$GITHUB_STEP_SUMMARY"
+          fi
+      - name: Set up the Docker test environment
+        if: steps.owner.outputs.available == 'true'
+        uses: ./.github/actions/setup-sandbox-tests
+      - name: Build the reviewed sandbox image
+        if: steps.owner.outputs.available == 'true'
+        shell: bash
+        run: |
+          set -o pipefail
+          docker build -t "$MACP_SANDBOX_IMAGE" -f sandbox/Dockerfile sandbox 2>&1 | tee .macp/sandbox-evidence/build.txt
+      - name: Record real Docker cases against the resolved image ID
+        if: ${{ !cancelled() && steps.owner.outputs.available == 'true' }}
+        run: python scripts/check_sandbox.py --image "$MACP_SANDBOX_IMAGE"
+      - name: Summarize recorded sandbox results
+        if: always()
+        shell: bash
+        run: |
+          for report in .macp/sandbox-evidence/sandbox-*/report.md; do
+            if [ -f "$report" ]; then cat "$report" >> "$GITHUB_STEP_SUMMARY"; fi
+          done
+      - name: Retain Docker build and test evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: sandbox-evidence-linux
+          path: .macp/sandbox-evidence/
+          include-hidden-files: true
+          if-no-files-found: warn
+          retention-days: 14

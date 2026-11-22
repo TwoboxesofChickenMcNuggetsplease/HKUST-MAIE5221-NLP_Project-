@@ -1,0 +1,76 @@
+{
+  "schema_version": "member-a-develop-sync/1",
+  "recorded_date": "2026-11-21",
+  "timezone": "America/New_York",
+  "baseline_manifest_sha256": "611e3194fb900fcbedcb1fe4bf087a9220a7b0a21da577a297b803b48e39dfd9",
+  "baseline_commit": "a6f926f2cf0345b7c995e12127112df359385e81",
+  "integrated_develop_commit": "d5a4bfdecc157647a81b85f473c7e6da80c970e9",
+  "baseline_tree": "7ddde3368b701a008b8ef44daad580f6cf7ba5bf",
+  "integrated_develop_tree": "a14ce128da237dc426a52211a3e9539c8f519511",
+  "original_file_count": 537,
+  "changed_original_file_count": 6,
+  "introduced_file_count": 3,
+  "reason": "Authorized synchronization of merged Member C PR #15 into A. This records the exact existing Git delta, not permission to refresh the original baseline or accept later changes.",
+  "hash_semantics": "before_sha256 preserves historical raw working bytes; after_sha256 is the exact pinned blob and working-file byte digest. No newline or encoding normalization is performed.",
+  "changed_files": {
+    "docs/acceptance/sandbox_threat_model.md": {
+      "mode": "100644",
+      "before_blob": "484fe2087ca53a66f525601656e127b8106219cd",
+      "before_sha256": "914c33448c3601de61d4da153d8ecd716adabeb884665bc43739c24a340f705b",
+      "after_blob": "3df969f9f44479b2b579b20e9c821a80c6620a52",
+      "after_sha256": "04984e3ce4d15c1ca05285fa52039212f10772438776fe456be4891080df675f"
+    },
+    "docs/acceptance/tool_layer_interfaces.md": {
+      "mode": "100644",
+      "before_blob": "df50ab02c59cea11d1b255a8fd43176b2cd5141c",
+      "before_sha256": "1d2859ccda5b10dad1b47b06fc9a0de88a6a0514077554ae06ef58ef66b1fe72",
+      "after_blob": "46b09e9a3f0e2d88f925d4b0bb1e28691cce5a59",
+      "after_sha256": "2ac03f0caac57cd2e33b733944ec81197cf381bc4d3ad6534c98e15d6cc066ed"
+    },
+    "docs/acceptance/week-01-member-c.md": {
+      "mode": "100644",
+      "before_blob": "3406dec4c931379d0add6e15a772907f9ac21806",
+      "before_sha256": "96d4d60de3b4110cbbe2b1419c350411c828a0fcacf5a3066f3edaf1e77b576e",
+      "after_blob": "f61442eb67dfd5d03db1cf076404b48f8f134ba9",
+      "after_sha256": "7ffd089ee9e80790afb2a74cb9eb61f0fc39670406e4f5d82193796afe8c84e3"
+    },
+    "src/macp/tools/broker.py": {
+      "mode": "100644",
+      "before_blob": "3d3f280a00a42ce9f498e9510bbdd3e399c087e9",
+      "before_sha256": "c45aa751eac9e84d1c8c1fb7fa65cefd0aef53fc3879b040855153f5e8e41f65",
+      "after_blob": "1e749053ad47f74436243b1315d56a943852dbca",
+      "after_sha256": "a8592f1e724a181f854d6367aeaf24dac5d7954e6e98b2ad7b89ba15cf866b80"
+    },
+    "src/macp/tools/registry.py": {
+      "mode": "100644",
+      "before_blob": "246cdcdcda4fdb51217c316e3053120c291e07f7",
+      "before_sha256": "dde114f26bbbced7fac023e682c382babdec67efecf2d4c88b5c98fa993eedee",
+      "after_blob": "74a9800e9ec00301fce6ac0158b29690e9d3c2d1",
+      "after_sha256": "0da62eab20758e3a4d2fc03afee541d53b56b1c90c260c67420ceba571b0f9a4"
+    },
+    "src/macp/tools/result.py": {
+      "mode": "100644",
+      "before_blob": "2d1f820ac0e59148e410a4b761f59b393582670e",
+      "before_sha256": "4581c6b3b881c6be076f7596508f19dda44d916507ea527e456ef1adc362ea0f",
+      "after_blob": "f1643f37b05b5606e8b956f32e80c6a75872f3ff",
+      "after_sha256": "0028f7c776b81b2bb98f4b86c236d15efaa48e072b0ca678453f1e7ccc681326"
+    }
+  },
+  "introduced_files": {
+    "tests/macp/unit/test_final_authority.py": {
+      "mode": "100644",
+      "after_blob": "0438db9c173778c6d36cce18054be8c2c39672a0",
+      "after_sha256": "bb8941e6cbebbf9908c4a08f5bdc3f4c0fb899819afd1a3c720e0331318e372f"
+    },
+    "tests/macp/unit/test_pr11_followup.py": {
+      "mode": "100644",
+      "after_blob": "3651671ba4b957f63fc7c18442cb4c6e76a0049f",
+      "after_sha256": "ffde96d19cbd019b551c37348d15635fff9ee4f54f5182dfafc5d0c12945e1c5"
+    },
+    "tests/macp/unit/test_truncation_evidence.py": {
+      "mode": "100644",
+      "after_blob": "4c8b04d4f76a38dbbb7e4ba926a35fd5c567367b",
+      "after_sha256": "15ecc642396d26469905f9f2b3a106a4c62cd4143ef116cfcddd647e0449466f"
+    }
+  }
+}

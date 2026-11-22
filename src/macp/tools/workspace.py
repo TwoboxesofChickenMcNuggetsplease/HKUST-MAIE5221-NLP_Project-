@@ -24,6 +24,7 @@ from collections.abc import Callable, Mapping
 from pathlib import Path
 from typing import Any
 
+from macp.sandbox.cancel import CancellationToken, is_cancelled
 from macp.sandbox.policy import (
     SandboxLimits,
     SandboxSecurityError,
@@ -31,7 +32,12 @@ from macp.sandbox.policy import (
     validate_workspace_path,
 )
 
-__all__ = ["PrivateWorkspace", "WorkspaceError", "WorkspaceQuotaError"]
+__all__ = [
+    "PrivateWorkspace",
+    "WorkspaceError",
+    "WorkspaceQuotaError",
+    "WorkspaceWriteCancelled",
+]
 
 _MAX_LIST_ENTRIES = 1000
 
@@ -46,6 +52,10 @@ class WorkspaceError(Exception):
     Path escapes are reported as :class:`SandboxSecurityError`; this covers
     missing files, oversized content, and unavailable directories.
     """
+
+
+class WorkspaceWriteCancelled(WorkspaceError):
+    """A stop was observed before the target file was opened for writing."""
 
 
 class WorkspaceQuotaError(WorkspaceError):
@@ -373,7 +383,13 @@ class PrivateWorkspace:
             raise WorkspaceQuotaError("The workspace file limit would be exceeded.")
 
     @_serialised
-    def write_bytes(self, relative: str, content: bytes) -> None:
+    def write_bytes(
+        self,
+        relative: str,
+        content: bytes,
+        *,
+        cancellation: CancellationToken | None = None,
+    ) -> None:
         """Write one file, refusing symlinks and oversized content.
 
         The parent directory is created only after re-checking that it resolves
@@ -382,18 +398,21 @@ class PrivateWorkspace:
 
         The quota is checked against the whole tree (see :meth:`reserve`) before
         the open, so a workspace cannot be grown past ``workspace_mb`` in total
-        or past ``max_workspace_files`` entries.
+        or past ``max_workspace_files`` entries. A cancellation during quota
+        accounting or path preparation is observed before opening the target.
         """
 
         if not isinstance(content, (bytes, bytearray)):
             raise WorkspaceError("Content must be bytes.")
         limit = self._limits.workspace_mb * 1024 * 1024
         if len(content) > limit:
-            raise WorkspaceError("Content exceeds the workspace quota.")
+            raise WorkspaceQuotaError("Content exceeds the workspace quota.")
         self.reserve(relative, len(content))
 
         path = self._resolve(relative)
         parent = path.parent
+        if is_cancelled(cancellation):
+            raise WorkspaceWriteCancelled()
         try:
             parent.mkdir(parents=True, exist_ok=True)
         except OSError as exc:
@@ -412,6 +431,8 @@ class PrivateWorkspace:
             # Ignored for regular files, but stops a FIFO planted in the
             # workspace from blocking the host while it is opened for writing.
             flags |= os.O_NONBLOCK
+        if is_cancelled(cancellation):
+            raise WorkspaceWriteCancelled()
         try:
             descriptor = os.open(path, flags, 0o600)
         except OSError as exc:
@@ -736,23 +757,24 @@ class PrivateWorkspace:
         snapshot past the quota.
 
         Args:
-            strict: When true, a regular file that cannot be read aborts the
-                snapshot instead of being skipped. Reviewer capture and
-                verification use this: a tree missing one file would otherwise
-                compare equal to a snapshot missing the same file, and an
-                incomplete candidate would look exact. The lenient default is
-                for staging, where a vanished entry is simply not part of the
-                input.
+            strict: Require every directory to be enumerated and every regular
+                file to be read for reviewer capture and verification.
+                Staging uses the lenient default and skips unavailable entries.
 
         Raises:
-            WorkspaceError: In strict mode, if a regular file cannot be read.
+            WorkspaceError: In strict mode, if traversal or a file read fails.
         """
+
+        def raise_walk_error(error: OSError) -> None:
+            raise WorkspaceError(
+                "The workspace directory cannot be enumerated."
+            ) from error
 
         limit = self._limits.workspace_mb * 1024 * 1024
         total = 0
         files: dict[str, bytes] = {}
         for directory, child_dirs, filenames in os.walk(
-            self._root, followlinks=False
+            self._root, onerror=raise_walk_error if strict else None, followlinks=False
         ):
             child_dirs[:] = [
                 name

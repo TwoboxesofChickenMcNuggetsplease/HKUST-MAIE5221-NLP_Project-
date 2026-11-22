@@ -1,0 +1,11 @@
+name: Set up the Docker test environment
+description: Install Python and the test dependencies for the integrated Linux Docker job.
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-python@v5
+      with:
+        python-version: "3.11"
+    - name: Install integration test dependencies
+      shell: bash
+      run: python -m pip install -r requirements-adapter.txt pytest pytest-asyncio

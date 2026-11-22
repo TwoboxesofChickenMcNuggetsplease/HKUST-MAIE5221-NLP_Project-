@@ -14,6 +14,7 @@ import subprocess
 import threading
 import time
 from datetime import datetime, timedelta, timezone
+from pathlib import Path
 from typing import Any
 
 import pytest
@@ -523,12 +524,7 @@ def test_a_refused_publication_returns_no_artifact_ids() -> None:
 def test_a_stop_during_the_quota_check_writes_nothing(
     tmp_path: Any, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """The reviewer's case: cancellation arrives while the tree is measured.
-
-    ``file.write`` validates the quota and only then writes. Both are inside the
-    commit, so the second cancellation check sits between them: a stop that
-    arrives during the measurement still wins, and no bytes change.
-    """
+    """A stop during quota accounting must also prevent parent creation."""
 
     workspace = PrivateWorkspace(tmp_path, limits=SandboxLimits(workspace_mb=1))
     catalog = ToolRegistry()
@@ -547,14 +543,42 @@ def test_a_stop_during_the_quota_check_writes_nothing(
     result = broker.dispatch(
         OPERATION_ID,
         "file.write",
-        {"path": "a.txt", "content": "x"},
-        {"allowed_tools": ("file.write",), "writable_resources": ("a.txt",)},
+        {"path": "out/a.txt", "content": "x"},
+        {"allowed_tools": ("file.write",), "writable_resources": ("out/a.txt",)},
         cancellation=token,
     )
 
     assert result.ok is False
     assert result.error_code == "CANCELLED"
-    assert not (tmp_path / "a.txt").exists()
+    assert not (tmp_path / "out").exists()
+
+
+def test_a_stop_after_quota_accounting_preserves_the_existing_file(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    workspace = PrivateWorkspace(tmp_path)
+    workspace.write_bytes("a.txt", b"original")
+    catalog = ToolRegistry()
+    register_file_tools(catalog, workspace)
+    token = CancelToken()
+    mkdir = Path.mkdir
+
+    def prepare_parent(path, *args, **kwargs):
+        mkdir(path, *args, **kwargs)
+        if path == workspace.root:
+            token.cancel()
+
+    monkeypatch.setattr(Path, "mkdir", prepare_parent)
+    result = ToolBroker(catalog).dispatch(
+        OPERATION_ID,
+        "file.write",
+        {"path": "a.txt", "content": "replacement"},
+        {"allowed_tools": ("file.write",), "writable_resources": ("a.txt",)},
+        cancellation=token,
+    )
+
+    assert result.error_code == ToolErrorCode.CANCELLED
+    assert workspace.read_bytes("a.txt") == b"original"
 
 
 def test_a_stop_during_staging_starts_no_process(
@@ -581,8 +605,9 @@ def test_a_stop_during_staging_starts_no_process(
     assert "remove" in docker.calls
 
 
+@pytest.mark.parametrize("paths", [("a.txt",), ("a.txt", "b.txt")])
 def test_export_discards_the_batch_when_a_stop_wins(
-    monkeypatch: pytest.MonkeyPatch,
+    paths: tuple[str, ...],
 ) -> None:
     """A partial export is not a result the caller asked to keep."""
 
@@ -600,7 +625,7 @@ def test_export_discards_the_batch_when_a_stop_wins(
     with pytest.raises(_SandboxCancelled):
         executor._export(
             "macp-0123456789ab",
-            ("a.txt", "b.txt"),
+            paths,
             SandboxLimits(),
             datetime.now(timezone.utc) + timedelta(seconds=10),  # noqa: UP017
             token,

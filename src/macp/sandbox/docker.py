@@ -873,6 +873,8 @@ class DockerExecutor:
                     "Exported artifacts exceed the workspace quota.",
                 )
             exported[safe] = content
+        if is_cancelled(cancellation):
+            raise _SandboxCancelled()
         return exported, tuple(missing)
 
     def _exists(

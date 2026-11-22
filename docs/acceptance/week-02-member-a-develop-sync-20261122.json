@@ -1,0 +1,154 @@
+{
+  "schema_version": "member-a-develop-sync/2",
+  "recorded_date": "2026-11-22",
+  "timezone": "America/New_York",
+  "baseline_manifest_sha256": "611e3194fb900fcbedcb1fe4bf087a9220a7b0a21da577a297b803b48e39dfd9",
+  "previous_sync_record_sha256": "b296d144ac28c3022d3e740a40fdca53caa772376940d2908d96d74b16e851ce",
+  "baseline_commit": "a6f926f2cf0345b7c995e12127112df359385e81",
+  "previous_integrated_develop_commit": "d5a4bfdecc157647a81b85f473c7e6da80c970e9",
+  "integrated_develop_commit": "8c7ca1b9bb06f368325a9707b24f8d1732dfb602",
+  "source_develop_commit": "44675099b590cfbda73129a062c05a8507415cad",
+  "previous_integrated_develop_tree": "a14ce128da237dc426a52211a3e9539c8f519511",
+  "integrated_develop_tree": "272a4e29186e44507ff7830089977015e0384c6b",
+  "source_develop_tree": "272a4e29186e44507ff7830089977015e0384c6b",
+  "original_file_count": 537,
+  "changed_original_file_count": 9,
+  "range_changed_file_count": 7,
+  "range_introduced_file_count": 12,
+  "introduced_file_count": 15,
+  "reason": "Second authorized synchronization of merged develop into A. This independently pins d5a4bfd..8c7ca1b and requires the merge tree to equal the recorded source-develop tree. It does not replace either historical record or authorize arbitrary later HEAD content.",
+  "hash_semantics": "before_sha256 is the previous authorized raw-byte digest; after_sha256 is the pinned Git blob digest. Only sandbox/Dockerfile permits its separately listed, verified complete LF and CRLF raw hashes. No working-file normalization or general newline exception is performed.",
+  "changed_files": {
+    "docs/acceptance/sandbox_threat_model.md": {
+      "mode": "100644",
+      "after_blob": "4683d5bf5c81e38defa1eac2681629fe6aff8a7a",
+      "after_sha256": "5003b1610831f932b000ec7ddf9cd2ce72b4054ed87a1fe8384affc9ce6fe496",
+      "checkout_transform": "identity",
+      "before_blob": "3df969f9f44479b2b579b20e9c821a80c6620a52",
+      "before_sha256": "04984e3ce4d15c1ca05285fa52039212f10772438776fe456be4891080df675f"
+    },
+    "docs/acceptance/tool_layer_interfaces.md": {
+      "mode": "100644",
+      "after_blob": "7a7a2ffc919db0bd72ed14c997e3fe5174d8ac6b",
+      "after_sha256": "5a502aba2e5b2c3b68ed4c4ad6fd6cef109faa793914e713d51da65f5008c125",
+      "checkout_transform": "identity",
+      "before_blob": "46b09e9a3f0e2d88f925d4b0bb1e28691cce5a59",
+      "before_sha256": "2ac03f0caac57cd2e33b733944ec81197cf381bc4d3ad6534c98e15d6cc066ed"
+    },
+    "src/macp/sandbox/__init__.py": {
+      "mode": "100644",
+      "after_blob": "2576fcae900c74fa580cb12179a8a7bcbd4f92fc",
+      "after_sha256": "533e9f827a713d4887943e1ae6f9a8fe0996508826cdf4ec80320f4c39868848",
+      "checkout_transform": "identity",
+      "before_blob": "26ab61b161c31b2919c9e423173de6868feb999c",
+      "before_sha256": "de116511358f34837dcd6efaa2f999118754adb830373efb21b1c76d7a364676"
+    },
+    "src/macp/sandbox/policy.py": {
+      "mode": "100644",
+      "after_blob": "e330dd7cb245b748eb649ec78b9f24deae8311ca",
+      "after_sha256": "75a7ef01afcb80abd37f87e695827917e112b0c69e28ae588e058e9c3693fc02",
+      "checkout_transform": "identity",
+      "before_blob": "eca4e2d3fe589403e0ff13259a2e2aed7eb42851",
+      "before_sha256": "ad5033c735cc99fb304599b93b957399b27c9b02321a60a99deee57c8385502e"
+    },
+    "src/macp/tools/__init__.py": {
+      "mode": "100644",
+      "after_blob": "c8f9f816932db67b6e2121e635277acc7091f899",
+      "after_sha256": "c79c154523dd6c83c1b5dfd498d5e35f86ecc46b378742939f9e8029a32f5800",
+      "checkout_transform": "identity",
+      "before_blob": "551bcd45603173a580e24deb5d1e00afd05430f1",
+      "before_sha256": "82bdba98826a79988a116339bd8ca832ae575d14ce366a17c75a2f2ae4dc59e8"
+    },
+    "src/macp/tools/broker.py": {
+      "mode": "100644",
+      "after_blob": "2f0e6ef1f348d29d10198507dc9167524caff4b4",
+      "after_sha256": "1a36100bdd9349c1362d09d72bee17509d8f8f2d672c9dedd643620d966319c4",
+      "checkout_transform": "identity",
+      "before_blob": "1e749053ad47f74436243b1315d56a943852dbca",
+      "before_sha256": "a8592f1e724a181f854d6367aeaf24dac5d7954e6e98b2ad7b89ba15cf866b80"
+    },
+    "src/macp/tools/registry.py": {
+      "mode": "100644",
+      "after_blob": "c145215ccb725f9f919d25649b9841330c0be3a9",
+      "after_sha256": "dfb26f077ade6d6ffa3c8efa606bfb916ed8a173ca3c78248158f08e7453c45f",
+      "checkout_transform": "identity",
+      "before_blob": "74a9800e9ec00301fce6ac0158b29690e9d3c2d1",
+      "before_sha256": "0da62eab20758e3a4d2fc03afee541d53b56b1c90c260c67420ceba571b0f9a4"
+    }
+  },
+  "introduced_files": {
+    "docs/acceptance/week-02-member-c.md": {
+      "mode": "100644",
+      "after_blob": "152e033ad6adc668faecf4c6c8db5d45147017b1",
+      "after_sha256": "e397b62485a8c719791ea66857c441744748aaba3062442a6c008274b55c6092",
+      "checkout_transform": "identity"
+    },
+    "sandbox/Dockerfile": {
+      "mode": "100644",
+      "after_blob": "83ac0cf1d96e90dee43e6cdc76def7abb92e905f",
+      "after_sha256": "276104f51a7a226322779b37ab4a8c257f9c29734587572739557456d34939b2",
+      "checkout_transform": "identity-or-lf-to-crlf",
+      "checkout_crlf_sha256": "9b655d8929d75ed101694c133a96dce6752b6a04b4df3855401d6656967209ff"
+    },
+    "src/macp/sandbox/docker.py": {
+      "mode": "100644",
+      "after_blob": "5a2db8d11bc0e5dc0fefe709331d81e40f5e3edb",
+      "after_sha256": "9cf047d8648b631f692fe86948940533bda91969b1ec6382fa59b8f702ce6872",
+      "checkout_transform": "identity"
+    },
+    "src/macp/tools/file_tools.py": {
+      "mode": "100644",
+      "after_blob": "ec8fc80106f34da03e2bcdd87032bdd19110d3a5",
+      "after_sha256": "edd4c007018c3893ddfeb4ce4d686909717dded1db1da5eecb51d5a5f8d05bcb",
+      "checkout_transform": "identity"
+    },
+    "src/macp/tools/python_tool.py": {
+      "mode": "100644",
+      "after_blob": "1fe788be0e87a88343a5cc303b1986234e021458",
+      "after_sha256": "7cb98f0012a305fafc61f85f130225055a8d302f6f02a2007f066c8e7ff0332b",
+      "checkout_transform": "identity"
+    },
+    "src/macp/tools/workspace.py": {
+      "mode": "100644",
+      "after_blob": "0f12c7e754174e23d1dc5ddc4a9eecedb5db3d33",
+      "after_sha256": "b9bc0f78e7f69e1e906926e4a4889817ac498e6c38f77284c9106f09460fc9a0",
+      "checkout_transform": "identity"
+    },
+    "tests/macp/integration/test_tool_broker.py": {
+      "mode": "100644",
+      "after_blob": "0f931f23ccb6cee2ec894761053b6cacb0310e82",
+      "after_sha256": "3a011f8f3133f76af5d716d3321aa494f9f68e1a5597f71e810413857e958778",
+      "checkout_transform": "identity"
+    },
+    "tests/macp/integration/test_workspace_isolation.py": {
+      "mode": "100644",
+      "after_blob": "d02e3c16411229298e46790f270d298e6b7e1f94",
+      "after_sha256": "c6f39fa2746b384d8ed19f284c7976e751e8bf258d2afd5ec1a2074eabc9de8f",
+      "checkout_transform": "identity"
+    },
+    "tests/macp/unit/test_docker_executor.py": {
+      "mode": "100644",
+      "after_blob": "feb894d59907dd9754cb9b4ad85fbf76ecab672f",
+      "after_sha256": "7aa8dc556daa3a797af3734ecd06b66881ecc1537318a4bac6fed1b201fec5c4",
+      "checkout_transform": "identity"
+    },
+    "tests/macp/unit/test_pr17_followup.py": {
+      "mode": "100644",
+      "after_blob": "050b1c025739a0d0477b47ef30c5d1880a2bb544",
+      "after_sha256": "a6bd8e16a0a520e0e60ca04c5850d0920efb113e037733c4ea3ad7d5aae681d3",
+      "checkout_transform": "identity"
+    },
+    "tests/macp/unit/test_week2_boundaries.py": {
+      "mode": "100644",
+      "after_blob": "fc1925cc80ae896bf0372999026c961e9c7e328f",
+      "after_sha256": "b711ffcaee76e4e161306f63c768fcd950cbf8fb364adec507b3f7a962f9a6bd",
+      "checkout_transform": "identity"
+    },
+    "tests/macp/unit/test_week2_scope_and_fence.py": {
+      "mode": "100644",
+      "after_blob": "e4aaa7ddb4db129cffb407adb3a2efa40a087036",
+      "after_sha256": "3ab1c09ad31b9fd74d8980c658c756837909e118adf4aa3ed49e4e21d820c745",
+      "checkout_transform": "identity"
+    }
+  }
+}
