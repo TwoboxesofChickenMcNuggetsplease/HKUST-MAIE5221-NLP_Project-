@@ -16,7 +16,6 @@ if os.getenv("MACP_VERIFY_RUNNING_CANCEL") != "1":
 
 from macp.workspace.bridge import WorkspaceBridge
 from macp.workspace.service import CSRF_HEADER_VALUE
-
 from tests.macp.integration import test_workspace_service as workspace_api
 
 http_host = workspace_api.http_host

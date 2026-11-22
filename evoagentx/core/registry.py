@@ -42,19 +42,27 @@ class ModelRegistry:
         return error_message
     
     def get_model(self, key: str):
+        if key not in self.models:
+            from ..models import _load_registered_model
+
+            _load_registered_model(key)
         model = self.models.get(key, None)
         if model is None:
             raise KeyError(self.key_error_message(key))
         return model
     
     def get_model_config(self, key: str):
+        if key not in self.model_configs:
+            self.get_model(key)
         config = self.model_configs.get(key, None)
         if config is None:
             raise KeyError(self.key_error_message(key))
         return config 
 
     def get_model_names(self):
-        return list(self.models.keys())
+        from ..models import _MODEL_ALIASES, _PROVIDERS
+
+        return list(dict.fromkeys([*self.models, *_PROVIDERS, *_MODEL_ALIASES]))
 
 
 MODEL_REGISTRY = ModelRegistry()
@@ -195,4 +203,3 @@ def register_action_function(func):
         return func(*args, **kwargs)
     ACTION_FUNCTION_REGISTRY.register(func.__name__, wrapper)
     return wrapper
-    

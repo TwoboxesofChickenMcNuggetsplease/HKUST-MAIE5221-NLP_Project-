@@ -95,8 +95,9 @@ def field_report(archive, rows):
 
 @E2E
 def test_chat_reconnects_to_same_board_without_duplicate_messages():
-    from macp.workspace.service import WorkspaceService, write_member_tokens
     from playwright.sync_api import expect, sync_playwright
+
+    from macp.workspace.service import WorkspaceService, write_member_tokens
 
     with TemporaryDirectory(prefix="macp-view-test-") as directory:
         state = Path(directory)
@@ -141,8 +142,9 @@ def test_chat_reconnects_to_same_board_without_duplicate_messages():
 
 @E2E
 def test_deadline_failure_and_confirmed_cancellation_match_cli():
-    from macp.workspace.service import WorkspaceService, write_member_tokens
     from playwright.sync_api import expect, sync_playwright
+
+    from macp.workspace.service import WorkspaceService, write_member_tokens
 
     with TemporaryDirectory(prefix="macp-board-test-") as directory:
         state = Path(directory)
@@ -193,8 +195,9 @@ def test_deadline_failure_and_confirmed_cancellation_match_cli():
 
 @E2E
 def test_retained_run_matches_cli_for_owner_and_member():
-    from macp.workspace.service import read_member_tokens
     from playwright.sync_api import expect, sync_playwright
+
+    from macp.workspace.service import read_member_tokens
 
     demo_path = os.getenv("MACP_RETAINED_DEMO")
     if not demo_path:

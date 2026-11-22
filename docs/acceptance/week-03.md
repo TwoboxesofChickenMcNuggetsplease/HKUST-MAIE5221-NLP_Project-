@@ -17,7 +17,7 @@ identifies the host, fixture, measurements and outstanding original-run gate.
 
 | Gate | Result on the integrated source | Remaining work |
 | --- | --- | --- |
-| RFT-01 | Original one-turn controls and the one-child regression passed. The published D CI dependency check changes a frozen Week 1 test. | Keep the frozen test intact when integrating D's CI configuration. The page-only handoff already carries the develop version. |
+| RFT-01 | Original one-turn controls and the one-child regression passed. D's integrated source preserves the develop setup test and the content of all 62 recorded frozen files. | One policy file differs in checkout line endings. A's strict full-project comparison also reports upstream differences. |
 | RFT-02 | Passed. The same teammate received two work items with distinct runtime identities and private contexts. | None for the Week 2 identity gate. |
 | RFT-03 | Passed. Two authenticated members shared a thread before admission, replay returned the same post, and unauthorized reads and sender overrides were rejected. D's two browser sessions also displayed the shared result. | The original-run browser check is tracked under RFT-05. |
 | RFT-04 | Passed. Two authenticated clients competed for one claim and one admitted run. Replaying a request reused its result; changing the request could not replace its budget. | None for the Week 2 claim gate. |
@@ -33,9 +33,14 @@ identifies 4, 3, 3 and 5 passing cases, respectively, in the recorded full
 offline JUnit. It also compares the integrated files with the two owners'
 original manifests. Of B's 62 frozen files, 60 matched the recorded raw
 hashes, one differed only in line endings, and one had a content change.
-The changed test is `tests/macp/unit/test_readme_setup.py`, modified on D in
-`9d98570`. The separate page handoff at `56ec25a` carries A's original
-version of that test. Full-project byte preservation remains open.
+That earlier snapshot included D's change to `tests/macp/unit/test_readme_setup.py`
+at `9d98570`. D moved its checks into a separate test at `81cdef0`.
+After integrating `56ec25a`, D's setup test has the same Git blob as develop
+(`fd6355309af0045473c101b70c34332179719f97`). Of the 62 frozen files,
+61 matched the raw hashes and only `configs/macp/mvp_policy_v1.json` differed
+in line endings. The focused integration selection passed 73 cases and skipped
+three opt-in Chrome checks. The separate five-case browser result is in the
+[Week 2 acceptance record](week-02.md).
 
 ### RFT-09 recovery and receipt evidence
 

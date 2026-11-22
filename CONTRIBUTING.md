@@ -1,92 +1,77 @@
 # Contributing to MACP
 
-This repository is the HKUST MAIE5221 Multi-Agent Collaborative Platform project.
-Read [AGENTS.md](AGENTS.md), the [repository baseline](docs/repository_baseline.md),
-and [implementation plan v1.1](docs/multi_agent_collaborative_platform_implementation_plan_v1.1.md)
-before changing shared interfaces.
+Read the [runtime contracts](docs/contracts_v1.md),
+[implementation plan](docs/multi_agent_collaborative_platform_implementation_plan_v1.1.md),
+and [team responsibilities](docs/team_execution_and_acceptance.md) before
+changing shared interfaces.
 
-Use [team execution and acceptance v1.2](docs/team_execution_and_acceptance.md)
-for module ownership and weekly evidence gates. The
-[Hermes reuse review](docs/research/hermes_agent_reuse_en.md) supplies pinned
-design references; future ports must record their source and license. Skills
-and memory stay outside the three-week MVP.
+`AGENTS.md` is optional local agent configuration and is ignored by Git. Keep
+shared contribution rules in this guide and the project documentation.
 
-## Scope and ownership
+## Development
 
-Write project functionality in `src/macp/` and its tests in `tests/macp/`.
-Use EvoAgentX through explicit adapters. Keep the imported `evoagentx` namespace,
-source attribution, and complete license notices. Record required upstream
-changes in [upstream sources](docs/upstream_sources.md).
+Use Python 3.11 and the minimal offline environment described in
+[README.md](README.md). Keep project code in `src/macp/` and its tests in
+`tests/macp/`. Access EvoAgentX through explicit adapters.
 
-The current CLI exposes help and version information. Keep implementation status
-explicit in documentation; a package import or CLI check is not evidence of
-working delegation, model calls, recovery, or isolated code execution.
+All source code, comments, prompts, configuration, documentation, and commit
+messages must be in English. Use strict type annotations, structured logging,
+and bounded error handling. A worker or tool failure must not terminate the
+orchestrator.
 
-## Development environment
+## Project constraints
 
-Use Python 3.11. Follow the shell setup in [README.md](README.md) for dependency-free
-CLI work. For backend adapters, install the retained base dependencies and the
-`platform,dev` extras:
+- Live model requests use only explicitly configured DeepSeek or HKGAI endpoints.
+  An OpenAI-compatible SDK is a protocol client, not an additional provider.
+- Human-facing artifacts use Markdown or plain text. Do not add Office/PDF
+  parsing or generation dependencies.
+- Keep the interface focused on the CLI and backend orchestration.
+- Validate model proposals against the shared contracts. The host owns identity,
+  authorization, generation, cancellation, budgets, and task acceptance.
+- Keep per-session context and workspaces isolated. Code execution requires path
+  restrictions, timeouts, and resource limits.
+- Record observed timing, task outcomes, failures, and usage. Unknown usage
+  remains null; model completion claims are separate from acceptance.
+- Keep complete execution history in host storage. Follow the implementation
+  plan for later experience-memory and evaluation work.
 
-With the Python 3.11 environment activated, use Windows CMD:
+## Shared interfaces and source reuse
 
-```cmd
-python -m pip install -e ".[platform,dev]"
-```
+Keep storage transactions free of provider, tool, and network effects. Persist
+accepted proposals before dispatch and recheck current authority at dispatch.
+Use deterministic fakes for offline tests.
 
-The full upstream `requirements.txt` and `all`, `tools`, and `rag` extras are
-reference configurations. Do not add them to the default development or CI path.
-Use fakes for deterministic tests. Keep credentials, runtime workspaces, traces,
-and private memory out of version control.
+Preserve imported namespaces, source headers, attribution, and full license
+notices. Record source adaptations and intentional removals in
+`docs/upstream/baseline_manifest.json`; retain original hashes. Document future
+ports with their source path, symbol, commit, modifications, and license.
 
-## Implementation rules
-
-- Write new code, comments, prompts, tests, and documentation in English.
-- Use only DeepSeek or HKGAI for live model requests, with explicit configuration.
-- Keep human-facing document artifacts in Markdown or plain text.
-- Use typed interfaces and validate model decisions before executing tools.
-- Keep permission checks, resource limits, and execution evidence in host code.
-- Keep changes small and describe shared-contract changes before integration.
-
-Preserve relevant technical documents as reference material and keep their
-English translations accurate. Record source translations and intentional
-exclusions in `docs/upstream/baseline_manifest.json`; do not claim the adapted
-tree is an unmodified upstream checkout. Private original archives are recovery
-material and must not be copied back into the public repository by default.
+Credentials, local environments, reference clones, runtime workspaces, traces,
+and private memory do not belong in version control.
 
 ## Verification
 
-Run the focused project checks from the checkout root:
+Run checks from the repository root:
 
 ```cmd
-python -m macp --help
-python -m macp --version
-python -m pytest tests/macp/unit -q
+python -m pytest -q
+python -m ruff check src/macp tests/macp scripts
 python scripts/check_english.py
 python scripts/check_project_artifacts.py
-python -m ruff check src/macp tests/macp scripts
 ```
 
-The default `python -m pytest` selects only project tests and excludes `sandbox`
-and `live`. Distribution tests build both archives offline and test the installed
-wheel outside the source checkout. Build/test tools must already be installed;
-the tests do not download runtime dependencies. The reference-bootstrap tests
-exercise missing, inconsistent, and clean clones with local test doubles, not
-live network clones.
-
-Run affected upstream tests separately when changing an adapter or imported
-module. Do not use `pytest tests/` as the default project gate: the retained
-upstream suite includes optional integrations and different environment needs.
-Real-provider and Docker-dependent checks must report their own prerequisites
-and results; unavailable prerequisites mean those checks were not run.
+Default test discovery selects `tests/macp` and excludes `sandbox` and `live`.
+Distribution checks run offline. Run affected imported tests by explicit path;
+the full imported suite has optional integrations and different prerequisites.
+Report live-provider and Docker checks separately when those checks are run.
 
 ## Review and integration
 
-Use a branch such as `codex/describe-the-change` or the team's agreed naming scheme.
-Use short English Conventional Commit messages. In each review, state the problem,
-resulting behavior, commands run, actual results, and material limitations.
-Keep project questions and issues in this repository. Link upstream issues only
-when they concern the imported library itself.
+Use member branches `A`, `B`, `C`, and `D`, or a descriptive topic name such as
+`docs/update-contracts`. Keep commits small and use English Conventional Commit
+messages. Describe the behavior change, verification results, and remaining
+integration work in each review.
 
-Repository setup does not require publishing, pushing, or deploying changes.
-Follow the team's explicit authorization and review process for external writes.
+Preserve unrelated working-tree changes. Destructive operations and external
+writes require the team's authorization for that operation. Publishing, pushing,
+and deployment are separate from local implementation and tests.

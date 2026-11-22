@@ -1,6 +1,6 @@
 # D workspace view handoff for RFT-05 and RFT-11
 
-The local handoff is based on develop merge `bcdec7b9a781cab0bb7d800e72b9a18ceb1172d5`,
+The page at `56ec25a` is based on develop merge `bcdec7b9a781cab0bb7d800e72b9a18ceb1172d5`,
 which includes A PR #19. The board lists authorized items. Selecting a task
 reads its state from `/v1/item`, polls `/v1/events` with a sequence cursor and
 reads protected checks and patch references from `/v1/evidence`. The local
@@ -14,21 +14,24 @@ Original evidence: [same-run handoff, line 83](https://github.com/TwoboxesofChic
 
 Use A's existing state directory and original pinned image. Close its existing
 workspace server before opening the retained database in the workbench.
-To use the local Git bundle, save `D-week2-rft05.bundle` next to A's checkout.
-From the root of A's checkout, prepare a separate view worktree:
+From the root of A's checkout, fetch branch D and open the verified page
+commit in a separate worktree. The original state stays in A's checkout.
 
 ```powershell
 $ownerRoot = (Resolve-Path .).Path
 $rftPython = (Resolve-Path '.\.macp\verification\week02-a\venv\Scripts\python.exe').Path
-git fetch origin develop
-git fetch ../D-week2-rft05.bundle refs/heads/handoff/d-week2-rft05
-git worktree add --detach ../d-rft05-view FETCH_HEAD
+git fetch origin D
+git worktree add --detach ../d-rft05-view 56ec25a0f67cacf7495f080eecefbdc872b9e0c6
 Set-Location ../d-rft05-view
 $env:PYTHONPATH = (Resolve-Path ./src).Path
 $rftState = Join-Path $ownerRoot '.macp/rft05-state-20261122T064303660757Z'
 $rftImage = 'sha256:2e46f2e0f1e74d8bf85b1dbb11b55ba00a0656556f8ed736ca281eccd98583f5'
 & $rftPython -m macp.workspace.views --state $rftState --image $rftImage --port 8765
 ```
+
+For an offline handoff, place `D-week2-rft05.bundle` next to A's checkout
+and replace the fetch command with
+`git fetch ../D-week2-rft05.bundle refs/heads/handoff/d-week2-rft05`.
 
 Open `http://127.0.0.1:8765/`. Use the assigned member's local token in the
 password field. The fixture owner can select **View evidence** and expand both

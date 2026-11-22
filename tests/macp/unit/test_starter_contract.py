@@ -73,6 +73,20 @@ def test_current_template_and_packaging_are_in_scope(checker) -> None:
     assert checker.check_packaging(ROOT / "pyproject.toml") == []
 
 
+def test_english_check_skips_local_tool_configuration(checker, tmp_path: Path) -> None:
+    """Local tool prompts and settings are not project-authored artifacts."""
+    for directory in (".codex", ".agents", ".claude", ".local-settings"):
+        path = tmp_path / directory / "private-note.txt"
+        path.parent.mkdir()
+        path.write_text("Private tool settings.", encoding="utf-8")
+    (tmp_path / "CLAUDE.md").write_text("Private tool instructions.", encoding="utf-8")
+
+    checked, errors = checker.find_non_english(tmp_path)
+
+    assert checked == 0
+    assert errors == []
+
+
 def test_artifact_check_rejects_credentials_without_printing_them(
     checker, tmp_path: Path,
 ) -> None:

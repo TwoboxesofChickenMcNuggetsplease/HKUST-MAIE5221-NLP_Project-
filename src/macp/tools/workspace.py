@@ -1,0 +1,619 @@
+"""Private workspace used by the file tools.
+
+The workspace is a host directory that is *not* the repository and is never
+bind-mounted into a container. Every access goes through
+:func:`~macp.sandbox.policy.validate_workspace_path`, so traversal and symlink
+escapes are refused before a syscall. Writes use ``O_NOFOLLOW`` and a fixed
+mode, and the total tree is bounded before it is handed to the container.
+
+This is the host-side half of the isolation story. The container half lives in
+:mod:`macp.sandbox.docker`: files are streamed in, and only declared artifacts
+are streamed back out after validation.
+"""
+
+from __future__ import annotations
+
+import errno
+import hashlib
+import os
+import stat
+import uuid
+from collections.abc import Mapping
+from pathlib import Path
+
+from macp.sandbox.policy import (
+    SandboxLimits,
+    SandboxSecurityError,
+    validate_relative_path,
+    validate_workspace_path,
+)
+
+__all__ = ["PrivateWorkspace", "WorkspaceError", "WorkspaceQuotaError"]
+
+_MAX_LIST_ENTRIES = 1000
+
+#: Read chunk size. The total is bounded by the caller's limit; the chunk only
+#: keeps a single allocation small.
+_READ_CHUNK = 64 * 1024
+
+
+class WorkspaceError(Exception):
+    """A workspace operation failed for a non-security reason.
+
+    Path escapes are reported as :class:`SandboxSecurityError`; this covers
+    missing files, oversized content, and unavailable directories.
+    """
+
+
+class WorkspaceQuotaError(WorkspaceError):
+    """A read would exceed the caller's byte budget.
+
+    Separate from :class:`WorkspaceError` so a directory walk can skip an entry
+    that vanished without also skipping one that would blow the quota.
+    """
+
+
+class PrivateWorkspace:
+    """A bounded, private directory with path-checked access.
+
+    Args:
+        root: Existing directory owned by the runtime. It must not be the
+            repository root or a filesystem root.
+        limits: Resource envelope; ``workspace_mb`` caps the snapshot and each
+            written file.
+    """
+
+    def __init__(
+        self,
+        root: Path | str,
+        *,
+        limits: SandboxLimits | None = None,
+        resource_ids: Mapping[str, str] | None = None,
+    ) -> None:
+        try:
+            resolved = Path(root).resolve(strict=True)
+        except (OSError, RuntimeError) as exc:
+            # RuntimeError covers a symlink loop; both are configuration
+            # problems, not security events, so they use the same error type.
+            raise WorkspaceError("The workspace root cannot be resolved.") from exc
+        if not resolved.is_dir():
+            raise WorkspaceError("The workspace root is not a directory.")
+        # ``validate_workspace_path`` already refuses a filesystem root, but the
+        # workspace is constructed directly here, so the same invariant is
+        # enforced again: a root of ``/`` or ``C:\\`` would make every path a
+        # descendant and disable containment entirely.
+        if resolved == Path(resolved.anchor):
+            raise WorkspaceError("The workspace root cannot be a filesystem root.")
+        self._root = resolved
+        self._limits = limits or SandboxLimits()
+        # Resource identifiers are host-owned values.  Callers may provide a
+        # durable path-to-id mapping when the workspace is reconstructed; for
+        # a short-lived private workspace we derive stable ids from the
+        # resolved root and canonical path.  The mapping is deliberately kept
+        # here rather than accepting ids from tool parameters.
+        self._resource_ids: dict[str, str] = {}
+        if resource_ids is not None:
+            if not isinstance(resource_ids, Mapping):
+                raise WorkspaceError("Resource ids must be a path mapping.")
+            for relative, resource in resource_ids.items():
+                if not isinstance(relative, str) or not isinstance(resource, str):
+                    raise WorkspaceError("Resource ids must be string pairs.")
+                try:
+                    canonical = self._resolve(relative).relative_to(self._root).as_posix()
+                except (SandboxSecurityError, OSError, RuntimeError) as exc:
+                    raise WorkspaceError("A resource path is invalid.") from exc
+                if not resource:
+                    raise WorkspaceError("A resource id cannot be empty.")
+                self._resource_ids[canonical] = resource
+
+    @property
+    def root(self) -> Path:
+        """Resolved workspace root."""
+
+        return self._root
+
+    @property
+    def limits(self) -> SandboxLimits:
+        """Resource envelope applied to reads, writes, and snapshots."""
+
+        return self._limits
+
+    def _resolve(self, relative: str) -> Path:
+        """Resolve a caller-supplied path, allowing the root itself."""
+
+        if relative in {"", "."}:
+            return self._root
+        return validate_workspace_path(str(self._root), relative)
+
+    def resolve(self, relative: str) -> Path:
+        """Public form of :meth:`_resolve`, for tools that need the path."""
+
+        return self._resolve(relative)
+
+    def resource_id(self, relative: str) -> str:
+        """Return the host-owned resource id for a workspace-relative path.
+
+        Resource-scoped grants use typed ``ResourceId`` values while the
+        model-facing file tools intentionally accept human-readable paths.
+        This resolver is the bridge between those two representations.  The
+        path is canonicalised through the same containment check used by file
+        I/O before an id is returned, so aliases such as ``./main.py`` cannot
+        produce a second authority token.
+
+        The generated value has the UUID4-shaped form required by the domain
+        contract but is deterministic for this resolved workspace.  A host
+        that persists its own mapping can replace an entry in
+        ``_resource_ids`` before issuing a grant.
+        """
+
+        path = self._resolve(relative)
+        canonical = path.relative_to(self._root).as_posix()
+        if canonical in {"", "."}:
+            canonical = "."
+        existing = self._resource_ids.get(canonical)
+        if existing is not None:
+            return existing
+        digest = bytearray(
+            hashlib.sha256(
+                (str(self._root) + "\x00" + canonical).encode("utf-8")
+            ).digest()[:16]
+        )
+        # Keep the textual shape compatible with ResourceId's strict UUID4
+        # validator while retaining deterministic host ownership.
+        digest[6] = (digest[6] & 0x0F) | 0x40
+        digest[8] = (digest[8] & 0x3F) | 0x80
+        value = uuid.UUID(bytes=bytes(digest)).hex
+        resource = f"resource_{value}"
+        self._resource_ids[canonical] = resource
+        return resource
+
+    # Explicit alias used by adapters that prefer a more descriptive name.
+    resource_id_for_path = resource_id
+
+    def read_bytes(
+        self,
+        relative: str,
+        *,
+        max_bytes: int | None = None,
+        truncate: bool = False,
+    ) -> bytes:
+        """Read one regular file, bounded by ``max_bytes``.
+
+        The read opens the target once with ``O_NOFOLLOW`` and inspects the
+        returned descriptor, so the size and file-type decisions apply to the
+        object that is actually read. Calling ``is_file()``/``stat()`` and then
+        ``read_bytes()`` would let a replacement between the two calls redirect
+        the read.
+
+        Args:
+            relative: Workspace-relative path.
+            max_bytes: Byte budget. Defaults to the workspace quota.
+            truncate: When true, a larger file yields its first ``max_bytes``
+                bytes instead of a quota failure. Used by ``file.read``, which
+                is explicitly a preview of a bounded prefix.
+
+        Raises:
+            SandboxSecurityError: On an escape attempt or a symbolic link.
+            WorkspaceError: If the target is missing, not a regular file, or
+                larger than the bound when ``truncate`` is false.
+        """
+
+        path = self._resolve(relative)
+        if max_bytes is not None and max_bytes <= 0:
+            raise WorkspaceError("The read limit must be positive.")
+        limit = (
+            max_bytes
+            if max_bytes is not None
+            else self._limits.workspace_mb * 1024 * 1024
+        )
+        return self._read_descriptor(path, limit, truncate=truncate)
+
+    @staticmethod
+    def _read_descriptor(path: Path, limit: int, *, truncate: bool = False) -> bytes:
+        """Read ``path`` through one descriptor, never exceeding ``limit`` bytes."""
+
+        flags = os.O_RDONLY
+        if hasattr(os, "O_NOFOLLOW"):
+            flags |= os.O_NOFOLLOW
+        if hasattr(os, "O_BINARY"):
+            flags |= os.O_BINARY
+        if hasattr(os, "O_NONBLOCK"):
+            # Ignored for regular files, but stops a FIFO planted in the
+            # workspace from blocking the host while it is opened.
+            flags |= os.O_NONBLOCK
+        try:
+            descriptor = os.open(path, flags)
+        except OSError as exc:
+            if isinstance(exc, (NotADirectoryError, IsADirectoryError)):
+                raise WorkspaceError("The target is not a regular file.") from exc
+            if getattr(exc, "errno", None) == errno.ELOOP or path.is_symlink():
+                raise SandboxSecurityError(
+                    "Refusing to read through a symbolic link.",
+                    requested_path=path.name,
+                ) from exc
+            raise WorkspaceError("The target cannot be opened for reading.") from exc
+        try:
+            info = os.fstat(descriptor)
+            if not stat.S_ISREG(info.st_mode):
+                raise WorkspaceError("The target is not a regular file.")
+            if info.st_size > limit and not truncate:
+                raise WorkspaceQuotaError("The target exceeds the read limit.")
+            chunks: list[bytes] = []
+            total = 0
+            while total < limit:
+                want = min(_READ_CHUNK, limit - total)
+                chunk = os.read(descriptor, want)
+                if not chunk:
+                    break
+                total += len(chunk)
+                chunks.append(chunk)
+            return b"".join(chunks)
+        except OSError as exc:
+            raise WorkspaceError("The target cannot be read.") from exc
+        finally:
+            os.close(descriptor)
+
+    def write_bytes(self, relative: str, content: bytes) -> None:
+        """Write one file, refusing symlinks and oversized content.
+
+        The parent directory is created only after re-checking that it resolves
+        inside the workspace, and the final open uses ``O_NOFOLLOW`` so a
+        planted symlink cannot redirect the write.
+        """
+
+        if not isinstance(content, (bytes, bytearray)):
+            raise WorkspaceError("Content must be bytes.")
+        limit = self._limits.workspace_mb * 1024 * 1024
+        if len(content) > limit:
+            raise WorkspaceError("Content exceeds the workspace quota.")
+
+        path = self._resolve(relative)
+        parent = path.parent
+        try:
+            parent.mkdir(parents=True, exist_ok=True)
+        except OSError as exc:
+            raise WorkspaceError("The parent directory cannot be created.") from exc
+        if not parent.resolve().is_relative_to(self._root):
+            raise SandboxSecurityError("The parent directory escapes the workspace.")
+        if path.is_symlink():
+            raise SandboxSecurityError("Refusing to write through a symbolic link.")
+
+        flags = os.O_WRONLY | os.O_CREAT | os.O_TRUNC
+        if hasattr(os, "O_NOFOLLOW"):
+            flags |= os.O_NOFOLLOW
+        if hasattr(os, "O_BINARY"):
+            flags |= os.O_BINARY
+        if hasattr(os, "O_NONBLOCK"):
+            # Ignored for regular files, but stops a FIFO planted in the
+            # workspace from blocking the host while it is opened for writing.
+            flags |= os.O_NONBLOCK
+        try:
+            descriptor = os.open(path, flags, 0o600)
+        except OSError as exc:
+            if getattr(exc, "errno", None) == errno.ELOOP or path.is_symlink():
+                raise SandboxSecurityError(
+                    "Refusing to write through a symbolic link.",
+                    requested_path=relative,
+                ) from exc
+            raise WorkspaceError("The target cannot be opened for writing.") from exc
+        try:
+            if not stat.S_ISREG(os.fstat(descriptor).st_mode):
+                raise SandboxSecurityError(
+                    "Refusing to write to a non-regular file.",
+                    requested_path=relative,
+                )
+            with os.fdopen(descriptor, "wb") as handle:
+                descriptor = -1
+                handle.write(content)
+        except OSError as exc:
+            raise WorkspaceError("The target cannot be written.") from exc
+        finally:
+            if descriptor >= 0:
+                os.close(descriptor)
+
+    def write_bytes_atomic(self, relative: str, content: bytes) -> None:
+        """Write one file through a temporary sibling and an atomic rename.
+
+        A direct ``O_TRUNC`` write destroys the previous content before the new
+        content is known to be writable, so a failure halfway through leaves a
+        truncated file. Writing to a fresh name and renaming publishes either
+        the whole file or nothing.
+
+        The rename replaces a symlink rather than following it, so a link
+        planted at the destination cannot redirect the write.
+        """
+
+        self.write_bytes_atomic_batch({relative: content})
+
+    def write_bytes_atomic_batch(self, contents: Mapping[str, bytes]) -> None:
+        """Publish a set of files as one host-side write-back transaction.
+
+        Every destination and byte budget is checked before creating a
+        directory, staging a file, or moving a destination. New bytes are
+        staged in private siblings, then committed with atomic ``os.replace``
+        calls. Existing destinations are moved to private backups so a failure
+        in a later rename can restore all earlier files.
+
+        This is rollback-safe, not a multi-file atomic snapshot: another reader
+        can observe a prefix of the batch while the individual renames run.
+        Created parent directories may remain after a failed commit. If the OS
+        refuses rollback, the original is retained at its private backup path
+        rather than deleted; a successful commit can likewise leave a backup
+        behind if its cleanup is refused.
+        """
+
+        if not isinstance(contents, Mapping):
+            raise WorkspaceError("Artifact contents must be a mapping.")
+        if not contents:
+            return
+
+        limit = self._limits.workspace_mb * 1024 * 1024
+        total = 0
+        targets: list[tuple[str, Path, bytes]] = []
+        seen_paths: set[str] = set()
+        for relative, raw in contents.items():
+            if not isinstance(relative, str):
+                raise WorkspaceError("Artifact destinations must be string paths.")
+            if not isinstance(raw, (bytes, bytearray)):
+                raise WorkspaceError("Content must be bytes.")
+            data = bytes(raw)
+            total += len(data)
+            if total > limit:
+                raise WorkspaceQuotaError("Returned artifacts exceed the workspace quota.")
+
+            # Check the lexical path before resolving it. Resolving an internal
+            # symlink would otherwise erase evidence that the caller selected
+            # a link, and a dangling final symlink is still a link.
+            segments = validate_relative_path(relative)
+            current = self._root
+            for index, segment in enumerate(segments):
+                current = current / segment
+                try:
+                    mode = current.lstat().st_mode
+                except FileNotFoundError:
+                    continue
+                except OSError as exc:
+                    raise WorkspaceError("The target cannot be inspected.") from exc
+                if stat.S_ISLNK(mode):
+                    raise SandboxSecurityError(
+                        "Refusing to write through a symbolic link.",
+                        requested_path=relative,
+                    )
+                if index < len(segments) - 1 and not stat.S_ISDIR(mode):
+                    raise WorkspaceError("A parent path component is not a directory.")
+
+            path = self._resolve(relative)
+            if path == self._root:
+                raise WorkspaceError("The workspace root is not a file destination.")
+            # resolve(strict=False) canonicalises existing parents and handles
+            # case aliases on case-insensitive hosts via normcase. Detect the
+            # duplicate before any filesystem mutation, not just by the input
+            # spelling (which can differ for the same destination).
+            canonical = os.path.normcase(os.path.normpath(str(path)))
+            if canonical in seen_paths:
+                raise WorkspaceError("Artifact destinations must be unique paths.")
+            seen_paths.add(canonical)
+
+            try:
+                info = path.lstat()
+            except FileNotFoundError:
+                info = None
+            except OSError as exc:
+                raise WorkspaceError("The target cannot be inspected.") from exc
+            if info is not None and not stat.S_ISREG(info.st_mode):
+                raise WorkspaceError("The target is not a regular file.")
+            parent = path.parent
+            try:
+                resolved_parent = parent.resolve(strict=False)
+                if not resolved_parent.is_relative_to(self._root):
+                    raise SandboxSecurityError("The parent directory escapes the workspace.")
+            except (OSError, RuntimeError) as exc:
+                raise WorkspaceError("The parent directory cannot be resolved.") from exc
+            targets.append((relative, path, data))
+
+        # A destination cannot also be another destination's parent. Without
+        # this check, staging `a` and `a/b` could turn one entry into a
+        # directory and then move that directory aside as though it were a
+        # file backup during commit.
+        for _, path, _ in targets:
+            for parent in path.parents:
+                canonical_parent = os.path.normcase(os.path.normpath(str(parent)))
+                if canonical_parent in seen_paths:
+                    raise WorkspaceError(
+                        "Artifact destinations cannot contain one another."
+                    )
+                if parent == self._root:
+                    break
+
+        # Stable order makes commit and rollback deterministic.
+        targets.sort(key=lambda item: item[0])
+        staged: list[tuple[Path, Path, bytes]] = []
+        transactions: list[dict[str, Path | bool | None]] = []
+
+        def _temp(parent: Path, stem: str, suffix: str) -> tuple[Path, int]:
+            for attempt in range(32):
+                candidate = parent / f".{stem}.{os.getpid()}.{uuid.uuid4().hex}.{attempt}.{suffix}"
+                try:
+                    descriptor = os.open(
+                        candidate,
+                        os.O_WRONLY | os.O_CREAT | os.O_EXCL
+                        | getattr(os, "O_NOFOLLOW", 0)
+                        | getattr(os, "O_BINARY", 0),
+                        0o600,
+                    )
+                except FileExistsError:
+                    continue
+                return candidate, descriptor
+            raise WorkspaceError("A temporary file could not be created.")
+
+        try:
+            # Complete preflight above means an invalid later destination
+            # cannot leave staged bytes or newly-created directories behind.
+            # Directories are created only now, for otherwise valid targets.
+            for _, path, _ in targets:
+                try:
+                    path.parent.mkdir(parents=True, exist_ok=True)
+                    parent = path.parent
+                    while parent != self._root:
+                        if parent.is_symlink():
+                            raise SandboxSecurityError(
+                                "Refusing to write through a symbolic link."
+                            )
+                        parent = parent.parent
+                    if not path.parent.resolve().is_relative_to(self._root):
+                        raise SandboxSecurityError(
+                            "The parent directory escapes the workspace."
+                        )
+                except SandboxSecurityError:
+                    raise
+                except (OSError, RuntimeError) as exc:
+                    raise WorkspaceError(
+                        "The parent directory cannot be created or resolved."
+                    ) from exc
+
+            # Materialise every new file before moving one destination.
+            for _, path, data in targets:
+                candidate, descriptor = _temp(path.parent, path.name, "macp")
+                staged.append((candidate, path, data))
+                try:
+                    handle = os.fdopen(descriptor, "wb")
+                    descriptor = -1
+                    with handle:
+                        handle.write(data)
+                except OSError as exc:
+                    raise WorkspaceError("A staged artifact cannot be written.") from exc
+                finally:
+                    if descriptor >= 0:
+                        os.close(descriptor)
+
+            for candidate, path, _ in staged:
+                backup: Path | None = None
+                try:
+                    path.lstat()
+                    destination_exists = True
+                except FileNotFoundError:
+                    destination_exists = False
+                if destination_exists:
+                    backup, descriptor = _temp(path.parent, path.name, "bak")
+                    os.close(descriptor)
+                    try:
+                        os.replace(path, backup)
+                    except OSError:
+                        backup.unlink(missing_ok=True)
+                        raise
+                transaction: dict[str, Path | bool | None] = {
+                    "path": path,
+                    "backup": backup,
+                    "installed": False,
+                }
+                transactions.append(transaction)
+                os.replace(candidate, path)
+                transaction["installed"] = True
+        except BaseException as exc:
+            rollback_errors: list[OSError] = []
+            for transaction in reversed(transactions):
+                path = transaction["path"]
+                backup = transaction["backup"]
+                installed = transaction["installed"]
+                assert isinstance(path, Path)
+                assert backup is None or isinstance(backup, Path)
+                assert isinstance(installed, bool)
+                try:
+                    if backup is not None:
+                        # Replacing the new file directly with its backup is
+                        # safer than unlink-then-restore on Windows: if restore
+                        # fails, the backup remains intact at its private path.
+                        os.replace(backup, path)
+                    elif installed:
+                        path.unlink(missing_ok=True)
+                except OSError as rollback_exc:
+                    rollback_errors.append(rollback_exc)
+
+            for candidate, _, _ in staged:
+                try:
+                    candidate.unlink(missing_ok=True)
+                except OSError:
+                    pass
+
+            if rollback_errors:
+                raise WorkspaceError(
+                    "The artifact batch failed and rollback was incomplete; "
+                    "original data remains in a private backup when available."
+                ) from exc
+            if isinstance(exc, (SandboxSecurityError, WorkspaceError)):
+                raise
+            if isinstance(exc, OSError):
+                raise WorkspaceError("The artifact batch could not be committed.") from exc
+            raise
+        else:
+            # Backup cleanup is deliberately post-commit and best-effort. A
+            # cleanup failure must not roll back by deleting backups that may
+            # already have been removed for earlier paths.
+            for transaction in transactions:
+                backup = transaction["backup"]
+                assert backup is None or isinstance(backup, Path)
+                if backup is None:
+                    continue
+                try:
+                    backup.unlink(missing_ok=True)
+                except OSError:
+                    pass
+
+    def list_dir(self, relative: str = ".") -> tuple[str, ...]:
+        """List entry names, sorted and bounded.
+
+        Only names are returned; no content is read and no symlink is followed.
+        """
+
+        path = self._resolve(relative)
+        if path.is_symlink() or not path.is_dir():
+            raise WorkspaceError("The target is not a directory.")
+        try:
+            names = sorted(
+                entry.name for entry in path.iterdir() if not entry.is_symlink()
+            )
+        except OSError as exc:
+            raise WorkspaceError("The directory cannot be listed.") from exc
+        if len(names) > _MAX_LIST_ENTRIES:
+            raise WorkspaceError("The directory has too many entries.")
+        return tuple(names)
+
+    def snapshot(self) -> Mapping[str, bytes]:
+        """Return every regular file, bounded by the workspace quota.
+
+        Symlinks are skipped rather than followed, so a link planted in the
+        workspace cannot pull host content into the container. Each file is
+        read through a single descriptor with the remaining quota as its bound,
+        so a file that grows after the directory walk still cannot push the
+        snapshot past the quota.
+        """
+
+        limit = self._limits.workspace_mb * 1024 * 1024
+        total = 0
+        files: dict[str, bytes] = {}
+        for directory, child_dirs, filenames in os.walk(
+            self._root, followlinks=False
+        ):
+            child_dirs[:] = [
+                name
+                for name in child_dirs
+                if not (Path(directory) / name).is_symlink()
+            ]
+            for name in sorted(filenames):
+                path = Path(directory) / name
+                if path.is_symlink():
+                    continue
+                remaining = limit - total
+                if remaining <= 0:
+                    raise WorkspaceError("The workspace exceeds its quota.")
+                try:
+                    content = self._read_descriptor(path, remaining)
+                except WorkspaceQuotaError:
+                    raise
+                except WorkspaceError:
+                    # A vanished or non-regular entry is not part of the tree.
+                    continue
+                total += len(content)
+                relative = path.relative_to(self._root).as_posix()
+                files[relative] = content
+        return files
