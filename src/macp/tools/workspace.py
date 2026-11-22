@@ -14,14 +14,17 @@ are streamed back out after validation.
 from __future__ import annotations
 
 import errno
+import hashlib
 import os
 import stat
+import uuid
 from collections.abc import Mapping
 from pathlib import Path
 
 from macp.sandbox.policy import (
     SandboxLimits,
     SandboxSecurityError,
+    validate_relative_path,
     validate_workspace_path,
 )
 
@@ -60,7 +63,13 @@ class PrivateWorkspace:
             written file.
     """
 
-    def __init__(self, root: Path | str, *, limits: SandboxLimits | None = None) -> None:
+    def __init__(
+        self,
+        root: Path | str,
+        *,
+        limits: SandboxLimits | None = None,
+        resource_ids: Mapping[str, str] | None = None,
+    ) -> None:
         try:
             resolved = Path(root).resolve(strict=True)
         except (OSError, RuntimeError) as exc:
@@ -77,6 +86,25 @@ class PrivateWorkspace:
             raise WorkspaceError("The workspace root cannot be a filesystem root.")
         self._root = resolved
         self._limits = limits or SandboxLimits()
+        # Resource identifiers are host-owned values.  Callers may provide a
+        # durable path-to-id mapping when the workspace is reconstructed; for
+        # a short-lived private workspace we derive stable ids from the
+        # resolved root and canonical path.  The mapping is deliberately kept
+        # here rather than accepting ids from tool parameters.
+        self._resource_ids: dict[str, str] = {}
+        if resource_ids is not None:
+            if not isinstance(resource_ids, Mapping):
+                raise WorkspaceError("Resource ids must be a path mapping.")
+            for relative, resource in resource_ids.items():
+                if not isinstance(relative, str) or not isinstance(resource, str):
+                    raise WorkspaceError("Resource ids must be string pairs.")
+                try:
+                    canonical = self._resolve(relative).relative_to(self._root).as_posix()
+                except (SandboxSecurityError, OSError, RuntimeError) as exc:
+                    raise WorkspaceError("A resource path is invalid.") from exc
+                if not resource:
+                    raise WorkspaceError("A resource id cannot be empty.")
+                self._resource_ids[canonical] = resource
 
     @property
     def root(self) -> Path:
@@ -101,6 +129,46 @@ class PrivateWorkspace:
         """Public form of :meth:`_resolve`, for tools that need the path."""
 
         return self._resolve(relative)
+
+    def resource_id(self, relative: str) -> str:
+        """Return the host-owned resource id for a workspace-relative path.
+
+        Resource-scoped grants use typed ``ResourceId`` values while the
+        model-facing file tools intentionally accept human-readable paths.
+        This resolver is the bridge between those two representations.  The
+        path is canonicalised through the same containment check used by file
+        I/O before an id is returned, so aliases such as ``./main.py`` cannot
+        produce a second authority token.
+
+        The generated value has the UUID4-shaped form required by the domain
+        contract but is deterministic for this resolved workspace.  A host
+        that persists its own mapping can replace an entry in
+        ``_resource_ids`` before issuing a grant.
+        """
+
+        path = self._resolve(relative)
+        canonical = path.relative_to(self._root).as_posix()
+        if canonical in {"", "."}:
+            canonical = "."
+        existing = self._resource_ids.get(canonical)
+        if existing is not None:
+            return existing
+        digest = bytearray(
+            hashlib.sha256(
+                (str(self._root) + "\x00" + canonical).encode("utf-8")
+            ).digest()[:16]
+        )
+        # Keep the textual shape compatible with ResourceId's strict UUID4
+        # validator while retaining deterministic host ownership.
+        digest[6] = (digest[6] & 0x0F) | 0x40
+        digest[8] = (digest[8] & 0x3F) | 0x80
+        value = uuid.UUID(bytes=bytes(digest)).hex
+        resource = f"resource_{value}"
+        self._resource_ids[canonical] = resource
+        return resource
+
+    # Explicit alias used by adapters that prefer a more descriptive name.
+    resource_id_for_path = resource_id
 
     def read_bytes(
         self,
@@ -255,54 +323,239 @@ class PrivateWorkspace:
         planted at the destination cannot redirect the write.
         """
 
-        if not isinstance(content, (bytes, bytearray)):
-            raise WorkspaceError("Content must be bytes.")
+        self.write_bytes_atomic_batch({relative: content})
+
+    def write_bytes_atomic_batch(self, contents: Mapping[str, bytes]) -> None:
+        """Publish a set of files as one host-side write-back transaction.
+
+        Every destination and byte budget is checked before creating a
+        directory, staging a file, or moving a destination. New bytes are
+        staged in private siblings, then committed with atomic ``os.replace``
+        calls. Existing destinations are moved to private backups so a failure
+        in a later rename can restore all earlier files.
+
+        This is rollback-safe, not a multi-file atomic snapshot: another reader
+        can observe a prefix of the batch while the individual renames run.
+        Created parent directories may remain after a failed commit. If the OS
+        refuses rollback, the original is retained at its private backup path
+        rather than deleted; a successful commit can likewise leave a backup
+        behind if its cleanup is refused.
+        """
+
+        if not isinstance(contents, Mapping):
+            raise WorkspaceError("Artifact contents must be a mapping.")
+        if not contents:
+            return
+
         limit = self._limits.workspace_mb * 1024 * 1024
-        if len(content) > limit:
-            raise WorkspaceError("Content exceeds the workspace quota.")
-        path = self._resolve(relative)
+        total = 0
+        targets: list[tuple[str, Path, bytes]] = []
+        seen_paths: set[str] = set()
+        for relative, raw in contents.items():
+            if not isinstance(relative, str):
+                raise WorkspaceError("Artifact destinations must be string paths.")
+            if not isinstance(raw, (bytes, bytearray)):
+                raise WorkspaceError("Content must be bytes.")
+            data = bytes(raw)
+            total += len(data)
+            if total > limit:
+                raise WorkspaceQuotaError("Returned artifacts exceed the workspace quota.")
 
-        parent = path.parent
-        try:
-            parent.mkdir(parents=True, exist_ok=True)
-        except OSError as exc:
-            raise WorkspaceError("The parent directory cannot be created.") from exc
-        if not parent.resolve().is_relative_to(self._root):
-            raise SandboxSecurityError("The parent directory escapes the workspace.")
-        if path.is_dir():
-            raise WorkspaceError("The target is a directory.")
-
-        descriptor = -1
-        temporary: Path | None = None
-        try:
-            for attempt in range(8):
-                candidate = parent / f".{path.name}.{os.getpid()}.{attempt}.macp"
-                flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL
-                if hasattr(os, "O_NOFOLLOW"):
-                    flags |= os.O_NOFOLLOW
-                if hasattr(os, "O_BINARY"):
-                    flags |= os.O_BINARY
+            # Check the lexical path before resolving it. Resolving an internal
+            # symlink would otherwise erase evidence that the caller selected
+            # a link, and a dangling final symlink is still a link.
+            segments = validate_relative_path(relative)
+            current = self._root
+            for index, segment in enumerate(segments):
+                current = current / segment
                 try:
-                    descriptor = os.open(candidate, flags, 0o600)
+                    mode = current.lstat().st_mode
+                except FileNotFoundError:
+                    continue
+                except OSError as exc:
+                    raise WorkspaceError("The target cannot be inspected.") from exc
+                if stat.S_ISLNK(mode):
+                    raise SandboxSecurityError(
+                        "Refusing to write through a symbolic link.",
+                        requested_path=relative,
+                    )
+                if index < len(segments) - 1 and not stat.S_ISDIR(mode):
+                    raise WorkspaceError("A parent path component is not a directory.")
+
+            path = self._resolve(relative)
+            if path == self._root:
+                raise WorkspaceError("The workspace root is not a file destination.")
+            # resolve(strict=False) canonicalises existing parents and handles
+            # case aliases on case-insensitive hosts via normcase. Detect the
+            # duplicate before any filesystem mutation, not just by the input
+            # spelling (which can differ for the same destination).
+            canonical = os.path.normcase(os.path.normpath(str(path)))
+            if canonical in seen_paths:
+                raise WorkspaceError("Artifact destinations must be unique paths.")
+            seen_paths.add(canonical)
+
+            try:
+                info = path.lstat()
+            except FileNotFoundError:
+                info = None
+            except OSError as exc:
+                raise WorkspaceError("The target cannot be inspected.") from exc
+            if info is not None and not stat.S_ISREG(info.st_mode):
+                raise WorkspaceError("The target is not a regular file.")
+            parent = path.parent
+            try:
+                resolved_parent = parent.resolve(strict=False)
+                if not resolved_parent.is_relative_to(self._root):
+                    raise SandboxSecurityError("The parent directory escapes the workspace.")
+            except (OSError, RuntimeError) as exc:
+                raise WorkspaceError("The parent directory cannot be resolved.") from exc
+            targets.append((relative, path, data))
+
+        # A destination cannot also be another destination's parent. Without
+        # this check, staging `a` and `a/b` could turn one entry into a
+        # directory and then move that directory aside as though it were a
+        # file backup during commit.
+        for _, path, _ in targets:
+            for parent in path.parents:
+                canonical_parent = os.path.normcase(os.path.normpath(str(parent)))
+                if canonical_parent in seen_paths:
+                    raise WorkspaceError(
+                        "Artifact destinations cannot contain one another."
+                    )
+                if parent == self._root:
+                    break
+
+        # Stable order makes commit and rollback deterministic.
+        targets.sort(key=lambda item: item[0])
+        staged: list[tuple[Path, Path, bytes]] = []
+        transactions: list[dict[str, Path | bool | None]] = []
+
+        def _temp(parent: Path, stem: str, suffix: str) -> tuple[Path, int]:
+            for attempt in range(32):
+                candidate = parent / f".{stem}.{os.getpid()}.{uuid.uuid4().hex}.{attempt}.{suffix}"
+                try:
+                    descriptor = os.open(
+                        candidate,
+                        os.O_WRONLY | os.O_CREAT | os.O_EXCL
+                        | getattr(os, "O_NOFOLLOW", 0)
+                        | getattr(os, "O_BINARY", 0),
+                        0o600,
+                    )
                 except FileExistsError:
                     continue
-                temporary = candidate
-                break
-            else:  # pragma: no cover - eight collisions is a broken workspace
-                raise WorkspaceError("A temporary file could not be created.")
-            with os.fdopen(descriptor, "wb") as handle:
-                descriptor = -1
-                handle.write(content)
-            os.replace(temporary, path)
-            temporary = None
-        except OSError as exc:
-            raise WorkspaceError("The target cannot be written.") from exc
-        finally:
-            if descriptor >= 0:
-                os.close(descriptor)
-            if temporary is not None:
+                return candidate, descriptor
+            raise WorkspaceError("A temporary file could not be created.")
+
+        try:
+            # Complete preflight above means an invalid later destination
+            # cannot leave staged bytes or newly-created directories behind.
+            # Directories are created only now, for otherwise valid targets.
+            for _, path, _ in targets:
                 try:
-                    temporary.unlink()
+                    path.parent.mkdir(parents=True, exist_ok=True)
+                    parent = path.parent
+                    while parent != self._root:
+                        if parent.is_symlink():
+                            raise SandboxSecurityError(
+                                "Refusing to write through a symbolic link."
+                            )
+                        parent = parent.parent
+                    if not path.parent.resolve().is_relative_to(self._root):
+                        raise SandboxSecurityError(
+                            "The parent directory escapes the workspace."
+                        )
+                except SandboxSecurityError:
+                    raise
+                except (OSError, RuntimeError) as exc:
+                    raise WorkspaceError(
+                        "The parent directory cannot be created or resolved."
+                    ) from exc
+
+            # Materialise every new file before moving one destination.
+            for _, path, data in targets:
+                candidate, descriptor = _temp(path.parent, path.name, "macp")
+                staged.append((candidate, path, data))
+                try:
+                    handle = os.fdopen(descriptor, "wb")
+                    descriptor = -1
+                    with handle:
+                        handle.write(data)
+                except OSError as exc:
+                    raise WorkspaceError("A staged artifact cannot be written.") from exc
+                finally:
+                    if descriptor >= 0:
+                        os.close(descriptor)
+
+            for candidate, path, _ in staged:
+                backup: Path | None = None
+                try:
+                    path.lstat()
+                    destination_exists = True
+                except FileNotFoundError:
+                    destination_exists = False
+                if destination_exists:
+                    backup, descriptor = _temp(path.parent, path.name, "bak")
+                    os.close(descriptor)
+                    try:
+                        os.replace(path, backup)
+                    except OSError:
+                        backup.unlink(missing_ok=True)
+                        raise
+                transaction: dict[str, Path | bool | None] = {
+                    "path": path,
+                    "backup": backup,
+                    "installed": False,
+                }
+                transactions.append(transaction)
+                os.replace(candidate, path)
+                transaction["installed"] = True
+        except BaseException as exc:
+            rollback_errors: list[OSError] = []
+            for transaction in reversed(transactions):
+                path = transaction["path"]
+                backup = transaction["backup"]
+                installed = transaction["installed"]
+                assert isinstance(path, Path)
+                assert backup is None or isinstance(backup, Path)
+                assert isinstance(installed, bool)
+                try:
+                    if backup is not None:
+                        # Replacing the new file directly with its backup is
+                        # safer than unlink-then-restore on Windows: if restore
+                        # fails, the backup remains intact at its private path.
+                        os.replace(backup, path)
+                    elif installed:
+                        path.unlink(missing_ok=True)
+                except OSError as rollback_exc:
+                    rollback_errors.append(rollback_exc)
+
+            for candidate, _, _ in staged:
+                try:
+                    candidate.unlink(missing_ok=True)
+                except OSError:
+                    pass
+
+            if rollback_errors:
+                raise WorkspaceError(
+                    "The artifact batch failed and rollback was incomplete; "
+                    "original data remains in a private backup when available."
+                ) from exc
+            if isinstance(exc, (SandboxSecurityError, WorkspaceError)):
+                raise
+            if isinstance(exc, OSError):
+                raise WorkspaceError("The artifact batch could not be committed.") from exc
+            raise
+        else:
+            # Backup cleanup is deliberately post-commit and best-effort. A
+            # cleanup failure must not roll back by deleting backups that may
+            # already have been removed for earlier paths.
+            for transaction in transactions:
+                backup = transaction["backup"]
+                assert backup is None or isinstance(backup, Path)
+                if backup is None:
+                    continue
+                try:
+                    backup.unlink(missing_ok=True)
                 except OSError:
                     pass
 
