@@ -366,6 +366,23 @@ def test_cancelled_before_create_touches_nothing() -> None:
     assert docker.calls == []
 
 
+def test_cancellation_during_create_removes_without_starting() -> None:
+    docker = _Docker()
+    executor = _executor(docker)
+    token = CancelToken()
+    create = executor._create
+
+    def create_then_stop(name, limits):
+        create(name, limits)
+        token.cancel()
+
+    executor._create = create_then_stop  # type: ignore[method-assign]
+    result = executor.run(SandboxRequest(command=_sleep_job()), cancellation=token)
+
+    assert result.cancelled and result.cleanup_ok
+    assert docker.calls == ["create", "remove"]
+
+
 def test_cancellation_stops_the_job_and_removes_the_container(
     local_exec: list[subprocess.Popen[bytes]],
 ) -> None:
@@ -630,3 +647,108 @@ def test_export_discards_the_batch_when_a_stop_wins(
             datetime.now(timezone.utc) + timedelta(seconds=10),  # noqa: UP017
             token,
         )
+
+
+def test_a_stop_between_staged_files_copies_no_more(
+    local_exec: list[subprocess.Popen[bytes]],
+) -> None:
+    """The reviewer's window, one step later: the stop lands mid-staging.
+
+    A job with two input files is being staged. The stop arrives after the
+    first ``copy-in``, so the second must not be written and the job must never
+    be spawned. The container still has to go: it exists, and it was started.
+    """
+
+    token = CancelToken()
+
+    class CancellingDocker(_Docker):
+        """Cancels the run as soon as the first input file has landed."""
+
+        def __call__(self, args, timeout, *, what, input_bytes=None):
+            completed = super().__call__(
+                args, timeout, what=what, input_bytes=input_bytes
+            )
+            if what == "copy-in":
+                token.cancel()
+            return completed
+
+    docker = CancellingDocker()
+    executor = _executor(docker)
+
+    result = executor.run(
+        SandboxRequest(
+            command=_sleep_job(30),
+            files={"a.py": b"a", "b.py": b"b"},
+        ),
+        cancellation=token,
+    )
+
+    assert result.cancelled is True
+    assert result.error_code == "SANDBOX_CANCELLED"
+    assert docker.calls.count("copy-in") == 1, docker.calls
+    assert local_exec == [], "the job was spawned after the stop"
+    assert "remove" in docker.calls
+
+
+def test_a_stop_during_export_removes_the_container(
+    local_exec: list[subprocess.Popen[bytes]],
+) -> None:
+    """Discarding the batch is only half the promise.
+
+    The export runs after the process exited, so no loop is polling any more.
+    The stop is seen by ``_export`` itself; the run must then report cancelled,
+    return no artifact, *and* leave no container behind.
+    """
+
+    token = CancelToken()
+    docker = _Docker()
+    executor = _executor(docker)
+    executor._exists = lambda *args, **kwargs: True
+
+    def read_then_cancel(relative, *args, **kwargs):
+        token.cancel()
+        return b"exported bytes"
+
+    executor._read_file = read_then_cancel
+
+    result = executor.run(
+        SandboxRequest(
+            command=("python", "-c", "print('done')"),
+            artifact_paths=("out.txt", "report.txt"),
+        ),
+        cancellation=token,
+    )
+
+    assert result.ok is False
+    assert result.cancelled is True
+    assert result.error_code == "SANDBOX_CANCELLED"
+    assert dict(result.artifacts) == {}
+    assert "remove" in docker.calls
+
+
+def test_the_execution_budget_is_measured_on_a_monotonic_clock(
+    local_exec: list[subprocess.Popen[bytes]],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A wall-clock adjustment must not extend a running job's budget.
+
+    The fake clock jumps a thousand seconds per reading while the wall clock
+    does not move at all. If the loop measured the budget against ``datetime``,
+    the job would keep waiting; with a monotonic budget it ends immediately.
+    """
+
+    docker = _Docker()
+    executor = _executor(docker, SandboxLimits(timeout_seconds=30))
+    ticks = {"now": 0.0}
+
+    def jumping_clock() -> float:
+        ticks["now"] += 1000.0
+        return ticks["now"]
+
+    monkeypatch.setattr("macp.sandbox.docker.time.monotonic", jumping_clock)
+
+    result = executor.run(SandboxRequest(command=_sleep_job(30)))
+
+    assert result.timed_out is True
+    assert "remove" in docker.calls
+    assert local_exec and local_exec[0].poll() is not None

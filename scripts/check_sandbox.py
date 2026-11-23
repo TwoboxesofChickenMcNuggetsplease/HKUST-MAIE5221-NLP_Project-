@@ -28,6 +28,7 @@ REQUIRED_CASES = frozenset(
         "test_stdout_and_stderr_are_captured_separately",
     }
 )
+REQUIRED_FIXTURE_CANCEL_CASE = "test_running_local_fixture_is_removed_before_cancel_is_confirmed"
 REQUIRED_REPAIR_CASES = {
     f"test_public_checks_in_docker[{solution}-{fixture}]"
     for fixture in ("inclusive-sum", "display-name")
@@ -36,7 +37,7 @@ REQUIRED_REPAIR_CASES = {
 
 
 def inspect_junit(path: Path) -> dict[str, object]:
-    """Require all pinned Week 2 cases and reject incomplete selected suites."""
+    """Require pinned isolation and fixture cases and reject incomplete suites."""
     root = ElementTree.parse(path).getroot()
     cases = list(root.iter("testcase"))
     observed = {
@@ -46,6 +47,7 @@ def inspect_junit(path: Path) -> dict[str, object]:
     required = {("test_workspace_isolation", name) for name in REQUIRED_CASES}
     required.update(("test_docker_repair_fixtures", name) for name in REQUIRED_REPAIR_CASES)
     required.add(("test_docker_repair_fixtures", "test_published_report_reference_reaches_evaluator"))
+    required.add(("test_fixture_port", REQUIRED_FIXTURE_CANCEL_CASE))
     return {
         "selected": len(cases),
         "passed": sum(
@@ -135,7 +137,7 @@ def main() -> int:
         payload["docker_version"] = json.loads(docker("version", "--format", "{{json .}}"))
         image_id = docker("image", "inspect", "--format", "{{.Id}}", args.image)
         payload["resolved_image_id"] = image_id
-        existing = set(docker("ps", "-aq", "--filter", "label=macp.sandbox=1").splitlines())
+        existing = set(docker("ps", "-aq", "--no-trunc", "--filter", "label=macp.sandbox=1").splitlines())
         environment = os.environ.copy()
         environment["MACP_SANDBOX_IMAGE"] = image_id
         environment["PYTHONPATH"] = os.pathsep.join((str(ROOT / "src"), str(ROOT)))
@@ -173,7 +175,7 @@ def main() -> int:
     finally:
         if existing is not None:
             try:
-                remaining = set(docker("ps", "-aq", "--filter", "label=macp.sandbox=1").splitlines())
+                remaining = set(docker("ps", "-aq", "--no-trunc", "--filter", "label=macp.sandbox=1").splitlines())
                 payload["new_remaining_containers"] = sorted(remaining - existing)
                 if remaining - existing:
                     payload["sandbox_cases"] = "failed"

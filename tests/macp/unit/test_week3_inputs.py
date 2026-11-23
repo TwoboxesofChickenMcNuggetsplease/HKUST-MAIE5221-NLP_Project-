@@ -10,17 +10,24 @@ Two requests from the week-3 review live here:
 
 from __future__ import annotations
 
+import os
 import re
 from pathlib import Path
 from typing import Any
 
 import pytest
 
+from macp.sandbox.cancel import CancelToken
 from macp.sandbox.docker import DockerAvailability, SandboxRequest, SandboxRunResult
 from macp.tools.broker import ToolBroker
-from macp.tools.python_tool import default_artifact_id, register_python_tool
+from macp.tools.python_tool import (
+    ArtifactMinter,
+    ArtifactRegistrar,
+    default_artifact_id,
+    register_python_tool,
+)
 from macp.tools.registry import ToolRegistry
-from macp.tools.workspace import PrivateWorkspace
+from macp.tools.workspace import PrivateWorkspace, WorkspaceError
 
 OPERATION_ID = "operation_" + "7" * 64
 USABLE = DockerAvailability("test", "test", "1.0", True, "")
@@ -77,13 +84,16 @@ def _dispatch(
     *,
     readable: tuple[str, ...],
     writable: tuple[str, ...] = (),
-    minter: Any = None,
+    minter: ArtifactMinter = default_artifact_id,
+    registrar: ArtifactRegistrar | None = None,
+    rollback: ArtifactRegistrar | None = None,
+    cancellation: CancelToken | None = None,
 ):
     registry = ToolRegistry()
-    if minter is None:
-        register_python_tool(registry, workspace, executor)
-    else:
-        register_python_tool(registry, workspace, executor, artifact_minter=minter)
+    register_python_tool(
+        registry, workspace, executor, artifact_minter=minter,
+        artifact_registrar=registrar, artifact_registration_rollback=rollback,
+    )
     return ToolBroker(registry).dispatch(
         OPERATION_ID,
         "python.run",
@@ -93,6 +103,15 @@ def _dispatch(
             "readable_resources": readable,
             "writable_resources": writable,
         },
+        cancellation=cancellation,
+    )
+
+
+def _publish(workspace: PrivateWorkspace, files: dict[str, bytes], **options: Any):
+    return _dispatch(
+        workspace, _Executor(artifacts=files),
+        {"path": "main.py", "artifact_paths": list(files)},
+        readable=("main.py",), writable=tuple(files), **options,
     )
 
 
@@ -248,3 +267,353 @@ def test_a_cancelled_run_reports_whether_cleanup_was_confirmed(
     else:
         assert result.error_code == "SANDBOX_CLEANUP_FAILED"
         assert "could not be confirmed removed" in (result.safe_summary or "")
+
+
+def test_artifact_ids_are_prepared_before_write_and_registered_after_install(tmp_path: Path) -> None:
+    """Only the registrar records effects; the minter just computes an ID."""
+
+    workspace = _workspace(tmp_path)
+    order: list[str] = []
+    executor = _Executor(artifacts={"out.txt": b"payload"})
+
+    def minter(*, path: str, sha256: str, size: int) -> str:
+        order.append("mint")
+        return default_artifact_id(path=path, sha256=sha256, size=size)
+
+    original_write = workspace.write_bytes_atomic_batch
+
+    def write(contents, **kwargs):
+        order.append("write")
+        return original_write(contents, **kwargs)
+
+    def register(artifacts):
+        assert workspace.read_bytes("out.txt") == b"payload"
+        assert artifacts[0].path == "out.txt"
+        order.append("register")
+
+    workspace.write_bytes_atomic_batch = write  # type: ignore[method-assign]
+
+    registry = ToolRegistry()
+    register_python_tool(
+        registry,
+        workspace,
+        executor,
+        artifact_minter=minter,
+        artifact_registrar=register,
+    )
+    result = ToolBroker(registry).dispatch(
+        OPERATION_ID,
+        "python.run",
+        {"path": "main.py", "artifact_paths": ["out.txt"]},
+        {
+            "allowed_tools": ("python.run",),
+            "readable_resources": ("main.py",),
+            "writable_resources": ("out.txt",),
+        },
+    )
+
+    assert result.ok is True, result.safe_summary
+    assert order == ["mint", "write", "register"]
+    assert result.artifact_ids
+    assert workspace.read_bytes("out.txt", max_bytes=1024) == b"payload"
+
+
+def test_a_failed_publication_registers_nothing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    workspace = _workspace(tmp_path)
+    registered: list[Any] = []
+    minted: list[str] = []
+    executor = _Executor(artifacts={"out.txt": b"payload"})
+
+    def boom(_contents, **kwargs):
+        raise WorkspaceError("simulated publish failure")
+
+    monkeypatch.setattr(workspace, "write_bytes_atomic_batch", boom)
+
+    registry = ToolRegistry()
+    register_python_tool(
+        registry,
+        workspace,
+        executor,
+        artifact_minter=lambda **kwargs: (
+            minted.append("called") or default_artifact_id(**kwargs)
+        ),
+        artifact_registrar=lambda artifacts: registered.append(artifacts),
+    )
+    result = ToolBroker(registry).dispatch(
+        OPERATION_ID,
+        "python.run",
+        {"path": "main.py", "artifact_paths": ["out.txt"]},
+        {
+            "allowed_tools": ("python.run",),
+            "readable_resources": ("main.py",),
+            "writable_resources": ("out.txt",),
+        },
+    )
+
+    assert result.ok is False
+    assert result.error_code == "ARTIFACT_REJECTED"
+    assert result.artifact_ids == ()
+    assert minted == ["called"]
+    assert registered == []
+    assert not (tmp_path / "out.txt").exists()
+
+
+@pytest.mark.parametrize("when", ["quota", "staging"])
+def test_stop_during_publication_preparation_changes_no_file_or_registry(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, when: str,
+) -> None:
+    workspace = _workspace(tmp_path)
+    workspace.write_bytes("a.txt", b"old")
+    before = workspace.snapshot(strict=True)
+    token = CancelToken()
+    registered = []
+    if when == "quota":
+        usage_bytes = workspace.usage_bytes
+
+        def cancel_during_scan():
+            token.cancel()
+            return usage_bytes()
+
+        monkeypatch.setattr(workspace, "usage_bytes", cancel_during_scan)
+    else:
+        fdopen = os.fdopen
+
+        def cancel_while_staging(descriptor, mode, *args, **kwargs):
+            if mode == "wb":
+                token.cancel()
+            return fdopen(descriptor, mode, *args, **kwargs)
+
+        monkeypatch.setattr(os, "fdopen", cancel_while_staging)
+
+    result = _publish(
+        workspace, {"a.txt": b"replacement", "b.txt": b"new"},
+        cancellation=token, registrar=registered.append,
+    )
+
+    assert token.is_cancelled()
+    assert not result.ok and result.error_code == "CANCELLED"
+    assert result.artifact_ids == () and registered == []
+    assert workspace.snapshot(strict=True) == before
+
+
+@pytest.mark.parametrize("failure", ["exception", "malformed", "wrong type", "duplicate"])
+def test_invalid_artifact_ids_never_reach_disk_or_registry(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, failure: str,
+) -> None:
+    workspace = _workspace(tmp_path)
+    workspace.write_bytes("a.txt", b"old")
+    before = workspace.snapshot(strict=True)
+    attempted_writes = []
+    registered = []
+
+    def minter(**parts):
+        if failure == "duplicate":
+            return default_artifact_id(path="same", sha256="same", size=0)
+        if parts["path"] == "b.txt":
+            if failure == "exception":
+                raise RuntimeError("The identity service is unavailable.")
+            return 123 if failure == "wrong type" else "not_an_artifact_id"
+        return default_artifact_id(**parts)
+
+    monkeypatch.setattr(workspace, "write_bytes_atomic_batch", lambda *args, **kwargs: attempted_writes.append(args))
+    result = _publish(
+        workspace, {"a.txt": b"replacement", "b.txt": b"new"},
+        minter=minter, registrar=registered.append,
+    )
+
+    assert not result.ok and result.error_code == "ARTIFACT_ID_INVALID"
+    assert result.artifact_ids == () and attempted_writes == registered == []
+    assert workspace.snapshot(strict=True) == before
+
+
+@pytest.mark.parametrize("compensation", ["confirmed", "missing", "failed"])
+def test_partial_registration_failure_restores_files_and_reports_registry_state(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture, compensation: str,
+) -> None:
+    workspace = _workspace(tmp_path)
+    workspace.write_bytes("a.txt", b"old")
+    before = workspace.snapshot(strict=True)
+    records = {"a.txt": "previous-a", "unrelated.txt": "previous-unrelated"}
+    original_records = records.copy()
+    attempted = []
+
+    def register(artifacts):
+        assert {artifact.path for artifact in artifacts} == {"a.txt", "b.txt"}
+        assert workspace.read_bytes("a.txt") == b"replacement"
+        assert workspace.read_bytes("b.txt") == b"new"
+        attempted.extend(artifact.artifact_id for artifact in artifacts)
+        for artifact in artifacts:
+            if artifact.path == "a.txt":
+                records[artifact.path] = artifact.artifact_id
+        raise RuntimeError("The registry failed after its first update.")
+
+    def rollback(artifacts):
+        assert tuple(artifact.artifact_id for artifact in artifacts) == tuple(attempted)
+        if compensation == "failed":
+            raise RuntimeError("Cannot undo the partial update.")
+        records["a.txt"] = original_records["a.txt"]
+
+    result = _publish(
+        workspace, {"a.txt": b"replacement", "b.txt": b"new"},
+        registrar=register, rollback=None if compensation == "missing" else rollback,
+    )
+
+    assert len(attempted) == 2
+    assert not result.ok and result.artifact_ids == ()
+    assert workspace.snapshot(strict=True) == before
+    if compensation == "confirmed":
+        assert result.error_code == "ARTIFACT_REGISTRATION_FAILED"
+        assert records == original_records
+    else:
+        assert result.error_code == "ARTIFACT_REGISTRATION_UNCERTAIN"
+        assert records["a.txt"] != original_records["a.txt"]
+        assert "a.txt" in result.safe_summary and "b.txt" in result.safe_summary
+        evidence = next(record for record in caplog.records if hasattr(record, "candidate_artifact_ids"))
+        assert evidence.candidate_artifact_ids == tuple(attempted)
+        assert evidence.artifact_paths == ("a.txt", "b.txt")
+    assert records["unrelated.txt"] == original_records["unrelated.txt"]
+
+
+def test_failed_file_restore_retains_the_backup_and_reports_uncertainty(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    workspace = _workspace(tmp_path)
+    workspace.write_bytes("a.txt", b"old")
+    replace = os.replace
+
+    def refuse_backup_restore(src, dst):
+        if Path(src).suffix == ".bak" and Path(dst).name == "a.txt":
+            raise OSError("Cannot restore the original file.")
+        replace(src, dst)
+
+    def reject(_artifacts):
+        raise RuntimeError("Registry unavailable.")
+
+    monkeypatch.setattr(os, "replace", refuse_backup_restore)
+    result = _publish(workspace, {"a.txt": b"replacement", "b.txt": b"new"}, registrar=reject)
+
+    assert not result.ok and result.error_code == "ARTIFACT_ROLLBACK_FAILED"
+    assert result.artifact_ids == ()
+    assert not (tmp_path / "b.txt").exists()
+    assert [path.read_bytes() for path in tmp_path.glob(".a.txt.*.bak")] == [b"old"]
+
+
+def test_a_cancelled_publication_registers_nothing(tmp_path: Path) -> None:
+    """CANCELLED, no file, and — the point — no registry entry."""
+
+    workspace = _workspace(tmp_path)
+    token = CancelToken()
+    registered: list[Any] = []
+    minted: list[str] = []
+
+    class CancelDuringRun(_Executor):
+        def run(self, request, *, cancellation=None):
+            token.cancel()
+            return super().run(request, cancellation=cancellation)
+
+    executor = CancelDuringRun(artifacts={"out.txt": b"payload"})
+    registry = ToolRegistry()
+    register_python_tool(
+        registry,
+        workspace,
+        executor,
+        artifact_minter=lambda **kwargs: (
+            minted.append("called") or default_artifact_id(**kwargs)
+        ),
+        artifact_registrar=lambda artifacts: registered.append(artifacts),
+    )
+    result = ToolBroker(registry).dispatch(
+        OPERATION_ID,
+        "python.run",
+        {"path": "main.py", "artifact_paths": ["out.txt"]},
+        {
+            "allowed_tools": ("python.run",),
+            "readable_resources": ("main.py",),
+            "writable_resources": ("out.txt",),
+        },
+        cancellation=token,
+    )
+
+    assert result.ok is False
+    assert result.error_code == "CANCELLED"
+    assert result.artifact_ids == ()
+    assert minted == []
+    assert registered == []
+    assert not (tmp_path / "out.txt").exists()
+
+
+def test_a_timed_out_job_with_unconfirmed_cleanup_is_not_an_ordinary_timeout(
+    tmp_path: Path,
+) -> None:
+    """A possible orphan outranks the timeout code, but stays a timeout."""
+
+    workspace = _workspace(tmp_path)
+
+    class TimeoutWithoutCleanup(_Executor):
+        def run(self, request, *, cancellation=None):
+            return SandboxRunResult(
+                ok=False,
+                exit_code=None,
+                stdout="",
+                stderr="",
+                timed_out=True,
+                duration_ms=1,
+                error_code="SANDBOX_TIMEOUT",
+                cleanup_ok=False,
+            )
+
+    registry = ToolRegistry()
+    register_python_tool(registry, workspace, TimeoutWithoutCleanup())
+    result = ToolBroker(registry).dispatch(
+        OPERATION_ID,
+        "python.run",
+        {"path": "main.py"},
+        {"allowed_tools": ("python.run",), "readable_resources": ("main.py",)},
+    )
+
+    assert result.ok is False
+    assert result.error_code == "SANDBOX_CLEANUP_FAILED"
+    assert result.timed_out is True
+
+
+def test_the_commit_refuses_on_its_own_after_a_stop(tmp_path: Path) -> None:
+    """The decisive check must live in the commit, not only in the broker.
+
+    Driving the handler directly bypasses the broker's fence, so this pins the
+    second line of defence: whatever calls ``commit`` must still observe the
+    stop immediately before the write. Without it a caller that publishes
+    outside the broker would write bytes and register them after a cancel.
+    """
+
+    from macp.sandbox.cancel import cancellation_scope
+    from macp.tools.broker import PublicationCandidate
+
+    workspace = _workspace(tmp_path)
+    token = CancelToken()
+    registered: list[Any] = []
+    minted: list[str] = []
+    registry = ToolRegistry()
+    register_python_tool(
+        registry,
+        workspace,
+        _Executor(artifacts={"out.txt": b"payload"}),
+        artifact_minter=lambda **kwargs: (
+            minted.append("called") or default_artifact_id(**kwargs)
+        ),
+        artifact_registrar=lambda artifacts: registered.append(artifacts),
+    )
+    handler = registry.get_handler("python.run")
+
+    with cancellation_scope(token):
+        candidate = handler(path="main.py", artifact_paths=["out.txt"])
+        assert isinstance(candidate, PublicationCandidate)
+        token.cancel()
+        committed = candidate.commit()
+
+    assert committed.ok is False
+    assert committed.error_code == "CANCELLED"
+    assert minted == []
+    assert registered == []
+    assert not (tmp_path / "out.txt").exists()

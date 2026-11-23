@@ -34,7 +34,7 @@ def _run(executor: DockerExecutor, script: str, *, seconds: float):
 
 def test_a_sleeping_job_is_killed_and_reported(
     sandbox_executor: DockerExecutor,
-    labelled_containers: Callable[[], list[str]],
+    labelled_containers: Callable[[], set[str]],
 ) -> None:
     before = labelled_containers()
     started = time.monotonic()
@@ -48,7 +48,7 @@ def test_a_sleeping_job_is_killed_and_reported(
     assert result.cancelled is False
     # The kill happens on the daemon; the call must not wait out the sleep.
     assert elapsed < 20.0
-    assert len(labelled_containers()) <= len(before)
+    assert labelled_containers() == before
 
 
 def test_partial_output_survives_the_kill(sandbox_executor: DockerExecutor) -> None:
@@ -69,7 +69,7 @@ def test_partial_output_survives_the_kill(sandbox_executor: DockerExecutor) -> N
 
 def test_a_forked_child_does_not_survive_the_timeout(
     sandbox_executor: DockerExecutor,
-    labelled_containers: Callable[[], list[str]],
+    labelled_containers: Callable[[], set[str]],
 ) -> None:
     """Killing only the client would leave the child running.
 
@@ -91,7 +91,7 @@ def test_a_forked_child_does_not_survive_the_timeout(
     result = _run(sandbox_executor, script, seconds=1.5)
 
     assert result.timed_out is True
-    assert len(labelled_containers()) <= len(before)
+    assert labelled_containers() == before
 
 
 def test_a_timed_out_job_publishes_no_artifact(

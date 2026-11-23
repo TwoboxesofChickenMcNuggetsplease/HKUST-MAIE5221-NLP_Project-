@@ -373,18 +373,42 @@ workspace is still refused unless the grant names it.
   test file is not in the container — that failure mode is pinned by
   `test_python_inputs.py`.
 
-Artifact ids are produced by a minter, not by the tool:
+Artifact identity and artifact registration are two different steps, and both
+happen *after* the publication is authorised:
 
 ```python
-register_python_tool(registry, workspace, executor, artifact_minter=my_registry.mint)
-# signature: (*, path: str, sha256: str, size: int) -> str
+register_python_tool(
+    registry, workspace, executor,
+    artifact_minter=my_registry.mint,        # pure: (*, path, sha256, size) -> str
+    artifact_registrar=my_registry.record,   # side effect: (tuple[MintedArtifact, ...]) -> None
+)
 ```
 
+`artifact_minter` **must be pure**. It runs inside the commit, after the bytes
+are on disk, so its result is an identity for published content — never
+evidence that anything was published. A host with a registry passes
+`artifact_registrar`; it is called once, in the same commit, and therefore can
+never record an artifact for a call that returned `CANCELLED` or failed to
+publish.
+
 The default (`default_artifact_id`) is deterministic and satisfies A's
-`ArtifactId` grammar (`artifact_` plus a UUID4-shaped hex string). A host that
-keeps an artifact registry passes its own minter so the id returned to the
-caller is the id it registered; the tool never invents a second identity for
-the same bytes.
+`ArtifactId` grammar (`artifact_` plus a UUID4-shaped hex string). If the
+registrar raises, the caller gets `ARTIFACT_REGISTRATION_FAILED`: the bytes are
+published but unregistered, and must be discarded by path.
+
+`artifact.read` and `note.read` take an optional host resolver:
+
+```python
+register_protected_resource_tools(
+    registry, artifacts=..., notes=...,
+    artifact_resource=lambda artifact_id: my_registry.resource_for(artifact_id),
+)
+```
+
+A typed `Grant` lists `ResourceId` values; the tool takes an `ArtifactId`. The
+resolver is the only bridge between them. Without it the grant is denied (and
+correctly so); a resolver that raises or returns a non-string is a denial, never
+a fallback to the raw id.
 
 ### 6.2 What cancellation means at this boundary
 

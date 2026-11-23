@@ -98,16 +98,18 @@ def test_an_absolute_path_is_refused(tmp_path: Path) -> None:
     assert result.error_code == "PATH_REJECTED"
 
 
-def test_a_symlink_out_of_the_workspace_is_refused(
-    tmp_path: Path, request: pytest.FixtureRequest
-) -> None:
+def test_a_symlink_out_of_the_workspace_is_refused(tmp_path: Path) -> None:
     workspace = _workspace(tmp_path)
     outside = tmp_path / "outside.txt"
     outside.write_text(_SECRET, encoding="utf-8")
     try:
         (workspace.root / "link.txt").symlink_to(outside)
-    except (OSError, NotImplementedError):  # pragma: no cover - platform dependent
-        request.node.add_marker(pytest.mark.skip(reason="symlinks unavailable"))
+    except (OSError, NotImplementedError) as exc:  # platform dependent
+        # Windows without Developer Mode returns WinError 1314 here. Adding a
+        # marker to a running test does not stop it, so the assertions below
+        # would run against a link that was never created and report a
+        # misleading WORKSPACE_ERROR. Skip the case outright.
+        pytest.skip(f"symlinks unavailable: {exc}")
     broker = _file_broker(workspace)
 
     result = broker.dispatch(
@@ -125,7 +127,7 @@ def test_a_symlink_out_of_the_workspace_is_refused(
 def test_a_script_path_outside_the_workspace_never_reaches_docker(
     tmp_path: Path,
     sandbox_executor: DockerExecutor,
-    labelled_containers: Callable[[], list[str]],
+    labelled_containers: Callable[[], set[str]],
 ) -> None:
     workspace = _workspace(tmp_path)
     workspace.write_bytes("main.py", b"print(1)\n")
@@ -143,7 +145,7 @@ def test_a_script_path_outside_the_workspace_never_reaches_docker(
 
     assert result.ok is False
     assert result.error_code in {"PATH_REJECTED", "UNAUTHORIZED"}
-    assert len(labelled_containers()) == len(before)
+    assert labelled_containers() == before
 
 
 def test_the_container_cannot_see_the_host_workspace_parent(
@@ -229,10 +231,11 @@ class _UnusableExecutor:
 
 def _inspect(name: str) -> dict:
     completed = subprocess.run(
-        ["docker", "inspect", name],
+        ["docker", "inspect", "--type", "container", name],
         capture_output=True,
         text=True,
         check=False,
+        timeout=30,
     )
     assert completed.returncode == 0, completed.stderr
     return json.loads(completed.stdout)[0]
@@ -240,7 +243,7 @@ def _inspect(name: str) -> dict:
 
 def test_the_running_container_matches_the_declared_policy(
     sandbox_executor: DockerExecutor,
-    labelled_containers: Callable[[], list[str]],
+    labelled_containers: Callable[[], set[str]],
 ) -> None:
     """Inspect the live container instead of trusting the argv we passed.
 
@@ -261,21 +264,20 @@ def test_the_running_container_matches_the_declared_policy(
             cancellation=token,
         )
 
+    before = labelled_containers()
     worker = threading.Thread(target=run, daemon=True)
     worker.start()
 
-    name: str | None = None
-    deadline = time.monotonic() + 30
-    while time.monotonic() < deadline:
-        running = labelled_containers()
-        if running:
-            name = running[0]
-            break
-        time.sleep(0.2)
-    assert name is not None, "the job never created a container"
-
     try:
-        info = _inspect(name)
+        deadline = time.monotonic() + 30
+        while time.monotonic() < deadline:
+            created = labelled_containers() - before
+            if created:
+                break
+            time.sleep(0.2)
+        assert len(created) == 1, "expected exactly one new sandbox container"
+        container_id, = created
+        info = _inspect(container_id)
         host = info["HostConfig"]
         assert host["ReadonlyRootfs"] is True
         assert host["NetworkMode"] == "none"
@@ -295,9 +297,11 @@ def test_the_running_container_matches_the_declared_policy(
         token.cancel()
         worker.join(60)
 
+    assert not worker.is_alive()
     result = holder["result"]
     assert getattr(result, "cancelled", False) is True
-    assert labelled_containers() == []
+    assert getattr(result, "cleanup_ok", False) is True
+    assert labelled_containers() == before
 
 
 def test_another_agents_workspace_is_not_reachable(tmp_path: Path) -> None:
