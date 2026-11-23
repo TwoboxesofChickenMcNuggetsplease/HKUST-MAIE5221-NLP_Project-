@@ -45,10 +45,11 @@ filename under an existing non-linked directory; errors never replace an
 existing report. A non-claimant's authorized summary omits root accounting.
 Budget caps are distinct from actual usage. The report counts persisted model
 request attempts once for the bound Run, even after a restart leaves a start or
-resume receipt uncertain. It also counts recorded tool dispatches. These counts
-do not prove every external effect completed. Pending/uncertain dispatches keep
-the total request count unknown; missing token/cost measurements stay `null`
-(Markdown: `unknown`).
+resume receipt uncertain. A legacy usage row is excluded when its matching Coder
+or Reviewer receipt records zero attempts. The report also counts recorded tool
+dispatches. These counts do not prove every external effect completed. Pending
+or uncertain dispatches keep the total request count unknown; missing token or
+cost measurements stay `null` (Markdown: `unknown`).
 
 ## Deliver exactly what was checked
 

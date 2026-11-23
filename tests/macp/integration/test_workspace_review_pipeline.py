@@ -223,6 +223,74 @@ def test_human_revision_during_reviewer_keeps_charge_and_discards_proposal(
         )
 
 
+def test_export_excludes_a_legacy_zero_attempt_reviewer_row_after_restart(
+    tmp_path, week02_no_network, monkeypatch
+):
+    from macp.adapters.fake import FakeProvider
+    from macp.contracts.domain import Usage
+    from macp.runtime.engine import stable_id
+    from macp.workspace import review_pipeline
+    from macp.workspace.models import StartWorkItem, utc_now
+
+    class UnavailableReviewer(FakeProvider):
+        async def async_generate(self, *args, **kwargs):
+            raise RuntimeError("The Reviewer adapter was unavailable before sending.")
+
+    sandbox = BoundaryDouble()
+
+    def open_host():
+        return fixture_host._FixtureWorkspaceService(
+            tmp_path / "db",
+            tmp_path / "execution",
+            sandbox,
+            CheckOrigin(backend="test_double"),
+            review_mode="accept",
+        )
+
+    with open_host() as service:
+        owner = service.setup.members[0]
+        token = service.setup.tokens[owner.user_id]
+        _, start, binding = submit(service, token, model_budget=7)
+        work_id = start["work_item_id"]
+        command, first = service.workspace.begin_start(
+            owner, StartWorkItem.model_validate(start)
+        )
+        assert first
+        with monkeypatch.context() as hooks:
+            hooks.setattr(review_pipeline, "FakeProvider", UnavailableReviewer)
+            outcome = service._start_workflow(work_id)
+        assert (outcome.state, outcome.model_requests) == ("uncertain", 6)
+        assert service.workspace.start_command(command.command_id).state == "dispatched"
+        _, reviewer = service.workspace.stage_bindings(work_id)
+        assert reviewer.stage == "reviewer"
+        turn = service.workspace.review_turn_for(reviewer.attempt_id)
+        assert turn.model_request.request_attempts == 0
+        req = turn.identity
+        # Earlier hosts wrote a usage row even when this receipt recorded no send.
+        with service.runtime.transaction() as tx:
+            hold = tx.get_reservation(req.budget_reservation_id)
+            tx.record_usage(
+                Usage(
+                    usage_id=stable_id("usage", req.request_id),
+                    **req.model_dump(exclude={"budget_reservation_id"}),
+                    request_attempt_index=0,
+                    reservation_id=req.budget_reservation_id,
+                    provider="fake",
+                    model=turn.model_request.model,
+                    started_at=hold.created_at,
+                    finished_at=utc_now(),
+                    error_code=turn.error_code,
+                )
+            )
+
+    with open_host() as restored:
+        report = restored.request(token, "GET", f"/v1/export?work_item_id={work_id}")
+        assert report["data"]["summary"]["run_id"] == binding["run_id"]
+        assert report["data"]["metrics"]["observed_model_requests"] == 6
+        assert report["data"]["metrics"]["reported_model_requests"] is None
+        assert len(sandbox.calls) == 1
+
+
 @pytest.mark.parametrize(
     ("mode", "cap", "spent"), [("accept", 6, 6), ("request_changes", 7, 7)]
 )

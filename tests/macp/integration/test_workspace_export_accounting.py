@@ -2,8 +2,13 @@
 
 import sqlite3
 from contextlib import closing
+from datetime import UTC, datetime, timedelta
+
+import pytest
 
 from macp.adapters.fake import FakeProvider
+from macp.contracts.domain import Usage
+from macp.runtime.engine import stable_id
 from macp.workspace.models import StartWorkItem
 from macp.workspace.service import WorkspaceService
 from tests.macp.integration import test_workspace_service as api
@@ -11,6 +16,30 @@ from tests.macp.integration import test_workspace_service as api
 
 def _report(host, token, work_item_id):
     return host.request(token, "GET", f"/v1/export?work_item_id={work_item_id}")["data"]
+
+
+def _record_legacy_usage(host, record):
+    # The earlier writer recorded unavailable usage for any request record,
+    # even if the adapter reported zero outbound attempts.
+    identity = record.identity
+    finished = datetime.now(UTC)
+    duration_ms = int(record.elapsed_ms)
+    with host.runtime.transaction() as tx:
+        tx.record_usage(
+            Usage(
+                usage_id=stable_id("usage", identity.request_id),
+                **identity.model_dump(exclude={"budget_reservation_id"}),
+                request_attempt_index=0,
+                reservation_id=identity.budget_reservation_id,
+                provider="fake",
+                model=record.model,
+                started_at=finished - timedelta(milliseconds=duration_ms),
+                finished_at=finished,
+                duration_ms=duration_ms,
+                usage_source="unavailable",
+                error_code=record.error_code,
+            )
+        )
 
 
 def test_export_counts_durable_requests_by_run_after_restart(tmp_path, monkeypatch):
@@ -25,14 +54,30 @@ def test_export_counts_durable_requests_by_run_after_restart(tmp_path, monkeypat
         )
         assert first
 
-        # Stop at the gap between the durable model usage and finish_start().
-        turn = host.bridge.dispatch_fake(item_id)
-        assert turn.request_record.request_attempts == 1
+        # Stop after the durable usage, before even the host turn receipt commits.
+        attempted = []
+
+        def interrupt_before_receipt(_work_id, receipt, **_kwargs):
+            assert receipt.model_request.request_attempts == 1
+            attempted.append(receipt.identity.request_id)
+            raise RuntimeError("Simulated interruption before the Coder receipt.")
+
+        with monkeypatch.context() as crash:
+            crash.setattr(
+                host.workspace, "remember_coder_receipt", interrupt_before_receipt
+            )
+            with pytest.raises(RuntimeError, match="before the Coder receipt"):
+                host.bridge.dispatch_fake(item_id)
+
+        (request_id,) = attempted
+        assert not host.workspace.coder_receipts(
+            item_id, admission["binding"]["attempt_id"]
+        )
         assert host.workspace.start_command(command.command_id).state == "dispatched"
         with closing(sqlite3.connect(database)) as db:
             assert db.execute(
                 "SELECT request_id FROM usage WHERE run_id=?", (run_id,)
-            ).fetchall() == [(turn.identity.request_id,)]
+            ).fetchall() == [(request_id,)]
 
         other_source = api.post_message(host, idempotency_key="second-source")
         other = api.api_action(
@@ -100,3 +145,51 @@ def test_export_does_not_count_a_turn_that_failed_before_dispatch(
         metrics = _report(host, api.token_for(host), item_id)["metrics"]
         assert metrics["observed_model_requests"] == 0
         assert metrics["reported_model_requests"] == 0
+
+
+@pytest.mark.parametrize("attempts", [0, 1], ids=["before-send", "after-send"])
+def test_export_distinguishes_legacy_zero_attempt_usage_after_restart(
+    tmp_path, monkeypatch, attempts
+):
+    generate = FakeProvider.async_generate
+
+    async def unavailable(provider, *args, **kwargs):
+        if attempts:
+            await generate(provider, *args, **kwargs)
+        raise RuntimeError("The adapter became unavailable.")
+
+    database = tmp_path / "legacy-provider-error.sqlite3"
+    monkeypatch.setattr(FakeProvider, "async_generate", unavailable)
+    with WorkspaceService(database) as host:
+        item, _, admission = api.claim_item(host)
+        owner = api.token_for(host)
+        item_id, run_id = item["work_item_id"], admission["binding"]["run_id"]
+        payload = api.start_request(item)
+        command, first = host.workspace.begin_start(
+            host.setup.members[0], StartWorkItem.model_validate(payload)
+        )
+        assert first
+
+        turn = host.bridge.dispatch_fake(item_id)
+        record, identity = turn.request_record, turn.identity
+        (receipt,) = host.workspace.coder_receipts(item_id, identity.attempt_id)
+        assert receipt.model_request == record and record.request_attempts == attempts
+        assert turn.error_code == record.error_code == record.status == "provider_error"
+        if not attempts:
+            _record_legacy_usage(host, record)
+        # Simulate the interruption before the start receipt can be finalized.
+        assert host.workspace.start_command(command.command_id).state == "dispatched"
+
+    with WorkspaceService(database) as host:
+        replay = api.api_action(host, "/v1/start", payload, token=owner)["command"]
+        assert replay["state"] == "uncertain" and replay["model_requests"] is None
+        metrics = _report(host, owner, item_id)["metrics"]
+        assert metrics["observed_model_requests"] == attempts
+        assert metrics["reported_model_requests"] is None
+        with closing(sqlite3.connect(database)) as db:
+            assert db.execute(
+                "SELECT request_id, request_attempt_index, "
+                "json_extract(data, '$.error_code'), json_extract(data, '$.usage_source') "
+                "FROM usage WHERE run_id=?",
+                (run_id,),
+            ).fetchall() == [(identity.request_id, 0, "provider_error", "unavailable")]

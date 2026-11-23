@@ -499,16 +499,33 @@ class ReviewControlMixin:
             raise WorkspaceAuthorizationError(
                 "Run accounting is available only to its claimant."
             )
-        # Usage has one row per (request_id, request_attempt_index). Commands
-        # report on those same attempts, so adding their counts would repeat them.
-        observed = self._connection.execute(
-            "SELECT COUNT(*) FROM usage WHERE run_id = ("
-            "SELECT run_id FROM collab_bindings WHERE work_item_id = ?)",
-            (work_item_id,),
-        ).fetchone()[0]
+        has_resume = self.has_resume_schema()
+        receipt_tables = []
+        if has_resume:
+            receipt_tables.append("collab_coder_turn_inputs")
+        if self._has_stage_schema():
+            receipt_tables.append("collab_review_turn_receipts")
+
+        # Older writers could leave a usage row even when the adapter never
+        # sent a request. Only a matching zero-attempt receipt disqualifies it;
+        # usage can commit before the turn receipt, and sent requests can fail.
+        query = """SELECT COUNT(*) FROM usage
+                   JOIN collab_bindings USING (run_id)
+                   WHERE collab_bindings.work_item_id = ?"""
+        for table in receipt_tables:
+            query += f""" AND NOT EXISTS (
+                SELECT 1 FROM {table} AS receipt
+                WHERE receipt.request_id = usage.request_id
+                  AND receipt.attempt_id = usage.attempt_id
+                  AND json_extract(receipt.data, '$.identity.run_id') = usage.run_id
+                  AND json_extract(receipt.data, '$.model_request.request_attempts') = 0
+            )"""
+        observed = self._connection.execute(query, (work_item_id,)).fetchone()[0]
+
+        # Command totals are separate; adding them would count the same requests twice.
         start = self.start_for_item(work_item_id)
         commands = [] if start is None else [start]
-        if self.has_resume_schema():
+        if has_resume:
             commands.extend(
                 ResumeCommand.model_validate_json(row[0])
                 for row in self._connection.execute(
