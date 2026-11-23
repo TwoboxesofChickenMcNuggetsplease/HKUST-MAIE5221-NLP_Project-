@@ -269,8 +269,8 @@ class ExportVerifier:
             or graph.root_session.state != "waiting"
             or graph.attempt.state != "running"
             or graph.root_attempt.state != "running"
-            or graph.attempt.lease_owner != self.controller.host_id
-            or graph.root_attempt.lease_owner != self.controller.host_id
+            or graph.attempt.lease_owner != self.controller.execution_host(graph.run.run_id)
+            or graph.root_attempt.lease_owner != self.controller.execution_host(graph.run.run_id)
             or graph.attempt.lease_expires_at <= now
             or graph.root_attempt.lease_expires_at <= now
             or graph.task.current_generation != graph.attempt.generation
@@ -312,14 +312,14 @@ class ExportVerifier:
             current.payload != request
             or current.dispatch_id != item.dispatch_id
             or current.event_id != item.event_id
-            or current.destination_id != self.controller.host_id
+            or current.destination_id != self.controller.execution_host(graph.run.run_id)
             or current.originating_attempt_id != graph.attempt.attempt_id
             or current.generation != graph.attempt.generation
             or current.state not in {"claimed", "delivered"}
             or (
                 current.state == "claimed"
                 and (
-                    current.claim_owner != self.controller.host_id
+                    current.claim_owner != self.controller.execution_host(graph.run.run_id)
                     or current.claim_expires_at <= now
                 )
             )
@@ -364,7 +364,7 @@ class ExportVerifier:
         record = ExportRecord(
             **evidence.model_dump(mode="python"),
             config_version=self.config.config_version,
-            registered_by=self.controller.host_id,
+            registered_by=self.controller.execution_host(graph.run.run_id),
             registered_at=datetime.now(UTC),
         )
         event = DomainEvent(
@@ -374,7 +374,7 @@ class ExportVerifier:
             attempt_id=evidence.fence.attempt_id,
             generation=evidence.fence.generation,
             aggregate_revision=task_revision,
-            sequence=500_000_000 + evidence.identity.turn_index,
+            sequence=500_000_000 + graph.sequence_offset + evidence.identity.turn_index,
             event_type="executor_export_registered",
             created_at=record.registered_at,
             safe_summary="Verified export metadata registered; no acceptance inferred.",
@@ -469,7 +469,7 @@ def committed_exports(
                 or record.job_id != operation.job_id
                 or record.registered_by != message.sender_id
                 or record.registered_at != message.created_at
-                or message.channel_sequence != 500_000_000 + record.identity.turn_index
+                or message.channel_sequence != 500_000_000 + graph.sequence_offset + record.identity.turn_index
                 or record.run_id != graph.run.run_id
                 or record.session_id != graph.session.session_id
                 or record.grant_id != graph.grant.grant_id

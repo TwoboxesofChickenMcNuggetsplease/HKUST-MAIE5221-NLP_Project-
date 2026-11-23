@@ -1,0 +1,346 @@
+{
+  "schema": "week-03-member-a-traces/1",
+  "scope": "Selected historical acceptance traces for Member A. These are not a live-model evaluation, paired pilot or release gate tally.",
+  "provenance": {
+    "junit": "Original report basename, byte SHA-256, testcase classname/name, pass status and typed JUnit properties. The case names are from those reports, even if later parameter labels changed.",
+    "root_readback": "Additional fields from the retained control database for the same work item and optional JUnit run ID, not native JUnit properties. Each sample had one run, one root, depth-one children and all reservations on that root ledger. The wall deadline belongs to that run, not to a fresh child or rework round.",
+    "durations": "pytest_wall_seconds is per test case. check_duration_ms is only the final independent root check. cleanup_seconds is the measured public cancellation interval in the real Docker case.",
+    "reproduction": "Re-running checks can verify the invariants but generates new IDs, durations and JUnit hashes."
+  },
+  "usage": {
+    "actuals_for_all_samples": {"input_tokens": null, "output_tokens": null, "total_tokens": null, "actual_cost": null, "currency": null},
+    "meaning": "All existing request usage rows explicitly reported unavailable actuals. If no row existed, usage_source is not_recorded. Neither implies zero tokens or zero cost. max_tokens and max_model_calls are ceilings; model_requests counts scripted calls, not live requests."
+  },
+  "real_fixture": {
+    "id": "inclusive-sum",
+    "image_id": "sha256:2e46f2e0f1e74d8bf85b1dbb11b55ba00a0656556f8ed736ca281eccd98583f5",
+    "file_sha256": {
+      "tests/data/repair_fixtures/manifest.json": "72eca3ef433c6594e48732a525c61af5a3479e48d06df9de15e3333fc85b731f",
+      "tests/data/repair_fixtures/inclusive-sum/initial/calculator.py": "48a4d15b1fddd2409c6dc9f1ad1d021d7965397248ef39b2f6ef41facf760c35",
+      "tests/data/repair_fixtures/inclusive-sum/public_tests/test_calculator.py": "e69bbbf478e4033256cca0a61f33813488659ee2eb2310d6d42f9dd1e08f3efc",
+      "tests/data/workspace/coder_inclusive_sum.json": "6848d1159c1702505c001fd3bcd9c206e08982c24d6125de55b3718c5ea42c03"
+    },
+    "applicability": "Only the four cases that record this Docker image used the real fixture executor. The public cancellation case used the original public tests and a scripted candidate modified to pause; its candidate is not a delivery candidate. The recovery/race/simulated cancellation group does not attest these fixture pins."
+  },
+  "reports": [
+    {
+      "junit_file": "week03-a-d-recovery.xml",
+      "sha256": "0ce5e1e321a8676010e2df0d5892847fabedfe5b5720ac906241b66a7ceb16e7",
+      "execution": "Process crash and reopen, receipt race, and public HTTP cancellation with a simulated worker; no real Docker.",
+      "samples": [
+        {
+          "classname": "tests.macp.integration.test_d_workspace_recovery",
+          "name": "test_process_exit_recovers_same_work_without_replay[after_claim]",
+          "junit_status": "passed",
+          "pytest_wall_seconds": 4.23,
+          "junit_properties": {
+            "run_id": "run_964104eb7b6a474b97dad77d3ebf853d",
+            "work_item_id": "workitem_b6169ae24af84e1c8cb9b3370dd4225d",
+            "attempt_id": "attempt_6b9eb37c45a24662a64094ddba622152",
+            "claim_revision": 1,
+            "input_revision": 1,
+            "intake_key": "intake_3d9ab7d563ca479eb439f5d7ca5aea15",
+            "recovered_outcome": "queued",
+            "event_counts": [4, 5, 5],
+            "board_revisions": [3, 4, 4]
+          },
+          "root_readback": {
+            "run_id": "run_964104eb7b6a474b97dad77d3ebf853d",
+            "root_task_id": "task_a4f31da0422942868a64c0b552ae90f4",
+            "root_ledger_id": "ledger_6de33a24fdac4c5aba4c6a84894cc381",
+            "wall_deadline_at": "2026-11-23T04:44:12.741941Z",
+            "budget_limits": {"max_model_calls": 6, "max_tokens": 8192},
+            "root_tasks": 1,
+            "direct_child_tasks": 1,
+            "reservations_on_root_ledger": 1,
+            "usage_rows": 0,
+            "usage_source": "not_recorded",
+            "work_item": {"execution_outcome": "queued", "delivery_state": "in_progress", "delivery_accepted": false, "cleanup_status": "not_required"}
+          }
+        },
+        {
+          "classname": "tests.macp.integration.test_d_workspace_recovery",
+          "name": "test_process_exit_recovers_same_work_without_replay[after_intake]",
+          "junit_status": "passed",
+          "pytest_wall_seconds": 4.505,
+          "junit_properties": {
+            "run_id": "run_455e79309ade4f38b8b1018f414dd12b",
+            "work_item_id": "workitem_22c1fe1851bb4148b172c169e5c6e821",
+            "attempt_id": "attempt_462e8df621934da2a44c36d4760f341c",
+            "claim_revision": 1,
+            "input_revision": 1,
+            "intake_key": "intake_0bd5798ecf394103adddfd0011c6867a",
+            "recovered_outcome": "queued",
+            "event_counts": [4, 5, 5],
+            "board_revisions": [3, 4, 4]
+          },
+          "root_readback": {
+            "run_id": "run_455e79309ade4f38b8b1018f414dd12b",
+            "root_task_id": "task_6112377666aa418e887c22d8c4a9028c",
+            "root_ledger_id": "ledger_e54ef8d9a9b94418943900eef771717f",
+            "wall_deadline_at": "2026-11-23T04:44:17.227294Z",
+            "budget_limits": {"max_model_calls": 6, "max_tokens": 8192},
+            "root_tasks": 1,
+            "direct_child_tasks": 1,
+            "reservations_on_root_ledger": 1,
+            "usage_rows": 0,
+            "usage_source": "not_recorded",
+            "work_item": {"execution_outcome": "queued", "delivery_state": "in_progress", "delivery_accepted": false, "cleanup_status": "not_required"}
+          }
+        },
+        {
+          "classname": "tests.macp.integration.test_d_workspace_recovery",
+          "name": "test_process_exit_recovers_same_work_without_replay[before_projection]",
+          "junit_status": "passed",
+          "pytest_wall_seconds": 5.886,
+          "junit_properties": {
+            "run_id": "run_6d368bccf51d4234a65a44633ae9a5f6",
+            "work_item_id": "workitem_e8dd99a1e93e42dcbe7800b404eb5f99",
+            "attempt_id": "attempt_0388f2dd51d84c8a8b1c1037aca595b2",
+            "claim_revision": 1,
+            "input_revision": 1,
+            "intake_key": "intake_b3fc36271528468e8214b34d6445b925",
+            "recovered_outcome": "failed",
+            "event_counts": [8, 8, 8],
+            "board_revisions": [7, 7, 7]
+          },
+          "root_readback": {
+            "run_id": "run_6d368bccf51d4234a65a44633ae9a5f6",
+            "root_task_id": "task_d533c82705544f28a4cb77dffb648d63",
+            "root_ledger_id": "ledger_1a5b013a58f746ba8e8c07cb00aed915",
+            "wall_deadline_at": "2026-11-23T04:44:22.939968Z",
+            "budget_limits": {"max_model_calls": 6, "max_tokens": 8192},
+            "root_tasks": 1,
+            "direct_child_tasks": 1,
+            "reservations_on_root_ledger": 2,
+            "usage_rows": 1,
+            "usage_source": "unavailable",
+            "work_item": {"execution_outcome": "failed", "delivery_state": "in_progress", "delivery_accepted": false, "cleanup_status": "not_required"}
+          }
+        },
+        {
+          "classname": "tests.macp.integration.test_d_workspace_recovery",
+          "name": "test_competing_consumers_publish_one_durable_coder_handoff_and_result",
+          "junit_status": "passed",
+          "pytest_wall_seconds": 0.667,
+          "junit_properties": {
+            "work_item_id": "workitem_0cda1cfca3c74629a4b3b53f50f2533c",
+            "run_id": "run_f41a2cd0d6ae4883bbefc29bbea1585e",
+            "handoff_id": "handoff_f4a17898b5234754a0121d500510d5b9",
+            "report_operation_id": "operation_e7d13eb404ec431c3399fe695c7ffcf1a774fcb9c590a3a5a018d1a391bf3e0f"
+          },
+          "root_readback": {
+            "run_id": "run_f41a2cd0d6ae4883bbefc29bbea1585e",
+            "root_task_id": "task_4c3df6a65fd341f39be02bb539b9faed",
+            "root_ledger_id": "ledger_fa400cad1d774093affa4ef994dea6fa",
+            "wall_deadline_at": "2026-11-23T04:44:23.302304Z",
+            "budget_limits": {"max_model_calls": 6, "max_tokens": 8192},
+            "root_tasks": 1,
+            "direct_child_tasks": 1,
+            "reservations_on_root_ledger": 3,
+            "usage_rows": 2,
+            "usage_source": "unavailable",
+            "work_item": {
+              "execution_outcome": "succeeded",
+              "delivery_state": "in_progress",
+              "delivery_accepted": false,
+              "cleanup_status": "not_required"
+            }
+          }
+        },
+        {
+          "classname": "tests.macp.integration.test_d_workspace_cancel",
+          "name": "test_second_client_can_read_revision_and_cancel_while_worker_is_running",
+          "junit_status": "passed",
+          "pytest_wall_seconds": 0.336,
+          "junit_properties": {
+            "work_item_id": "workitem_202bfdef7e534227b050670e1d55ec75",
+            "start_status": 503,
+            "revision_used_for_cancel": 4,
+            "cancel_status": 200,
+            "cancel_requested": true,
+            "cancel_completed_during_dispatch": true
+          },
+          "root_readback": {
+            "run_id": "run_38d2936f6ec8476a82dc57ad12436d1a",
+            "root_task_id": "task_dd90c95503c44f0ab00ec9a2d888fa40",
+            "root_ledger_id": "ledger_7aaf65dbfded48d9b1d88306a1ba1c9b",
+            "wall_deadline_at": "2026-11-23T04:44:24.059623Z",
+            "budget_limits": {"max_model_calls": 6, "max_tokens": 8192},
+            "root_tasks": 1,
+            "direct_child_tasks": 1,
+            "reservations_on_root_ledger": 1,
+            "usage_rows": 0,
+            "usage_source": "not_recorded",
+            "work_item": {"execution_outcome": "cancelled", "delivery_state": "closed", "delivery_accepted": false, "cleanup_status": "acknowledged"}
+          }
+        }
+      ]
+    },
+    {
+      "junit_file": "week03-a-public-cancel.xml",
+      "sha256": "2205572337cc52e9659e97c63854c7c0f7444e3e3459c3bfc7672e8ed5322787",
+      "execution": "Public HTTP cancellation with a running pytest process inside real Docker; scripted model and a test-specific pause in the candidate.",
+      "samples": [
+        {
+          "classname": "tests.macp.integration.test_cancel_fencing",
+          "name": "test_public_http_cancel_stops_running_fixture_docker_and_fences_queued_reviewer",
+          "junit_status": "passed",
+          "pytest_wall_seconds": 10.907,
+          "junit_properties": {
+            "work_item_id": "workitem_5d9fe2338a29456aa4738ac0b8e9cdc0",
+            "run_id": "run_1bde2aad07934a29a43f7e9eac453e09",
+            "coder_task_id": "task_5947847d9ef245d5a7f2d856c1edef08",
+            "coder_attempt_id": "attempt_5cab9bb053f24920be8ee419c560e655",
+            "stopped_job_id": "job_00fccfaae0d04660a3044274b617bbde",
+            "image": "sha256:2e46f2e0f1e74d8bf85b1dbb11b55ba00a0656556f8ed736ca281eccd98583f5",
+            "container_id": "d2070b7c2fd3189b8c3167676a80734c0923e2c2273c40bbb276dbcbe8ffc2f4",
+            "cleanup_seconds": 0.359,
+            "residual_container_ids": []
+          },
+          "root_readback": {
+            "run_id": "run_1bde2aad07934a29a43f7e9eac453e09",
+            "root_task_id": "task_74aa2157c5f14d23b79dc2f485e5bfc6",
+            "root_ledger_id": "ledger_606e209fb4d2479e80fac574e974d3dd",
+            "wall_deadline_at": "2026-11-23T04:36:39.486646Z",
+            "budget_limits": {"max_model_calls": 16, "max_tokens": 8192},
+            "root_tasks": 1,
+            "direct_child_tasks": 2,
+            "reservations_on_root_ledger": 4,
+            "usage_rows": 3,
+            "usage_source": "unavailable",
+            "work_item": {"execution_outcome": "cancelled", "delivery_state": "closed", "delivery_accepted": false, "cleanup_status": "acknowledged"}
+          }
+        }
+      ]
+    },
+    {
+      "junit_file": "week3-reviewed-delivery-real.xml",
+      "sha256": "69a7a9e282de3d2e158f622927f1bbe4a2213937ee243bf4988b1ddd03ec0e21",
+      "execution": "Fake model, real Docker, independent root check and explicit human acceptance; direct and one-rework trials.",
+      "samples": [
+        {
+          "classname": "tests.macp.integration.test_workspace_review_pipeline",
+          "name": "test_real_reviewed_candidate_requires_explicit_hash_bound_human_acceptance[accept-7]",
+          "junit_status": "passed",
+          "pytest_wall_seconds": 9.085,
+          "junit_properties": {
+            "schema_version": "collab/1",
+            "work_item_id": "workitem_82f3304c378e40098b258cdb6da7fd44",
+            "run_id": "run_7d795af38a3d46118204bc045ee6aae8",
+            "claim_revision": 1,
+            "input_revision": 1,
+            "candidate_sha256": "46cb3b3694110ce2a2c6c8b8eade0b33f6e51d2eea29df45f97a1fb7cf2b02ff",
+            "snapshot_sha256": "eedb8c5e07b077cb0efbd7f6d224c7afdd4af71dbf20cf53d3cf86142288fdbf",
+            "coder_check_operation_ids": ["operation_a696a6bf5714de5be62a9bf79dddad7b245495c38050fc24979c2067117e9b92"],
+            "root_check_operation_ids": ["operation_a144b7a7d4d03d5703e618e4fe9da98aaa18caf3b80362c93d2cfc959ae31048"],
+            "reviewer_task_id": "task_388ccee79e174070b0f159b75869daa2",
+            "reviewer_attempt_id": "attempt_150a16527f34444eb8f207de7e088972",
+            "review_request_id": "request_eaafac4414634d408f8851320a127040",
+            "review_mode": "accept",
+            "image_id": "sha256:2e46f2e0f1e74d8bf85b1dbb11b55ba00a0656556f8ed736ca281eccd98583f5",
+            "model_requests": 7,
+            "check_duration_ms": 1299,
+            "human_review_id": "deliveryreview_e956461473dc4cedbf371d672273348c"
+          },
+          "root_readback": {
+            "run_id": "run_7d795af38a3d46118204bc045ee6aae8",
+            "root_task_id": "task_a2276cbfba0d496fa4f361c5fa0a5c18",
+            "root_ledger_id": "ledger_eb415b2d8def4f72997a9d0b5b19ba5c",
+            "wall_deadline_at": "2026-11-23T04:39:27.436070Z",
+            "budget_limits": {"max_model_calls": 7, "max_tokens": 8192},
+            "root_tasks": 1,
+            "direct_child_tasks": 2,
+            "reservations_on_root_ledger": 9,
+            "usage_rows": 7,
+            "usage_source": "unavailable",
+            "work_item": {"execution_outcome": "succeeded", "delivery_state": "done", "delivery_accepted": true, "cleanup_status": "not_required"}
+          }
+        },
+        {
+          "classname": "tests.macp.integration.test_workspace_review_pipeline",
+          "name": "test_real_reviewed_candidate_requires_explicit_hash_bound_human_acceptance[request_changes-14]",
+          "junit_status": "passed",
+          "pytest_wall_seconds": 17.617,
+          "junit_properties": {
+            "schema_version": "collab/1",
+            "work_item_id": "workitem_153aae6927aa4975980134bfaf5cb430",
+            "run_id": "run_c5c4fb687c6444599fe3456fd170dd8d",
+            "claim_revision": 1,
+            "input_revision": 1,
+            "candidate_sha256": "395283e5a33c130ed848f5690cc25373c04781bbae55b722b223a19f50e9bb53",
+            "snapshot_sha256": "ad885a02d9bf58dfa6d3297e57e25effd54859af015a986044cad00e0e9d4543",
+            "coder_check_operation_ids": ["operation_722fb05a824b6e2e0771a6ee0d60f13199eb6ed79063ca19876e16b1d28cbfe9"],
+            "root_check_operation_ids": ["operation_bead5261f318cdd7c239e4a92e67fb8e95d8504c17031dcf2dc6672dc41f624b"],
+            "reviewer_task_id": "task_341f3dc8243143e59280f05492236e44",
+            "reviewer_attempt_id": "attempt_551b4c527a754ff4900a823eb4a42c98",
+            "review_request_id": "request_e7efe912a9e24ac08e94bb04292c8e9a",
+            "review_mode": "request_changes",
+            "image_id": "sha256:2e46f2e0f1e74d8bf85b1dbb11b55ba00a0656556f8ed736ca281eccd98583f5",
+            "model_requests": 14,
+            "check_duration_ms": 1313,
+            "human_review_id": "deliveryreview_d5b6740909064072b3e9e41df27534e1"
+          },
+          "root_readback": {
+            "run_id": "run_c5c4fb687c6444599fe3456fd170dd8d",
+            "root_task_id": "task_cd68639ea04a4631908569e325353f65",
+            "root_ledger_id": "ledger_9477f0d49f00477babd309ac4982f9a8",
+            "wall_deadline_at": "2026-11-23T04:39:36.467644Z",
+            "budget_limits": {"max_model_calls": 14, "max_tokens": 8192},
+            "root_tasks": 1,
+            "direct_child_tasks": 4,
+            "reservations_on_root_ledger": 18,
+            "usage_rows": 14,
+            "usage_source": "unavailable",
+            "work_item": {"execution_outcome": "succeeded", "delivery_state": "done", "delivery_accepted": true, "cleanup_status": "not_required"}
+          }
+        }
+      ]
+    },
+    {
+      "junit_file": "week3-reviewed-delivery-correction-real.xml",
+      "sha256": "1eee0b70fdf7c28e65e8baaad6124d758491a9bf32256d9bf6629e89b0c5f384",
+      "execution": "Fake model, real Docker, independent root check and explicit human acceptance after a recorded correction before start.",
+      "samples": [
+        {
+          "classname": "tests.macp.integration.test_workspace_review_pipeline",
+          "name": "test_real_reviewed_candidate_requires_explicit_hash_bound_human_acceptance[corrected-before-start]",
+          "junit_status": "passed",
+          "pytest_wall_seconds": 10.517,
+          "junit_properties": {
+            "schema_version": "collab/1",
+            "work_item_id": "workitem_66c74f04c9c745cebc14c9dd1c7814b8",
+            "run_id": "run_2710c063ff9a43e897a27f61394d947f",
+            "claim_revision": 1,
+            "input_revision": 2,
+            "candidate_sha256": "46cb3b3694110ce2a2c6c8b8eade0b33f6e51d2eea29df45f97a1fb7cf2b02ff",
+            "snapshot_sha256": "eedb8c5e07b077cb0efbd7f6d224c7afdd4af71dbf20cf53d3cf86142288fdbf",
+            "coder_check_operation_ids": ["operation_885ae55e034e8e4ea942118e2299e15fb54d4109f5450b908ab6f78c058b31f7"],
+            "root_check_operation_ids": ["operation_86c4bafcc73c59afa7ee206b67b11e987e282298ace1434d7bc17a0a703e36cf"],
+            "reviewer_task_id": "task_d6b9fc50105b43b49e11de8cb2439b89",
+            "reviewer_attempt_id": "attempt_7e5b5f7a4e534ed98d4e10a057c4ba28",
+            "review_request_id": "request_5f997d33cfe449e892ea3132b0b5a07f",
+            "review_mode": "accept",
+            "image_id": "sha256:2e46f2e0f1e74d8bf85b1dbb11b55ba00a0656556f8ed736ca281eccd98583f5",
+            "model_requests": 7,
+            "check_duration_ms": 1187,
+            "human_review_id": "deliveryreview_adcff5c246ad40acb32496ea962d9029"
+          },
+          "root_readback": {
+            "run_id": "run_2710c063ff9a43e897a27f61394d947f",
+            "root_task_id": "task_f6baeae0fce6434baad94325459d1cdf",
+            "root_ledger_id": "ledger_8add9067bceb47b29849abac7ce427f7",
+            "wall_deadline_at": "2026-11-23T04:43:50.930861Z",
+            "budget_limits": {"max_model_calls": 7, "max_tokens": 8192},
+            "root_tasks": 1,
+            "direct_child_tasks": 2,
+            "reservations_on_root_ledger": 9,
+            "usage_rows": 7,
+            "usage_source": "unavailable",
+            "work_item": {"execution_outcome": "succeeded", "delivery_state": "done", "delivery_accepted": true, "cleanup_status": "not_required"}
+          }
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,58 @@
+{
+  "schema_version": "member-a-week3-freeze/1",
+  "recorded_date": "2026-11-23",
+  "entry_commit": "acbf0f9f601ce3855d276d0c0afea61708df0479",
+  "entry_tree": "6ea18cadcc0ea50823e4dfa0f6ab10d906ad6fb6",
+  "entry_file_count": 676,
+  "entry_blob_map_sha256": "6e73a862deee26bc9e1166205539a2bdb4950f3113e86490255e8af2715c18a1",
+  "pre_amendment_plan_commit": "ec8d98af324bd096e78bcccb29831e4862f9d023",
+  "historic_a_commit": "a6f926f2cf0345b7c995e12127112df359385e81",
+  "historic_b_commit": "ea923cdecb53d5a35d8eb4d0c0ad2cd9772709b0",
+  "pinned_historical_records_sha256": {
+    "docs/acceptance/week-02-member-a-baseline.json": "611e3194fb900fcbedcb1fe4bf087a9220a7b0a21da577a297b803b48e39dfd9",
+    "docs/acceptance/week-02-member-a-develop-sync.json": "b296d144ac28c3022d3e740a40fdca53caa772376940d2908d96d74b16e851ce",
+    "docs/acceptance/week-02-member-a-develop-sync-20261122.json": "5d5058f8ad65613ed5d7b07ea0796fc576b08b06260a517f9db69d7e6540ea56",
+    "docs/acceptance/week-02-member-b-baseline.json": "3b1c802842954e02ee298b19e90a6638955642aa455da79fdf3e10c5610fddcf",
+    "docs/acceptance/week-02-member-b-develop-sync.json": "1c1f8bee73563784a7686941408a0dbe5fcdd273d908246251155d80f74fd266",
+    "docs/acceptance/week-03-member-b-develop-sync.json": "eba1ba10514301a329c168f89c334eec6e168fb7567162cdacdf3ff2498aaec1"
+  },
+  "protected_week1_plan_sha256": {
+    "team_card_week1_section": "c7bdeadd297693b705232caf6a19543f819735c92c7a608b645ee60abbefd859",
+    "team_card_week1_gate": "f3ff80e19c0b845a65902f84a53f7714b4f0d2666b06d39e8779d1a9f47e2b02",
+    "plan_week1_owner_cells": "0ed89b37bfd8d5bf27ee40f5f17a654a2187bfe4e5e07634497e40af9c04ed3d",
+    "plan_week1_gate": "0ccc6138c83629aaf320f089229086d02e1f39984295c6cdf453134d2ca8805d"
+  },
+  "allowed_preexisting_additive_host_files": [
+    "src/macp/runtime/coder_proposals.py",
+    "src/macp/runtime/dispatch.py",
+    "src/macp/runtime/engine.py",
+    "src/macp/runtime/evidence.py",
+    "src/macp/runtime/fixture_final.py",
+    "src/macp/runtime/publication.py",
+    "src/macp/workspace/__main__.py",
+    "src/macp/workspace/bridge.py",
+    "src/macp/workspace/driver.py",
+    "src/macp/workspace/fixture_host.py",
+    "src/macp/workspace/models.py",
+    "src/macp/workspace/service.py",
+    "src/macp/workspace/store.py"
+  ],
+  "inherited_differences_from_historic_a_at_entry": [
+    ".github/workflows/ci.yml",
+    "docs/acceptance/sandbox_threat_model.md",
+    "docs/acceptance/tool_layer_interfaces.md",
+    "docs/acceptance/week-01-member-c.md",
+    "src/macp/sandbox/__init__.py",
+    "src/macp/sandbox/policy.py",
+    "src/macp/tools/__init__.py",
+    "src/macp/tools/broker.py",
+    "src/macp/tools/registry.py",
+    "src/macp/tools/result.py"
+  ],
+  "permitted_checkout_crlf_sha256": {
+    "configs/macp/mvp_policy_v1.json": "ac2d8dba1bef26cb23efc98fb73cdaa4cd5f2729bddf9cab7a2dd8b17d4f83d5",
+    "sandbox/Dockerfile": "9b655d8929d75ed101694c133a96dce6752b6a04b4df3855401d6656967209ff"
+  },
+  "scope": "A's Week 3 entry is the integrated Git commit, reconstructed retrospectively, not a pre-edit capture of an asserted clean working directory. Compare every entry path to current disk and index. Changes are allowed only in the enumerated Week 2 additive host modules, none of which existed in A's historic 537-file snapshot. No exception for tests, old CLI, public v1 modules, policy, migrations, fixtures, dependency files, original guidance, acceptance history, or upstream sources.",
+  "limits": "This is a local source/lineage check, not behavioral, Docker, browser, or provider acceptance. The ten differences already present at the entry commit are not byte preservation from historic A, nor does this check approve their changes. This overlay check does not replace the older strict or synchronized checkers. Non-ignored additive files outside frozen namespaces are not certified by this file; ignored local files, metadata/ACLs, uncommitted history, authorship, and the semantics of permitted code changes are not attested."
+}

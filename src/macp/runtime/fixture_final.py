@@ -78,6 +78,7 @@ from macp.runtime.fixture_vault import (
     FixtureVault,
     VaultScope,
 )
+from macp.runtime.host_wait import external_call
 from macp.runtime.publication import ExportEvidence
 from macp.sandbox.docker import SandboxRequest, SandboxRunResult
 from macp.sandbox.policy import SandboxLimits
@@ -100,6 +101,23 @@ class _Publication:
     patch: Artifact
     proposal: PublishArtifactDecision
     submission: SubmitHandoffDecision
+
+
+@dataclass(frozen=True)
+class _RootStop:
+    """A live, fail-closed signal over the candidate scope, not the owner DB."""
+
+    vault: FixtureVault
+    candidate_scope: VaultScope
+    deadline: datetime
+
+    def is_cancelled(self) -> bool:
+        if datetime.now(UTC) >= self.deadline:
+            return True
+        try:
+            return self.vault.scope_revoked(self.candidate_scope)
+        except Exception:  # noqa: BLE001 - unobservable authority cannot keep a job running.
+            return True
 
 
 def _report_summary():
@@ -228,7 +246,7 @@ class FixtureFinalVerifier:
         return graph, stages[0]
 
     @staticmethod
-    def _check_artifact_acl(graph, artifact):
+    def _check_artifact_acl(graph, artifact, *, patch=False):
         rights = {entry.principal_id: frozenset(entry.rights) for entry in artifact.acl}
         if (
             graph.root_grant.subject_id != graph.root_session.agent_id
@@ -236,6 +254,8 @@ class FixtureFinalVerifier:
                 graph.grant.subject_id: frozenset(("read", "share")),
                 graph.root_session.agent_id: frozenset(("read",)),
                 graph.run.owner_id: frozenset(("read",)),
+                **({graph.reviewer_agent_id: frozenset(("read",))}
+                   if patch and graph.reviewer_agent_id is not None else {}),
             }
         ):
             raise FixtureFinalBlocked("root_candidate_artifact_acl_denied")
@@ -255,7 +275,7 @@ class FixtureFinalVerifier:
             or EvidenceRef(kind="operation", ref_id=publish_id) not in patch.provenance
         ):
             raise FixtureFinalBlocked("root_candidate_artifact_mismatch")
-        self._check_artifact_acl(graph, patch)
+        self._check_artifact_acl(graph, patch, patch=True)
         source_ids = [link.ref_id for link in patch.evidence_links if link.kind == "artifact"]
         if len(source_ids) != 1 or source_ids[0] == patch.artifact_id:
             raise FixtureFinalBlocked("root_candidate_source_link_mismatch")
@@ -288,8 +308,7 @@ class FixtureFinalVerifier:
         ids = (patch.artifact_id,)
         checks = (derive_operation_id(attempt_id, 2, 0),)
         if (
-            submission is None or submission.args.target_task_id != graph.root_task.task_id
-            or submission.args.target_agent_id != graph.root_session.agent_id
+            submission is None or (submission.args.target_task_id, submission.args.target_agent_id) != graph.handoff_target
             or submission.args.artifact_ids != ids or submission.args.check_operation_ids != checks
             or submission.args.summary != handoff.summary
             or submission.args.proposed_next_action != handoff.proposed_next_action
@@ -404,7 +423,7 @@ class FixtureFinalVerifier:
             or graph.root_task.state != ("queued" if job_id is None else "running")
             or graph.root_session.state != ("idle" if job_id is None else "active")
             or graph.root_attempt.state != "running"
-            or graph.root_attempt.lease_owner != self.controller.host_id
+            or graph.root_attempt.lease_owner != self.controller.execution_host(graph.run.run_id)
             or graph.root_attempt.lease_expires_at <= now
             or graph.root_attempt.active_job_ids != expected_jobs
             or graph.root_task.current_generation != graph.root_attempt.generation
@@ -499,7 +518,7 @@ class FixtureFinalVerifier:
             dispatch_id=stable_id("dispatch", identity.operation_id + ":root-final-start"),
             event_id=event.event_id, operation_id=identity.operation_id,
             originating_attempt_id=fence.attempt_id, generation=fence.generation,
-            destination_id=self.controller.host_id, kind="execute", payload=request,
+            destination_id=self.controller.execution_host(graph.run.run_id), kind="execute", payload=request,
         )
         with self.controller.store.transaction() as tx:
             self._current(tx, graph, stage, request, authorize, publication)
@@ -514,7 +533,7 @@ class FixtureFinalVerifier:
             tx.append_event(event)
             tx.enqueue(item)
             now = datetime.now(UTC)
-            claim = tx.claim_delivery(item.dispatch_id, self.controller.host_id, now, now + timedelta(seconds=120))
+            claim = tx.claim_delivery(item.dispatch_id, self.controller.execution_host(graph.run.run_id), now, now + timedelta(seconds=120))
             if claim is None:
                 raise FixtureFinalBlocked("root_final_claim_unavailable")
         return operation, claim
@@ -524,6 +543,7 @@ class FixtureFinalVerifier:
         if (
             not isinstance(result, SandboxRunResult)
             or type(result.ok) is not bool or type(result.cleanup_ok) is not bool
+            or type(result.cancelled) is not bool or (result.cancelled and result.ok)
             or result.cleanup_ok is not True or type(result.timed_out) is not bool
             or type(result.duration_ms) is not int or result.duration_ms < 0
             or not isinstance(result.stdout, str) or not isinstance(result.stderr, str)
@@ -588,7 +608,7 @@ class FixtureFinalVerifier:
         message = Message(
             message_id=stable_id("message", record.operation_id + ":root-final"),
             run_id=graph.run.run_id, task_id=root.task_id,
-            channel_id=graph.root_grant.permitted_channels[0], sender_id=self.controller.host_id,
+            channel_id=graph.root_grant.permitted_channels[0], sender_id=self.controller.execution_host(graph.run.run_id),
             recipient_ids=(graph.root_session.agent_id,), sender_kind="system", type="system_event",
             correlation_id=None, reply_to=None, created_at=event.created_at,
             channel_sequence=2_000_000_001, body=record.model_dump_json(),
@@ -625,6 +645,35 @@ class FixtureFinalVerifier:
             # A stale or stolen outbox claim rolls the entire conclusion back.
             tx.mark_delivered(claim, datetime.now(UTC))
         return record
+
+    def _retire_stopped(self, graph, operation, claim) -> bool:
+        """Record only cleanup of this exact root job; never publish a late check."""
+        cancelled = graph.run.state == "cancelling" and graph.root_task.state == "cancelling"
+        expired = graph.run.state == "active" and graph.run.wall_deadline_at <= datetime.now(UTC)
+        if not (cancelled or expired):
+            return False
+        with self.controller.store.transaction() as tx:
+            attempt = tx.get_attempt(operation.fence.attempt_id)
+            if (
+                tx.get_operation(operation.identity.operation_id) != operation
+                or tx.get_run(graph.run.run_id) != graph.run
+                or tx.get_task(graph.root_task.task_id) != graph.root_task
+                or attempt != graph.root_attempt or attempt.state != "running"
+                or self.controller.fence(attempt) != operation.fence
+                or attempt.active_job_ids != (operation.job_id,)
+                or (cancelled and graph.root_grant.revocation_state != "revoked")
+            ):
+                raise FixtureFinalBlocked("root_cleanup_attribution_denied")
+            # v1 does not permit updating a running lease after revocation. End
+            # the matching attempt and its final known job in one transaction.
+            tx.put_operation(operation.model_copy(update={"state": "cancelled", "result": None}))
+            tx.put_attempt(attempt.model_copy(update={
+                "state": "ended", "active_job_ids": (),
+                "exit_reason": "cancelled" if cancelled else "failed",
+                "error_code": None if cancelled else "run_deadline_expired",
+            }), operation.fence)
+            tx.mark_delivered(claim, datetime.now(UTC))
+        return True
 
     def verify(self, receipt: IntakeReceipt, *, authorize: Callable[[RuntimeAdmission, CodingStageRecord], bool]) -> RootFinalRecord | None:
         """Execute at most once on an explicit start; None means durable uncertainty.
@@ -668,12 +717,12 @@ class FixtureFinalVerifier:
             self._current(tx, graph, stage, request, authorize, publication, job_id=operation.job_id)
             if tx.get_operation(operation_id) != operation:
                 raise FixtureFinalBlocked("root_final_operation_changed")
-        self._active_scope(graph)
+        scope = self._active_scope(graph)
         remaining = (request.deadline_at - datetime.now(UTC)).total_seconds()
         if remaining <= 0:
             raise FixtureFinalBlocked("root_final_deadline_expired")
         try:
-            result = self.sandbox.run(SandboxRequest(
+            sandbox_request = SandboxRequest(
                 command=FIXTURE_CHECK_ARGV, files=files,
                 limits=SandboxLimits(
                     timeout_seconds=min(request.timeout_seconds, remaining),
@@ -681,7 +730,9 @@ class FixtureFinalVerifier:
                     max_output_chars=min(4000, max(1, request.max_output_bytes // 8)),
                 ),
                 artifact_paths=(),
-            ))
+            )
+            stop = _RootStop(self.vault, scope, request.deadline_at)
+            result = external_call(lambda: self.sandbox.run(sandbox_request, cancellation=stop))
         except Exception:  # noqa: BLE001 - no observed cleanup, no retry or conclusion.
             return None
         try:
@@ -691,6 +742,8 @@ class FixtureFinalVerifier:
         if observed is None:
             return None
         graph = self.controller.load(receipt)
+        if self._retire_stopped(graph, operation, claim) or result.cancelled:
+            return None
         if self._policy(graph) != policy:
             raise FixtureFinalBlocked("root_final_run_policy_changed")
         self._active_scope(graph)

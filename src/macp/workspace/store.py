@@ -14,7 +14,7 @@ import secrets
 import sqlite3
 import threading
 from contextlib import contextmanager
-from datetime import timedelta
+from datetime import datetime, timedelta
 from pathlib import Path
 from uuid import uuid4
 
@@ -41,6 +41,18 @@ from macp.workspace.models import (
     WorkspaceStartCommand,
     utc_now,
 )
+from macp.workspace.resume_control import (
+    BOUNDARY_SCHEMA,
+    RESUME_SCHEMA,
+    ResumeStoreMixin,
+)
+from macp.workspace.review_control import (
+    CONTROL_SCHEMA,
+    TERMINAL_ROOT,
+    ReviewControlMixin,
+    RootState,
+)
+from macp.workspace.stage_store import STAGE_SCHEMA, StageStoreMixin
 
 
 class WorkspaceError(RuntimeError):
@@ -91,7 +103,7 @@ _START_SCHEMA = (
 _START_SCHEMA_HASH = canonical_hash(_START_SCHEMA)
 
 
-class WorkspaceStore:
+class WorkspaceStore(ReviewControlMixin, ResumeStoreMixin, StageStoreMixin):
     def __init__(self, path: Path) -> None:
         self.path = Path(path).resolve()
         self.path.parent.mkdir(parents=True, exist_ok=True)
@@ -125,11 +137,43 @@ class WorkspaceStore:
                         "INSERT INTO collab_schema_migrations VALUES (2,?)",
                         (_START_SCHEMA_HASH,),
                     )
-                elif versions != [(1, _SCHEMA_HASH), (2, _START_SCHEMA_HASH)]:
+                elif not self._valid_migrations(versions):
                     raise WorkspaceConflictError("Unrecognized collaboration schema.")
         except BaseException:
             self.close()
             raise
+
+    @staticmethod
+    def _week3_migrations() -> tuple[tuple[int, tuple[str, ...]], ...]:
+        return ((3, CONTROL_SCHEMA), (4, RESUME_SCHEMA), (5, BOUNDARY_SCHEMA), (6, STAGE_SCHEMA))
+
+    @classmethod
+    def _valid_migrations(cls, actual: list[tuple[int, str]]) -> bool:
+        ledger = [(1, _SCHEMA_HASH), (2, _START_SCHEMA_HASH)]
+        ledger.extend((v, canonical_hash(sql)) for v, sql in cls._week3_migrations())
+        return len(actual) >= 2 and actual == ledger[:len(actual)]
+
+    def enable_week3(self) -> None:
+        """Upgrade a Week 2 DB at its first Week 3 mutation; never touch v1.
+
+        Existing Week 2 hosts/read-only views can still open an unmodified
+        v2 store. Migrations and their integrity records commit together and
+        serialize competing openers; a future or edited ledger fails closed.
+        """
+        with self._write():
+            versions = [tuple(row) for row in self._connection.execute(
+                "SELECT version,sha256 FROM collab_schema_migrations ORDER BY version"
+            )]
+            if not self._valid_migrations(versions):
+                raise WorkspaceConflictError("Unrecognized collaboration schema.")
+            for version, statements in self._week3_migrations():
+                if version > versions[-1][0]:
+                    for statement in statements:
+                        self._connection.execute(statement)
+                    self._connection.execute(
+                        "INSERT INTO collab_schema_migrations VALUES (?,?)",
+                        (version, canonical_hash(statements)),
+                    )
 
     def _check(self) -> None:
         if self._closed or threading.get_ident() != self._thread:
@@ -265,6 +309,19 @@ class WorkspaceStore:
                 "SELECT data FROM collab_bindings WHERE work_item_id=?", (work_item_id,)
             )
         )
+
+    def deadline_candidates(self, now: datetime) -> tuple[ExecutionBinding, ...]:
+        """Prefilter due bindings in the shared database without loading run graphs."""
+        self._check()
+        rows = self._connection.execute(
+            """SELECT binding.data FROM collab_bindings AS binding
+               JOIN runs AS run ON run.run_id = binding.run_id
+               WHERE json_extract(run.data, '$.state') = 'active'
+                 AND julianday(json_extract(run.data, '$.wall_deadline_at')) <= julianday(?)""",
+            (now.isoformat(),),
+        )
+        # RuntimeController still checks the exact deadline and all live state.
+        return tuple(ExecutionBinding.model_validate_json(row[0]) for row in rows)
 
     def pending_commands(self) -> tuple[WorkspaceCommand, ...]:
         self._check()
@@ -497,9 +554,11 @@ class WorkspaceStore:
             )
 
     def _replay(self, actor: Member, request, kind: str, model):
-        digest = canonical_hash(
-            {"kind": kind, "request": request.model_dump(mode="json")}
-        )
+        payload = request.model_dump(mode="json")
+        if isinstance(request, SubmitWorkItem) and request.predecessor_id is None:
+            # Preserve the hash of already admitted Week 2 submissions on replay.
+            payload.pop("predecessor_id", None)
+        digest = canonical_hash({"kind": kind, "request": payload})
         row = self._connection.execute(
             "SELECT payload_hash,result FROM collab_requests WHERE workspace_id=? AND actor_id=? AND request_key=?",
             (actor.workspace_id, actor.user_id, request.idempotency_key),
@@ -606,8 +665,14 @@ class WorkspaceStore:
         self._thread_access(member, message.thread_id, message.sequence)
         return message
 
-    def submit(self, member: Member, request: SubmitWorkItem) -> WorkItem:
+    def submit(
+        self, member: Member, request: SubmitWorkItem, *, root_state: RootState | None = None
+    ) -> WorkItem:
         request = SubmitWorkItem.model_validate(request)
+        terminal = None
+        if request.predecessor_id is not None:
+            predecessor = self.get_item(member, request.predecessor_id)
+            terminal = self._root_for_control(member, predecessor, root_state)
         with self._write():
             current = self._member(member)
             source = self._visible_message(current, request.source_message_id)
@@ -628,6 +693,19 @@ class WorkspaceStore:
             digest, previous = self._replay(current, request, "submit", WorkItem)
             if previous is not None:
                 return previous
+            if request.predecessor_id is not None:
+                predecessor = self.get_item(current, request.predecessor_id)
+                if predecessor.thread_id != source.thread_id:
+                    raise WorkspaceAuthorizationError("A successor must remain in its source thread.")
+                if (
+                    predecessor.cleanup_status in {"pending", "blocked"}
+                    or (predecessor.cancel_requested and predecessor.cleanup_status != "acknowledged")
+                    or (
+                        terminal not in TERMINAL_ROOT and predecessor.root_state not in TERMINAL_ROOT
+                        and not (predecessor.cancel_requested and predecessor.cleanup_status == "acknowledged")
+                    )
+                ):
+                    raise WorkspaceConflictError("A successor requires terminal work and settled cleanup.")
             item = WorkItem(
                 workspace_id=current.workspace_id,
                 work_item_id=new_id("workitem"),
@@ -636,6 +714,7 @@ class WorkspaceStore:
                 teammate_id=teammate.teammate_id,
                 objective=request.objective,
                 acceptance_criteria=request.acceptance_criteria,
+                predecessor_id=request.predecessor_id,
             )
             self._insert(
                 "work_items",
@@ -648,7 +727,7 @@ class WorkspaceStore:
             self._event(
                 self.thread(item.thread_id),
                 "work_item_submitted",
-                {"revision": item.revision},
+                {"revision": item.revision, **({"predecessor_id": item.predecessor_id} if item.predecessor_id else {})},
                 item.work_item_id,
             )
             self._remember(current, request, digest, item)
@@ -745,7 +824,9 @@ class WorkspaceStore:
             self._remember(current, request, digest, command)
             return command
 
-    def authorize_command(self, command_id: str, *, for_dispatch: bool = True) -> bool:
+    def authorize_command(
+        self, command_id: str, *, for_dispatch: bool = True, input_revision: int | None = None
+    ) -> bool:
         command = self.command(command_id)
         if (
             command is None
@@ -768,9 +849,33 @@ class WorkspaceStore:
             and not item.cancel_requested
             and item.owner_id == command.actor_id
             and item.claim_revision == command.claim_revision
-            and item.input_revision == command.input_revision
-            and item.delivery_state == "in_progress"
+            and item.input_revision == (command.input_revision if input_revision is None else input_revision)
+            and (
+                item.input_revision == command.input_revision
+                or (item.input_revision > command.input_revision and command.state != "pending"
+                    and bool(self.bindings(item.work_item_id)))
+            )
+            and item.delivery_state in {"in_progress", "in_review"}
         )
+
+    def authorize_input(self, command_id: str, *, for_dispatch: bool = True, input_revision: int | None = None) -> bool:
+        """Preserve the original host authorization hook on unchanged intakes.
+
+        Hosts can narrow the v2 hook at dispatch time (e.g. revoke a prepared
+        request). Never bypass that hook or retry a newer input as the old one.
+        """
+        if input_revision is None:
+            return self.authorize_command(command_id, for_dispatch=for_dispatch)
+        cmd = self.command(command_id)
+        if cmd is None:
+            return False
+        if input_revision == cmd.input_revision:
+            return self.authorize_command(command_id, for_dispatch=for_dispatch)
+        try:
+            return self.authorize_command(command_id, for_dispatch=for_dispatch, input_revision=input_revision)
+        except TypeError:
+            # An older host hook does not vouch for an input it cannot identify.
+            return False
 
     def bind(self, command_id: str, binding: ExecutionBinding) -> ExecutionBinding:
         binding = ExecutionBinding.model_validate(binding)
@@ -857,7 +962,7 @@ class WorkspaceStore:
             if self.start_for_item(item.work_item_id) is not None:
                 raise WorkspaceConflictError("A work item has only one explicit start.")
             command = self.command_for_item(item.work_item_id)
-            if command is None or not self.authorize_command(command.command_id):
+            if command is None or not self.authorize_input(command.command_id, input_revision=item.input_revision):
                 raise WorkspaceAuthorizationError("The claimed work is no longer runnable.")
             if (
                 item.revision != request.expected_revision
@@ -912,7 +1017,8 @@ class WorkspaceStore:
                 "model_requests": model_requests, "decision_kind": decision_kind,
                 "error_code": error_code,
             }, item.work_item_id)
-            if state == "uncertain" and not item.cancel_requested:
+            if (state == "uncertain" and not item.cancel_requested
+                and not (item.waiting_reason or "").startswith("input_superseded_")):
                 self._update("work_items", item.work_item_id, item.model_copy(update={
                     "revision": item.revision + 1, "stage": "blocked",
                     "waiting_reason": "dispatch_outcome_unknown",
@@ -931,7 +1037,7 @@ class WorkspaceStore:
             digest, previous = self._replay(current, request, "cancel", WorkItem)
             if previous is not None:
                 return self.work_item(item.work_item_id)
-            if item.revision != request.expected_revision or item.cancel_requested:
+            if item.revision != request.expected_revision or item.cancel_requested or item.delivery_accepted:
                 raise WorkspaceConflictError("Work item changed before cancellation.")
             cancelled = item.model_copy(
                 update={
@@ -1000,6 +1106,7 @@ class WorkspaceStore:
                     "cleanup_status": "acknowledged",
                     "delivery_state": "closed",
                     "execution_outcome": execution_outcome,
+                    "root_state": execution_outcome,
                     "waiting_reason": None,
                 }
             )
@@ -1023,6 +1130,9 @@ class WorkspaceStore:
         waiting_reason: str | None = None,
         cleanup_status: str | None = None,
         root_stage_complete: bool = False,
+        source_input_revision: int | None = None,
+        stage: str | None = None,
+        delivery_state: str | None = None,
     ) -> bool:
         """Project only host-committed observations, never a worker completion claim.
 
@@ -1036,12 +1146,16 @@ class WorkspaceStore:
                 "waiting_reason": waiting_reason,
                 "cleanup_status": cleanup_status,
                 **({"root_stage_complete": True} if root_stage_complete else {}),
+                **({"source_input_revision": source_input_revision} if source_input_revision is not None else {}),
+                **({"stage": stage} if stage is not None else {}),
+                **({"delivery_state": delivery_state} if delivery_state is not None else {}),
             }
         )
         with self._write():
             existing = self.bindings(binding.work_item_id)
-            if existing != (binding,) or not self.authorize_command(
-                binding.command_id, for_dispatch=False
+            if existing != (binding,) or not self.authorize_input(
+                binding.command_id, for_dispatch=False,
+                input_revision=binding.input_revision if source_input_revision is None else source_input_revision,
             ):
                 raise WorkspaceAuthorizationError(
                     "Projection is cancelled or outside current authority."
@@ -1058,6 +1172,16 @@ class WorkspaceStore:
                 return False
             item = self.work_item(binding.work_item_id)
             update = {"revision": item.revision + 1}
+            if stage is not None:
+                if stage not in {"coder", "reviewer", "rework_coder", "rework_reviewer", "complete", "blocked"}:
+                    raise WorkspaceConflictError("Unknown collaboration stage.")
+                update["stage"] = stage
+            if delivery_state is not None:
+                if delivery_state not in {"in_progress", "in_review"}:
+                    raise WorkspaceConflictError("A runtime projection cannot accept or close a delivery.")
+                update["delivery_state"] = delivery_state
+            if kind == "runtime_state" and payload.get("run_state") is not None:
+                update["root_state"] = payload["run_state"]
             if any(
                 value is not None
                 for value in (execution_outcome, waiting_reason, cleanup_status)

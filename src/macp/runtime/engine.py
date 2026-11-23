@@ -58,6 +58,7 @@ from macp.runtime.evidence import (
     EvidenceRuntimeConfig,
     EvidenceVerifier,
 )
+from macp.runtime.host_wait import poll_controls
 from macp.runtime.publication import (
     ExportRecord,
     ExportRuntimeConfig,
@@ -73,6 +74,7 @@ from macp.workspace.teammates import TeammateBinding
 
 if TYPE_CHECKING:
     from macp.runtime.coder_proposals import CoderProposalHooks
+    from macp.workspace.turns import TurnReceipt
 
 
 class RuntimeBlocked(RuntimeError):
@@ -100,6 +102,19 @@ class RuntimeAdmission:
     grant: Grant
     attempt: Attempt
     allocation: BudgetReservation
+    reviewer_task_id: str | None = None
+    reviewer_agent_id: str | None = None
+    round_index: int = 0
+
+    @property
+    def handoff_target(self) -> tuple[str, str]:
+        return (self.reviewer_task_id or self.root_task.task_id,
+                self.reviewer_agent_id or self.root_session.agent_id)
+
+    @property
+    def sequence_offset(self) -> int:
+        # v1 event sequences are unique per run, not per task.
+        return 10_000 * self.round_index
 
 
 class AdmissionInput(ContractModel):
@@ -146,12 +161,24 @@ class RuntimeController:
         self.proposals = proposals
         self._policy_fingerprints: dict[str, str] = {}
         self.host_id = f"host_{uuid4().hex}"
+        self._continued_leases: dict[str, str] = {}
+        self.observed_supersession: Callable[[RuntimeAdmission], bool] = lambda _graph: False
+        self.cleanup_model_receipts: Callable[[RuntimeAdmission, Attempt], tuple[TurnReceipt, ...]] = (
+            lambda _graph, _attempt: ()
+        )
         self._workers: dict[str, SingleTurnRunner] = {}
         self._validators: dict[str, DecisionValidator] = {}
         self._receipts: dict[str, IntakeReceipt] = {}
         self._owner_authorize: Callable[[], bool] = lambda: False
         self._model_active = False
+        self._model_run_id: str | None = None
         self.max_observed_model_concurrency = 0
+        self.fixed_review = False  # Enabled only by the fingerprinted fixture composition.
+        self.review_planned_calls = 14
+
+    def execution_host(self, run_id: str) -> str:
+        """A recovered logical lease applies only to the explicitly reconciled Run."""
+        return self._continued_leases.get(run_id, self.host_id)
 
     @staticmethod
     def _key(project_id: str, owner_id: str, intake_key: str) -> str:
@@ -259,14 +286,22 @@ class RuntimeController:
             root_ledger_id=stable_id("ledger", key),
             budget=inputs.budget,
         )
+        root_scope = scope
+        if self.fixed_review:
+            root_scope = scope.model_copy(update={
+                "readable_resources": (resource, stable_id("resource", key + ":rework_coder")),
+                "writable_resources": (resource, stable_id("resource", key + ":rework_coder")),
+                "permitted_channels": (channel, *(stable_id("channel", key + ":" + role)
+                    for role in ("reviewer", "rework_coder", "rework_reviewer"))),
+            })
         root_grant = Grant(
             grant_id=root_grant_id,
             issuer_id=inputs.owner_id,
             subject_id=root_agent_id,
             project_id=run.project_id,
             run_id=run_id,
-            **scope.model_dump(),
-            delegable_subset=scope,
+            **root_scope.model_dump(),
+            delegable_subset=root_scope,
             expires_at=inputs.deadline_at,
             policy_version=run.policy_version,
         )
@@ -369,19 +404,41 @@ class RuntimeController:
                         run_id=run_id,
                         task_id=child_task_id,
                         kind="child_allocation",
-                        reserved_maximum=inputs.budget,
+                        reserved_maximum=(self.coder_stage_budget(run, 0) if self.fixed_review else inputs.budget),
                         created_at=datetime.now(UTC),
                     )
                 )
         self.register(receipt)
         return self.load(receipt)
 
-    def load(self, receipt: IntakeReceipt) -> RuntimeAdmission:
+    @staticmethod
+    def stage_budget(run: Run, calls: int) -> BudgetRequest:
+        count = min(calls, run.budget.max_model_calls, run.budget.max_tokens)
+        return BudgetRequest(max_model_calls=count, max_tokens=count * max(
+            1, run.budget.max_tokens // run.budget.max_model_calls))
+
+    def coder_stage_budget(self, run: Run, index: int) -> BudgetRequest:
+        """Permit one separately charged correction only out of genuine root headroom."""
+        extra = max(0, min(run.budget.max_tokens, run.budget.max_model_calls) - self.review_planned_calls)
+        return self.stage_budget(run, 6 + int(extra > index))
+
+    def review_children(self, receipt: IntakeReceipt) -> tuple:
+        """Discover all admitted siblings through the public, same-run graph."""
+        from macp.runtime.review_stages import children
+
+        return children(self, receipt)
+
+    def load(self, receipt: IntakeReceipt, *, initial: bool = False) -> RuntimeAdmission:
         key = self._key(receipt.project_id, receipt.owner_id, receipt.client_request_id)
         with self.store.transaction() as tx:
             run = tx.get_run(receipt.run_id)
             root = tx.get_task(receipt.root_task_id)
-            task = tx.get_task(stable_id("task", key + ":coder"))
+            child_key = key + ":coder"
+            round_index = 0
+            if not initial and self.fixed_review and tx.get_task(stable_id("task", key + ":rework_coder")) is not None:
+                child_key = key + ":rework_coder"
+                round_index = 1
+            task = tx.get_task(stable_id("task", child_key))
             if run is None or root is None or task is None:
                 raise RuntimeBlocked("runtime_graph_unavailable")
             records = (
@@ -390,12 +447,17 @@ class RuntimeController:
                 tx.get_attempt(stable_id("attempt", key + ":root")),
                 tx.get_session(task.assignee),
                 tx.get_grant(task.grant_id),
-                tx.get_attempt(stable_id("attempt", key + ":coder")),
-                tx.get_reservation(stable_id("reservation", key + ":coder")),
+                tx.get_attempt(stable_id("attempt", child_key)),
+                tx.get_reservation(stable_id("reservation", child_key)),
             )
+            reviewer = tx.get_task(stable_id("task", key + (":rework_reviewer" if round_index else ":reviewer"))) if self.fixed_review else None
+            reviewer_session = tx.get_session(reviewer.assignee) if reviewer is not None else None
         if any(record is None for record in records):
             raise RuntimeBlocked("runtime_bindings_unavailable")
-        return RuntimeAdmission(receipt, run, root, *records[:3], task, *records[3:])
+        return RuntimeAdmission(receipt, run, root, *records[:3], task, *records[3:],
+                                reviewer.task_id if reviewer is not None else None,
+                                reviewer_session.agent_id if reviewer_session is not None else None,
+                                round_index)
 
     @staticmethod
     def fence(attempt: Attempt) -> ExecutionFence:
@@ -437,7 +499,7 @@ class RuntimeController:
                 graph.task.state == "running"
                 and graph.session.state == "active"
                 and graph.attempt.state == "running"
-                and graph.attempt.lease_owner == self.host_id
+                and graph.attempt.lease_owner == self.execution_host(receipt.run_id)
                 and graph.attempt.lease_expires_at > now
                 and not graph.attempt.active_job_ids
                 and not graph.root_attempt.active_job_ids
@@ -464,7 +526,7 @@ class RuntimeController:
             graph.task.state == "queued"
             and graph.root_task.state == "waiting_for_children"
             and graph.attempt.state == "running"
-            and graph.attempt.lease_owner == self.host_id
+            and graph.attempt.lease_owner == self.execution_host(receipt.run_id)
             and graph.attempt.lease_expires_at > datetime.now(UTC)
         ):
             with self.store.transaction() as tx:
@@ -488,7 +550,7 @@ class RuntimeController:
                     attempt.model_copy(
                         update={
                             "state": "running",
-                            "lease_owner": self.host_id,
+                            "lease_owner": self.execution_host(receipt.run_id),
                             "lease_expires_at": graph.run.wall_deadline_at,
                         }
                     ),
@@ -504,15 +566,18 @@ class RuntimeController:
                 )
             tx.put_task(
                 graph.root_task.model_copy(
-                    update={"state": "waiting_for_children", "revision": 2}
+                    update={"state": "waiting_for_children", "revision": graph.root_task.revision + 2}
                 ),
-                1,
+                graph.root_task.revision + 1,
                 self.fence(graph.root_attempt),
             )
             tx.put_session(graph.root_session.model_copy(update={"state": "waiting"}))
         return self.load(receipt)
 
-    def reserve_turn(self, receipt: IntakeReceipt, turn_index: int) -> RequestIdentity:
+    def reserve_turn(
+        self, receipt: IntakeReceipt, turn_index: int, *, correction_serial: int | None = None,
+        observed_requests: int = 0,
+    ) -> RequestIdentity:
         if not self.authorized(receipt, runnable=True):
             raise RuntimeBlocked("runtime_authority_denied")
         graph = self.load(receipt)
@@ -523,13 +588,20 @@ class RuntimeController:
         )
         if turn_index != expected:
             raise RuntimeBlocked("turn_index_mismatch")
-        if turn_index >= min(
-            graph.run.budget.max_model_calls, graph.run.budget.max_tokens
-        ):
+        tokens_per_request = max(1, graph.run.budget.max_tokens // graph.run.budget.max_model_calls)
+        allocation = graph.allocation.reserved_maximum
+        # A superseded response consumes its reservation without producing a v1
+        # effect slot. Include observed requests even when the slot did not advance.
+        # The frozen ledger independently enforces this limit on the actual write.
+        if max(turn_index, observed_requests) >= min(allocation.max_model_calls, allocation.max_tokens // tokens_per_request):
             if not self._unresolved_work(graph):
                 self.fail_child(receipt, "model_budget_exhausted")
             raise RuntimeBlocked("model_budget_exhausted")
         key = graph.attempt.attempt_id + f":turn:{turn_index}"
+        if correction_serial is not None:
+            # The prior request was observed and charged but its obsolete decision
+            # was never committed. Never reuse its external request/reservation.
+            key += f":corrected:{correction_serial}"
         reservation_id = stable_id("reservation", key)
         with self.store.transaction() as tx:
             if tx.get_reservation(reservation_id) is not None:
@@ -547,11 +619,7 @@ class RuntimeController:
                     kind="model_request",
                     reserved_maximum=BudgetRequest(
                         max_model_calls=1,
-                        max_tokens=max(
-                            1,
-                            graph.run.budget.max_tokens
-                            // graph.run.budget.max_model_calls,
-                        ),
+                        max_tokens=tokens_per_request,
                     ),
                     created_at=datetime.now(UTC),
                 )
@@ -575,6 +643,11 @@ class RuntimeController:
         *,
         authorize: Callable[[], bool],
         provider: FakeProvider | None = None,
+        observe: Callable[[WorkerTurn, bool], None] | None = None,
+        superseded: Callable[[], bool] = lambda: False,
+        correction_serial: int | None = None,
+        known_resume: bool = False,
+        observed_requests: int = 0,
     ) -> WorkerTurn:
         """Run the existing B worker once with durable usage/reservation records.
 
@@ -595,7 +668,11 @@ class RuntimeController:
             else graph.attempt.last_durable_turn + 1
         )
         worker = self._workers.get(binding.session.session_id)
-        if worker is None and index:
+        if known_resume:
+            # Reconstruct only the one-turn Action after a separately reconciled
+            # durable boundary. Never restore a provider's private queue or replay IO.
+            worker = None
+        if worker is None and index and not known_resume:
             raise RuntimeBlocked("worker_restart_resume_deferred")
         if provider is not None:
             if (
@@ -618,7 +695,8 @@ class RuntimeController:
             raise RuntimeBlocked("fake_transcript_already_pinned")
         if worker is None and response is None and provider is None:
             raise RuntimeBlocked("fake_transcript_required")
-        identity = self.reserve_turn(receipt, index)
+        identity = self.reserve_turn(receipt, index, correction_serial=correction_serial, observed_requests=observed_requests)
+        actual_projection = projection
         calls: Queue[tuple[Callable[[], bool], Future]] = Queue()
 
         def on_owner(action: Callable[[], bool]) -> bool:
@@ -639,15 +717,19 @@ class RuntimeController:
             if self.proposals is not None and candidate is not None
             else ()
         )
+        visible_checks = frozenset(projection.observation_ids).intersection(
+            observation.operation_id for observation in self.operation_observations(receipt)
+        )
         refs = frozenset(
             {
                 graph.root_task.task_id,
                 graph.root_session.agent_id,
+                *graph.handoff_target,
                 graph.run.owner_id,
                 *graph.grant.permitted_channels,
                 *graph.grant.readable_resources,
                 *graph.grant.writable_resources,
-                *(value.operation_id for value in self.operation_observations(receipt)),
+                *visible_checks,
                 *(value.artifact_id for value in candidate_refs),
                 *visible_base,
             }
@@ -702,6 +784,7 @@ class RuntimeController:
             validator.context = replace(validator.context, known_reference_ids=refs)
             validator.visible_reference_ids = refs
         self._model_active = True
+        self._model_run_id = receipt.run_id
         self.max_observed_model_concurrency = max(
             self.max_observed_model_concurrency, 1
         )
@@ -713,12 +796,13 @@ class RuntimeController:
                         worker.run_turn(
                             projection,
                             identity,
-                            turn_index=index,
+                            turn_index=len(worker.turns),
                             authorize=check,
                         )
                     )
                 )
                 while not future.done():
+                    poll_controls()
                     try:
                         action, pending = calls.get(timeout=0.02)
                     except Empty:
@@ -730,12 +814,17 @@ class RuntimeController:
                 outcome = future.result()
         finally:
             self._model_active = False
+            self._model_run_id = None
             self._owner_authorize = lambda: False
         finished = datetime.now(UTC)
+        outcome = replace(outcome, binding=binding, projection=actual_projection, turn_index=index)
+        stale = superseded()
+        if stale:
+            outcome = replace(outcome, decision=None, error_code="input_superseded")
         record = outcome.request_record
         with self.store.transaction() as tx:
             reservation = tx.get_reservation(identity.budget_reservation_id)
-            if record is not None:
+            if record is not None and record.request_attempts > 0:
                 tx.record_usage(
                     Usage(
                         usage_id=stable_id("usage", identity.request_id),
@@ -760,13 +849,15 @@ class RuntimeController:
                     )
                 )
             tx.put_reservation(reservation.model_copy(update={"state": "uncertain"}))
+        if observe is not None:
+            observe(outcome, stale)
         if (
             outcome.decision is not None
             and authorize()
             and self.authorized(receipt, runnable=True)
         ):
             self.commit_worker_turn(receipt, outcome, authorize=authorize)
-        elif outcome.error_code:
+        elif outcome.error_code and not stale:
             self.fail_child(receipt, outcome.error_code)
         return outcome
 
@@ -801,8 +892,7 @@ class RuntimeController:
         if decision.kind == "submit_handoff":
             return (
                 self.proposals is not None
-                and decision.args.target_task_id == graph.root_task.task_id
-                and decision.args.target_agent_id == graph.root_session.agent_id
+                and (decision.args.target_task_id, decision.args.target_agent_id) == graph.handoff_target
                 and len(decision.args.artifact_ids) == len(decision.args.check_operation_ids) == 1
             )
         return decision.kind in {"ask_human", "report_result"}
@@ -893,7 +983,7 @@ class RuntimeController:
             reservation = tx.get_reservation(
                 stable_id("reservation", graph.attempt.attempt_id + f":turn:{index}")
             )
-        if reservation is not None:
+        if reservation is not None and not self.observed_supersession(graph):
             return True
         return self._unresolved_operations(graph)
 
@@ -942,9 +1032,9 @@ class RuntimeController:
     def committed_exports(self, receipt: IntakeReceipt) -> tuple[ExportRecord, ...]:
         return committed_exports(self, receipt)
 
-    def committed_handoffs(self, receipt: IntakeReceipt) -> tuple[HandoffResult, ...]:
+    def committed_handoffs(self, receipt: IntakeReceipt, *, initial: bool = False) -> tuple[HandoffResult, ...]:
         """Read only exact-scope, host-committed owner handoff envelopes."""
-        graph = self.load(receipt)
+        graph = self.load(receipt, initial=initial)
         results: dict[str, HandoffResult] = {}
         for item in self.store.list_outbox(receipt.run_id):
             if (
@@ -991,16 +1081,16 @@ class RuntimeController:
         return tuple(results.values())
 
     def committed_stage_records(
-        self, receipt: IntakeReceipt
+        self, receipt: IntakeReceipt, *, initial: bool = False
     ) -> tuple[CodingStageRecord, ...]:
         """Discover a detailed host receipt only through its private outbox.
 
         The detailed record is coordinator-only. Workspace consumers must still
         enforce each requesting human's artifact ACL before exposing it.
         """
-        graph = self.load(receipt)
+        graph = self.load(receipt, initial=initial)
         handoffs = {
-            value.handoff_id: value for value in self.committed_handoffs(receipt)
+            value.handoff_id: value for value in self.committed_handoffs(receipt, initial=initial)
         }
         records: dict[str, CodingStageRecord] = {}
         for item in self.store.list_outbox(receipt.run_id):
@@ -1079,7 +1169,7 @@ class RuntimeController:
         return observed
 
     def sweep_deadline(self, receipt: IntakeReceipt) -> bool:
-        """Persist expired, job-free work as failed; never invent job cleanup."""
+        """Fail expired work only when the external requests and jobs have stopped."""
         try:
             graph = self.load(receipt)
         except RuntimeBlocked:
@@ -1088,13 +1178,34 @@ class RuntimeController:
             graph.run.state != "active"
             or graph.run.wall_deadline_at > datetime.now(UTC)
             or self._model_active
-            or graph.attempt.active_job_ids
-            or graph.root_attempt.active_job_ids
         ):
             return False
-        self._cancel_unsubmitted_operations(graph)
-        if self._unresolved_work(graph):
+        members = self.execution_members(graph)
+        if any(attempt.active_job_ids for _, _, _, attempt in members) or self._model_outcome_unknown(graph, members):
             return False
+        self._cancel_unsubmitted_operations(graph)
+        if self._unresolved_operations(graph):
+            return False
+        if len(members) > 2 or graph.root_attempt.state == "ended":
+            # An expired run must not leave a pre-admitted Reviewer or an
+            # unstarted rework child runnable. Terminal child history is immutable.
+            with self.store.transaction() as tx:
+                for task, session, _grant, attempt in members:
+                    if task.state in {"succeeded", "failed", "cancelled"}:
+                        continue
+                    fence = self.fence(attempt)
+                    if attempt.state != "ended":
+                        tx.put_attempt(attempt.model_copy(update={
+                            "state": "ended", "exit_reason": "failed",
+                            "error_code": "run_deadline_expired",
+                        }), fence)
+                    tx.put_task(task.model_copy(update={
+                        "state": "failed", "revision": task.revision + 1,
+                    }), task.revision, fence)
+                    if session.state != "ended":
+                        tx.put_session(session.model_copy(update={"state": "ended"}))
+                tx.put_run(graph.run.model_copy(update={"state": "failed"}))
+            return True
         if graph.task.state == "succeeded":
             # Coding history is immutable. Expiration of the still-pending root
             # must not rewrite a successful child as a failed worker.
@@ -1220,7 +1331,7 @@ class RuntimeController:
             attempt_id=graph.attempt.attempt_id,
             generation=fence.generation,
             aggregate_revision=task.revision,
-            sequence=100 + outcome.turn_index,
+            sequence=100 + graph.sequence_offset + outcome.turn_index,
             event_type="workspace_worker_turn",
             created_at=datetime.now(UTC),
             safe_summary="Worker proposal committed; no repair acceptance inferred.",
@@ -1245,7 +1356,7 @@ class RuntimeController:
                 operation_id=identity.operation_id,
                 originating_attempt_id=graph.attempt.attempt_id,
                 generation=fence.generation,
-                destination_id=self.host_id,
+                destination_id=self.execution_host(receipt.run_id),
                 kind="execute",
                 payload=request,
             )
@@ -1273,7 +1384,7 @@ class RuntimeController:
             reply_to=None,
             task_id=task.task_id,
             created_at=event.created_at,
-            channel_sequence=100 + outcome.turn_index,
+            channel_sequence=100 + graph.sequence_offset + outcome.turn_index,
             body=body,
         )
         item = OutboxItem(
@@ -1357,7 +1468,7 @@ class RuntimeController:
             attempt_id=graph.attempt.attempt_id,
             generation=graph.attempt.generation,
             aggregate_revision=completed.revision,
-            sequence=1_000_000_000,
+            sequence=1_000_000_000 + graph.sequence_offset,
             event_type="coding_stage_recorded",
             created_at=datetime.now(UTC),
             safe_summary=reason,
@@ -1365,7 +1476,7 @@ class RuntimeController:
         common = {
             "run_id": graph.run.run_id,
             "channel_id": graph.grant.permitted_channels[0],
-            "sender_id": self.host_id,
+            "sender_id": self.execution_host(receipt.run_id),
             "sender_kind": "system",
             "type": "system_event",
             "correlation_id": None,
@@ -1550,7 +1661,7 @@ class RuntimeController:
                         attempt_id=graph.attempt.attempt_id,
                         generation=graph.attempt.generation,
                         aggregate_revision=completed.revision,
-                        sequence=1_000_000_000,
+                        sequence=1_000_000_000 + graph.sequence_offset,
                         event_type="coder_failed",
                         created_at=datetime.now(UTC),
                         safe_summary=reason,
@@ -1672,6 +1783,68 @@ class RuntimeController:
                 tx.put_run(graph.run.model_copy(update={"state": "failed"}))
         return self.load(receipt)
 
+    def execution_members(
+        self, graph: RuntimeAdmission,
+    ) -> tuple[tuple[Task, AgentSession, Grant, Attempt], ...]:
+        """Exact same-run scopes, including the initial Coder after a rework switch."""
+        members = [
+            (graph.root_task, graph.root_session, graph.root_grant, graph.root_attempt),
+            (graph.task, graph.session, graph.grant, graph.attempt),
+        ]
+        if self.fixed_review:
+            if graph.round_index:
+                initial = self.load(graph.intake, initial=True)
+                members.append((initial.task, initial.session, initial.grant, initial.attempt))
+            members.extend(self.review_children(graph.intake))
+        unique = {}
+        for task, session, grant, attempt in members:
+            entry = (task, session, grant, attempt)
+            if (
+                task.run_id != graph.run.run_id or task.assignee != session.session_id
+                or session.run_id != task.run_id or grant.run_id != task.run_id
+                or task.grant_id != grant.grant_id or session.grant_id != grant.grant_id
+                or attempt.task_id != task.task_id or attempt.session_id != session.session_id
+                or attempt.generation != task.current_generation
+                or unique.get(task.task_id, entry) != entry
+            ):
+                raise RuntimeBlocked("same_run_execution_fence_unavailable")
+            unique[task.task_id] = entry
+        return tuple(unique.values())
+
+    def _model_outcome_unknown(self, graph, members) -> bool:
+        """A host restart clears the live flag, not a durable request admission."""
+        for task, session, _grant, attempt in members:
+            if task.parent_task_id is None:  # This host's coordinator never calls a model.
+                continue
+            # A committed effect proves that its model invocation already returned.
+            # Only the next effect slot can still contain an unobserved request.
+            slot = 0 if attempt.last_durable_turn is None else attempt.last_durable_turn + 1
+            key = f"{attempt.attempt_id}:turn:{slot}"
+            with self.store.transaction() as tx:
+                first = tx.get_reservation(stable_id("reservation", key))
+            if first is None:
+                continue  # A corrected request can only follow an observed ordinary one.
+            receipts = self.cleanup_model_receipts(graph, attempt)
+            ended = {
+                (r.identity.budget_reservation_id, r.identity.request_id)
+                for r in receipts
+                if (r.identity.run_id, r.identity.task_id, r.identity.attempt_id,
+                    r.identity.session_id, r.identity.generation)
+                == (graph.run.run_id, task.task_id, attempt.attempt_id, session.session_id, attempt.generation)
+                and r.model_request is not None and r.model_request.identity == r.identity
+                and (r.model_request.request_attempts == 0 or r.model_request.status in {"validated", "invalid_decision"}
+                     or (r.model_request.provider == "fake" and r.model_request.status == "provider_error"))
+            }
+            # Corrections reuse this effect slot, never its physical request ID.
+            # Serial N is admitted only after N observed turns: include N itself,
+            # whose receipt may never have been written. Do not scan a budget limit.
+            with self.store.transaction() as tx:
+                holds = [first, *(tx.get_reservation(stable_id("reservation", f"{key}:corrected:{n}"))
+                                  for n in range(slot + 1, len(receipts) + 1))]
+            if any(hold is not None and (hold.reservation_id, hold.request_id) not in ended for hold in holds):
+                return True
+        return False
+
     def cancel(self, receipt: IntakeReceipt) -> bool:
         """Revoke before cleanup; unknown live jobs keep cancellation pending."""
         key = self._key(receipt.project_id, receipt.owner_id, receipt.client_request_id)
@@ -1707,20 +1880,19 @@ class RuntimeController:
                 tx.put_run(run.model_copy(update={"state": "cancelled"}))
                 return True
         graph = self.load(receipt)
+        members = self.execution_members(graph)
+        model_live = self._model_active and self._model_run_id in {None, receipt.run_id}
         if graph.run.state in {"cancelled", "failed", "succeeded"}:
             return (
-                not graph.root_attempt.active_job_ids
-                and not graph.attempt.active_job_ids
+                not model_live and not any(attempt.active_job_ids for _, _, _, attempt in members)
                 and not self._unresolved_operations(graph)
+                and not self._model_outcome_unknown(graph, members)
             )
         now = datetime.now(UTC)
         with self.store.transaction() as tx:
             if graph.run.state != "cancelling":
                 tx.put_run(graph.run.model_copy(update={"state": "cancelling"}))
-            for task, grant, attempt in (
-                (graph.root_task, graph.root_grant, graph.root_attempt),
-                (graph.task, graph.grant, graph.attempt),
-            ):
+            for task, _session, grant, attempt in members:
                 if grant.revocation_state != "revoked":
                     tx.put_grant(
                         grant.model_copy(
@@ -1739,21 +1911,19 @@ class RuntimeController:
                         self.fence(attempt),
                     )
         graph = self.load(receipt)
+        members = self.execution_members(graph)
         # Pending means the durable submit-start marker was never committed, so
         # even a previously claimed pending intent has not reached the executor.
         # Running/uncertain receipts remain pending cleanup without a job ID.
         self._cancel_unsubmitted_operations(graph)
         if (
-            graph.root_attempt.active_job_ids
-            or graph.attempt.active_job_ids
+            model_live or any(attempt.active_job_ids for _, _, _, attempt in members)
             or self._unresolved_operations(graph)
+            or self._model_outcome_unknown(graph, members)
         ):
             return False
         with self.store.transaction() as tx:
-            for task, session, attempt in (
-                (graph.root_task, graph.root_session, graph.root_attempt),
-                (graph.task, graph.session, graph.attempt),
-            ):
+            for task, session, _grant, attempt in members:
                 if attempt.state != "ended":
                     tx.put_attempt(
                         attempt.model_copy(

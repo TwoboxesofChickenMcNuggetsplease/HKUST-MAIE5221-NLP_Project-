@@ -9,32 +9,44 @@ from __future__ import annotations
 
 import json
 import os
+import select
 import socket
 import stat
+import threading
 from collections.abc import Mapping
 from http import HTTPStatus
-from http.server import BaseHTTPRequestHandler, HTTPServer
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from time import monotonic
 from typing import Any
 from urllib.parse import parse_qs, urlsplit
 
-from pydantic import BaseModel, ValidationError
+from pydantic import BaseModel, TypeAdapter, ValidationError
 
+from macp.contracts.domain import RunId
 from macp.runtime.coder_proposals import CoderProposalHooks
 from macp.runtime.dispatch import ToolRuntimeConfig
 from macp.runtime.engine import RuntimeBlocked
 from macp.runtime.evidence import EvidenceRuntimeConfig
+from macp.runtime.host_wait import external_call, servicing_controls
 from macp.runtime.publication import ExportRuntimeConfig
 from macp.storage.sqlite_store import SQLiteStore, StoreError
 from macp.workspace.bridge import WorkspaceBridge
+from macp.workspace.control_queue import OwnerQueue, QueueUnavailable
+from macp.workspace.control_views import bound_run, export_work, work_status
 from macp.workspace.driver import CoderWorkflowConfig
 from macp.workspace.models import (
     CancelWorkItem,
     ClaimWorkItem,
+    ClarifyWorkItem,
     PostMessage,
+    ResumeByRun,
+    ReviewDelivery,
     StartWorkItem,
     SubmitWorkItem,
+    WorkItemId,
 )
+from macp.workspace.resume_control import ResumeWorkItem
 from macp.workspace.store import (
     WorkspaceAuthorizationError,
     WorkspaceConflictError,
@@ -44,6 +56,8 @@ from macp.workspace.store import (
 API_VERSION = "workspace-api/1"
 MAX_REQUEST_BYTES = 65536
 CSRF_HEADER_VALUE = "workspace-v1"
+_OWNER_POLL_INTERVAL = 0.025
+_DEADLINE_SWEEP_INTERVAL = 0.5
 
 
 class _WindowsTokenSecurity:
@@ -329,6 +343,7 @@ class WorkspaceService:
             self._configure_host()
             self.bridge.reconcile_pending()
             self.workspace.reconcile_starts()
+            self.workspace.reconcile_resumes()
         except BaseException:
             if hasattr(self, "workspace"):
                 self.workspace.close()
@@ -343,6 +358,24 @@ class WorkspaceService:
 
     def _start_workflow(self, work_item_id: str):
         return self.bridge.dispatch_workflow(work_item_id)
+
+    def _resume(self, member, request):
+        from macp.workspace.continue_host import advance, resolve
+
+        command, first = self.workspace.begin_resume(
+            member, request, resolve=lambda actor, work_id: resolve(self, actor, work_id))
+        if first:
+            try:
+                result = advance(self, member, command)
+            except Exception:  # noqa: BLE001 - an unknown external effect is not replayable.
+                self.workspace.finish_resume(command.command_id, "uncertain", None, "resume_outcome_unknown")
+                if self.workspace.get_item(member, request.work_item_id).cancel_requested:
+                    self.bridge.cancel(request.work_item_id)
+                raise APIError(HTTPStatus.SERVICE_UNAVAILABLE, "resume_outcome_unknown") from None
+            command = self.workspace.finish_resume(command.command_id, result.state, result.model_requests, result.error_code)
+            if self.workspace.get_item(member, request.work_item_id).cancel_requested:
+                self.bridge.cancel(request.work_item_id)
+        return {"command": command, "item": self.workspace.get_item(member, request.work_item_id)}
 
     def __exit__(self, *_exc: object) -> None:
         self.close()
@@ -377,7 +410,16 @@ class WorkspaceService:
             elif method == "POST":
                 if query:
                     raise APIError(HTTPStatus.BAD_REQUEST, "unexpected_query")
-                result = self._write(member, parts.path, body)
+                if parts.path in {"/v1/start", "/v1/resume"}:
+                    if getattr(self, "_dispatch_active", False):
+                        raise APIError(HTTPStatus.CONFLICT, "dispatch_already_active")
+                    self._dispatch_active = True
+                    try:
+                        result = self._write(member, parts.path, body)
+                    finally:
+                        self._dispatch_active = False
+                else:
+                    result = self._write(member, parts.path, body)
             else:
                 raise APIError(HTTPStatus.METHOD_NOT_ALLOWED, "method_not_allowed")
             return {"api_version": API_VERSION, "data": json_value(result)}
@@ -420,6 +462,16 @@ class WorkspaceService:
         if path == "/v1/evidence":
             values = self._query(query, {"work_item_id"})
             return self.bridge.evidence_view(member, values["work_item_id"])
+        if path in {"/v1/status", "/v1/export"}:
+            values = self._query(query, {"work_item_id", "run_id"})
+            if len(values) != 1:
+                raise APIError(HTTPStatus.BAD_REQUEST, "invalid_query")
+            if "run_id" in values:
+                item_id = self.workspace.visible_item_by_run(member, TypeAdapter(RunId).validate_python(values["run_id"])).work_item_id
+            else:
+                item_id = TypeAdapter(WorkItemId).validate_python(values["work_item_id"])
+            reader = work_status if path == "/v1/status" else export_work
+            return reader(self, member, item_id)
         if path in ("/v1/messages", "/v1/events"):
             allowed = {"after", "limit"}
             if path == "/v1/messages":
@@ -443,7 +495,24 @@ class WorkspaceService:
         if path == "/v1/messages":
             return self.workspace.post(member, PostMessage.model_validate_json(body))
         if path == "/v1/items":
-            return self.workspace.submit(member, SubmitWorkItem.model_validate_json(body))
+            return self.workspace.submit(member, SubmitWorkItem.model_validate_json(body),
+                                         root_state=self._work_root_state)
+        if path == "/v1/clarifications":
+            item = self.workspace.clarify(member, ClarifyWorkItem.model_validate_json(body),
+                                          root_state=self._work_root_state)
+            if self.bridge.controller.fixed_review:
+                self.bridge.project_review_supersession(item.work_item_id)
+            return item  # The stable write receipt; status separately shows subsequent projections.
+        if path == "/v1/delivery-reviews":
+            return self.workspace.review_delivery(member, ReviewDelivery.model_validate_json(body),
+                                                  resolve_target=self.bridge.delivery_target)
+        if path == "/v1/resume":
+            request = TypeAdapter(ResumeWorkItem | ResumeByRun).validate_json(body)
+            if isinstance(request, ResumeByRun):
+                item = self.workspace.visible_item_by_run(member, request.run_id)
+                request = ResumeWorkItem(work_item_id=item.work_item_id, expected_revision=request.expected_revision,
+                                         idempotency_key=request.idempotency_key)
+            return self._resume(member, request)
         if path == "/v1/claims":
             command = self.workspace.claim(member, ClaimWorkItem.model_validate_json(body))
             bindings = self.workspace.bindings(command.work_item_id)
@@ -460,9 +529,10 @@ class WorkspaceService:
             if first:
                 try:
                     if self.bridge.workflow is None:
-                        turn = self.bridge.dispatch_fake(command.work_item_id)
+                        turn = external_call(lambda: self.bridge.dispatch_fake(command.work_item_id))
                         state = "applied"
-                        model_requests = int(turn.request_record is not None)
+                        record = turn.request_record
+                        model_requests = record.request_attempts if record is not None else 0
                         decision_kind = None if turn.decision is None else turn.decision.kind
                         error_code = turn.error_code
                     else:
@@ -470,6 +540,9 @@ class WorkspaceService:
                         state, model_requests = result.state, result.model_requests
                         decision_kind, error_code = result.decision_kind, result.error_code
                 except Exception:  # noqa: BLE001 - uncertain starts never silently retry.
+                    item = self.workspace.work_item(command.work_item_id)
+                    if item is not None and item.cancel_requested:
+                        self.bridge.cancel(item.work_item_id)
                     self.workspace.finish_start(
                         command.command_id, state="uncertain", model_requests=None,
                         decision_kind=None, error_code="dispatch_outcome_unknown",
@@ -481,9 +554,12 @@ class WorkspaceService:
                     decision_kind=decision_kind,
                     error_code=error_code,
                 )
-                if self.bridge.workflow is not None and state == "applied":
+                item = self.workspace.work_item(command.work_item_id)
+                if item.cancel_requested:
+                    self.bridge.cancel(item.work_item_id)
+                elif self.bridge.workflow is not None and state == "applied":
                     claim = self.workspace.command_for_item(command.work_item_id)
-                    if self.workspace.authorize_command(claim.command_id, for_dispatch=False):
+                    if self.workspace.authorize_input(claim.command_id, for_dispatch=False, input_revision=item.input_revision):
                         self.bridge.project_status(command.work_item_id)
             return {
                 "command": command,
@@ -494,6 +570,10 @@ class WorkspaceService:
             self.bridge.cancel(item.work_item_id)
             return self.workspace.get_item(member, item.work_item_id)
         raise APIError(HTTPStatus.NOT_FOUND, "endpoint_not_found")
+
+    def _work_root_state(self, member, work_item_id):
+        run = bound_run(self, member, work_item_id)
+        return run.state if run else None
 
 
 def write_member_tokens(
@@ -540,8 +620,13 @@ def write_member_tokens(
         os.fsync(handle.fileno())
 
 
-class WorkspaceHTTPServer(HTTPServer):
-    """A single synchronous server: sockets cannot create parallel DB writers."""
+class WorkspaceHTTPServer(ThreadingHTTPServer):
+    """Socket workers only parse HTTP; one owner performs ALL authenticated state changes.
+
+    A synchronous POST still returns its durable observation. In-flight I/O pumps
+    other authenticated requests *outside* transactions, without a second writer,
+    execution slot, scheduler or database connection.
+    """
 
     allow_reuse_address = False
 
@@ -554,6 +639,10 @@ class WorkspaceHTTPServer(HTTPServer):
             raise ValueError("The workspace API binds only to IPv4 loopback.")
         self.service = service
         super().__init__(address, WorkspaceRequestHandler)
+        self._owners = OwnerQueue()
+        self._clients = threading.BoundedSemaphore(32)
+        self._next_deadline_sweep = monotonic()
+        self.service.bridge.on_owner = self._owners.call
         self.authority = f"127.0.0.1:{self.server_port}"
         self.origin = f"http://{self.authority}"
 
@@ -562,9 +651,59 @@ class WorkspaceHTTPServer(HTTPServer):
         connection.settimeout(5)
         return connection, address
 
+    def process_request(self, request: socket.socket, client_address: Any) -> None:
+        if not self._clients.acquire(blocking=False):
+            self.shutdown_request(request)
+            return
+        try:
+            super().process_request(request, client_address)
+        except BaseException:
+            self._clients.release()
+            raise
+
+    def process_request_thread(self, request: socket.socket, client_address: Any) -> None:
+        try:
+            super().process_request_thread(request, client_address)
+        finally:
+            self._clients.release()
+
+    def _poll_controls(self) -> None:
+        # serve_forever's owner may be inside a start/resume. Accept at most one
+        # additional socket without blocking it on request parsing (e.g. slow input).
+        if select.select([self], [], [], 0)[0]:
+            self._handle_request_noblock()
+        self._owners.poll()
+
+    def call_service(self, token: str, method: str, path: str, body: bytes) -> dict:
+        def run():
+            # Only executions may yield. A cancel/inspect request must finish
+            # before another cancel can recursively reconcile the same job.
+            execute = method == "POST" and path in {"/v1/start", "/v1/resume"}
+            with servicing_controls(self._poll_controls if execute else None):
+                return self.service.request(token, method, path, body)
+
+        try:
+            return self._owners.call(run)
+        except QueueUnavailable:
+            raise APIError(HTTPStatus.SERVICE_UNAVAILABLE, "host_unavailable") from None
+
+    def server_close(self) -> None:
+        if hasattr(self, "_owners"):
+            self._owners.close()
+            self.service.bridge.on_owner = None
+        super().server_close()
+
+    def serve_forever(self, poll_interval: float = 0.5) -> None:
+        # A parsed request can arrive just after socket acceptance; service the
+        # owner queue promptly even without a second incoming connection.
+        super().serve_forever(poll_interval=min(poll_interval, _OWNER_POLL_INTERVAL))
+
     def service_actions(self) -> None:
         """Owner-thread, model-free deadline maintenance, independent of reads."""
-        self.service.bridge.maintain_deadlines()
+        self._owners.poll()
+        if monotonic() >= self._next_deadline_sweep:
+            self.service.bridge.maintain_deadlines()
+            self._next_deadline_sweep = monotonic() + _DEADLINE_SWEEP_INTERVAL
 
 
 class WorkspaceRequestHandler(BaseHTTPRequestHandler):
@@ -635,7 +774,7 @@ class WorkspaceRequestHandler(BaseHTTPRequestHandler):
                     raise APIError(HTTPStatus.BAD_REQUEST, "incomplete_request")
             elif self.headers.get("Content-Length") not in (None, "0"):
                 raise APIError(HTTPStatus.BAD_REQUEST, "unexpected_request_body")
-            result = self.server.service.request(token, self.command, self.path, body)
+            result = self.server.call_service(token, self.command, self.path, body)
             self._reply(HTTPStatus.OK, result)
         except APIError as exc:
             # On Windows, closing with an unread, small POST body can reset the

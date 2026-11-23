@@ -131,6 +131,7 @@ def _patch_valid(graph, artifact, proposal, base, operation_id):
             graph.grant.subject_id: {"read", "share"},
             graph.root_session.agent_id: {"read"},
             graph.run.owner_id: {"read"},
+            **({graph.reviewer_agent_id: {"read"}} if graph.reviewer_agent_id is not None else {}),
         }
     )
 
@@ -231,8 +232,7 @@ def _same_scope(a, b):
 
 def _target(graph, proposal, patch, checks):
     return (
-        proposal.args.target_task_id == graph.root_task.task_id
-        and proposal.args.target_agent_id == graph.root_session.agent_id
+        (proposal.args.target_task_id, proposal.args.target_agent_id) == graph.handoff_target
         and proposal.args.artifact_ids == (patch.artifact_id,)
         and tuple(proposal.args.check_operation_ids) == tuple(checks)
     )
@@ -378,7 +378,7 @@ def commit_proposal(controller, receipt, graph, outcome, operation, authorize):
         attempt_id=graph.attempt.attempt_id,
         generation=graph.attempt.generation,
         aggregate_revision=task.revision,
-        sequence=sequence,
+        sequence=sequence + graph.sequence_offset,
         event_type=_EVENTS[kind],
         created_at=now,
         safe_summary=_SUMMARIES[kind],
@@ -388,7 +388,7 @@ def commit_proposal(controller, receipt, graph, outcome, operation, authorize):
         run_id=graph.run.run_id,
         task_id=task.task_id,
         channel_id=graph.grant.permitted_channels[0],
-        sender_id=controller.host_id,
+        sender_id=controller.execution_host(graph.run.run_id),
         sender_kind="system",
         type="system_event",
         recipient_ids=(graph.root_session.agent_id,),

@@ -18,8 +18,10 @@ from macp.contracts.domain import (
     ContractModel,
     GrantId,
     NonNegativeInt,
+    OperationId,
     ProfileId,
     ProjectId,
+    RequestId,
     RunId,
     SessionId,
     Sha256,
@@ -130,12 +132,16 @@ class WorkItem(WorkspaceRecord):
     )
     revision: PositiveRevision = 1
     input_revision: PositiveRevision = 1
+    acknowledged_input_revision: NonNegativeInt = 0
+    predecessor_id: WorkItemId | None = None
     claim_revision: NonNegativeInt = 0
     owner_id: UserId | None = None
     delivery_state: Literal["todo", "in_progress", "in_review", "done", "closed"] = (
         "todo"
     )
-    stage: Literal["pending", "coder", "blocked", "complete"] = "pending"
+    stage: Literal["pending", "coder", "reviewer", "rework_coder", "rework_reviewer", "blocked", "complete"] = "pending"
+    root_state: Literal["active", "paused", "cancelling", "succeeded", "failed", "cancelled"] | None = None
+    delivery_accepted: bool = False
     cancel_requested: bool = False
     execution_outcome: str | None = None
     waiting_reason: str | None = None
@@ -153,6 +159,12 @@ class WorkItem(WorkspaceRecord):
             raise ValueError("A todo item cannot have an owner.")
         if self.delivery_state == "closed" and self.cleanup_status != "acknowledged":
             raise ValueError("Closing requires acknowledged cleanup.")
+        if self.acknowledged_input_revision > self.input_revision:
+            raise ValueError("A worker cannot acknowledge a future input.")
+        if (self.delivery_state == "done") != self.delivery_accepted:
+            raise ValueError("Done requires a separate authenticated delivery acceptance.")
+        if self.predecessor_id == self.work_item_id:
+            raise ValueError("A predecessor must be a distinct work item.")
         if not self.acceptance_criteria:
             raise ValueError("Acceptance criteria are required.")
         return self
@@ -256,6 +268,7 @@ class PostMessage(WorkspaceRecord):
 
 class SubmitWorkItem(WorkspaceRecord):
     source_message_id: WorkspaceMessageId
+    predecessor_id: WorkItemId | None = None
     teammate_id: TeamAgentId = "teammate_coder"
     objective: ShortText
     acceptance_criteria: tuple[ShortText, ...] = Field(
@@ -291,6 +304,91 @@ class StartWorkItem(WorkspaceRecord):
     work_item_id: WorkItemId
     expected_revision: PositiveRevision
     idempotency_key: RequestKey
+
+
+class ResumeByRun(WorkspaceRecord):
+    """Wire alias only. The host resolves it to the canonical command before CAS."""
+
+    run_id: RunId
+    expected_revision: PositiveRevision
+    idempotency_key: RequestKey
+
+
+class ClarifyWorkItem(WorkspaceRecord):
+    """New requirement in a thread, not a tool permission or a request to dispatch."""
+
+    work_item_id: WorkItemId
+    expected_revision: PositiveRevision
+    idempotency_key: RequestKey
+    # B's frozen turn contract never silently truncates a pending clarification.
+    body: Annotated[str, StringConstraints(strict=True, min_length=1, max_length=512)]
+
+
+class InputAcknowledgement(WorkspaceRecord):
+    work_item_id: WorkItemId
+    run_id: RunId
+    task_id: TaskId
+    attempt_id: AttemptId
+    request_id: RequestId
+    after_revision: PositiveRevision
+    input_revision: PositiveRevision
+    message_hashes: tuple[Sha256, ...] = Field(max_length=8)
+    projected_message_hashes: tuple[Sha256, ...] = Field(default=(), max_length=8)
+
+
+class DeliveryTarget(WorkspaceRecord):
+    """A trusted resolver's *readback*, never a client request type.
+
+    The resolver checks v1 terminal success, current item/candidate identity,
+    artifact access, completed Reviewer and actual separate passing checks.
+    """
+
+    work_item_id: WorkItemId
+    run_id: RunId
+    claim_revision: PositiveRevision
+    input_revision: PositiveRevision
+    candidate_sha256: Sha256
+    snapshot_sha256: Sha256
+    coder_check_operation_ids: tuple[OperationId, ...] = Field(min_length=1, max_length=8)
+    root_check_operation_ids: tuple[OperationId, ...] = Field(min_length=1, max_length=8)
+    reviewer_task_id: TaskId
+    reviewer_attempt_id: AttemptId
+    review_request_id: RequestId
+
+    @model_validator(mode="after")
+    def separate_checks(self) -> DeliveryTarget:
+        checks = self.coder_check_operation_ids + self.root_check_operation_ids
+        if len(checks) != len(set(checks)):
+            raise ValueError("Coding and independent final checks require distinct operations.")
+        return self
+
+
+class ReviewDelivery(WorkspaceRecord):
+    work_item_id: WorkItemId
+    expected_revision: PositiveRevision
+    input_revision: PositiveRevision
+    input_sha256: Sha256 | None = None
+    candidate_sha256: Sha256
+    snapshot_sha256: Sha256
+    check_operation_ids: tuple[OperationId, ...] = Field(min_length=2, max_length=16)
+    decision: Literal["accept", "reject"]
+    idempotency_key: RequestKey
+
+    @model_validator(mode="after")
+    def unique_checks(self) -> ReviewDelivery:
+        if len(self.check_operation_ids) != len(set(self.check_operation_ids)):
+            raise ValueError("A delivery review cannot repeat a check reference.")
+        return self
+
+
+class DeliveryReview(WorkspaceRecord):
+    review_id: _key("deliveryreview")
+    actor_id: UserId
+    item_revision: PositiveRevision
+    input_sha256: Sha256
+    decision: Literal["accept", "reject"]
+    created_at: UtcDateTime
+    target: DeliveryTarget
 
 
 class WorkspaceSetup(WorkspaceRecord):

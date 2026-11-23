@@ -30,6 +30,7 @@ from macp.contracts.ports import (
     OutboxItem,
 )
 from macp.runtime.evidence import EvidenceVerifier
+from macp.runtime.host_wait import wait_external
 from macp.runtime.publication import ExportVerifier
 from macp.workspace.teammates import TeammateBinding
 
@@ -217,10 +218,10 @@ class ToolDispatcher:
             and request.run_id == graph.run.run_id
             and request.session_id == graph.session.session_id
             and graph.attempt.state == "running"
-            and graph.attempt.lease_owner == self.controller.host_id
+            and graph.attempt.lease_owner == self.controller.execution_host(graph.run.run_id)
             and graph.attempt.lease_expires_at > now
             and graph.root_attempt.state == "running"
-            and graph.root_attempt.lease_owner == self.controller.host_id
+            and graph.root_attempt.lease_owner == self.controller.execution_host(graph.run.run_id)
             and graph.root_attempt.lease_expires_at > now
             and not graph.root_attempt.active_job_ids
             and request.deadline_at <= graph.run.wall_deadline_at
@@ -251,7 +252,7 @@ class ToolDispatcher:
 
         # An executor may await; the SQLite writer always stays on its owner thread.
         with ThreadPoolExecutor(max_workers=1) as pool:
-            observed = pool.submit(lambda: asyncio.run(invoke())).result()
+            observed = wait_external(pool.submit(lambda: asyncio.run(invoke())))
         observed = JobObservation.model_validate(observed)
         if (
             observed.operation_id != request.identity.operation_id
@@ -321,7 +322,7 @@ class ToolDispatcher:
                 with self.controller.store.transaction() as tx:
                     claim = tx.claim_delivery(
                         item.dispatch_id,
-                        self.controller.host_id,
+                        self.controller.execution_host(graph.run.run_id),
                         now,
                         now + timedelta(seconds=request.timeout_seconds + 5),
                     )
@@ -359,7 +360,7 @@ class ToolDispatcher:
                 # claim; inspection of a known job needs no new model operation.
                 now = datetime.now(UTC)
                 if item.state == "claimed" and item.claim_expires_at > now:
-                    if item.claim_owner != self.controller.host_id:
+                    if item.claim_owner != self.controller.execution_host(graph.run.run_id):
                         continue
                     claim = DeliveryClaim(
                         dispatch_id=item.dispatch_id,
@@ -371,7 +372,7 @@ class ToolDispatcher:
                     with self.controller.store.transaction() as tx:
                         claim = tx.claim_delivery(
                             item.dispatch_id,
-                            self.controller.host_id,
+                            self.controller.execution_host(graph.run.run_id),
                             now,
                             now + timedelta(seconds=request.timeout_seconds + 5),
                         )
