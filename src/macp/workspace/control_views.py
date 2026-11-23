@@ -151,7 +151,9 @@ def export_work(service, member, work_item_id):
         if claim is None:
             raise WorkspaceConflictError("The accounting claim is unavailable.")
         metrics = {
-            **service.workspace.observed_request_metrics(member, work_item_id),
+            **service.workspace.observed_request_metrics(
+                member, work_item_id, bound_run_id=run.run_id if run else None
+            ),
             "budget_model_calls": claim.budget.max_model_calls,
             "budget_tokens": claim.budget.max_tokens,
             "wall_deadline_at": claim.deadline_at.isoformat().replace("+00:00", "Z"),

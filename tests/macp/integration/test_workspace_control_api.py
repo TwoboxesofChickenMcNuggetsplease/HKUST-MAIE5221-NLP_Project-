@@ -17,6 +17,30 @@ def view(host, token, item_id, kind="status"):
     return host.request(token, "GET", f"/v1/{kind}?work_item_id={item_id}")["data"]
 
 
+def test_export_counts_recorded_attempt_after_interrupted_command(tmp_path, monkeypatch):
+    class Interrupted(Exception):
+        pass
+
+    def stop_before_command_receipt(*args, **kwargs):
+        raise Interrupted
+
+    database = tmp_path / "interrupted.sqlite"
+    with WorkspaceService(database) as host:
+        item, _, _ = api.claim_item(host)
+        owner, peer = api.token_for(host), api.token_for(host, 1)
+        item_id = item["work_item_id"]
+        with monkeypatch.context() as hook:
+            hook.setattr(host.workspace, "finish_start", stop_before_command_receipt)
+            with pytest.raises(Interrupted):
+                api.api_action(host, "/v1/start", api.start_request(item))
+    with WorkspaceService(database) as reopened:
+        assert reopened.workspace.start_for_item(item_id).state == "uncertain"
+        report = view(reopened, owner, item_id, "export")
+        assert report["metrics"]["observed_model_requests"] == 1
+        assert report["metrics"]["reported_model_requests"] is None
+        assert view(reopened, peer, item_id, "export")["metrics"] is None
+
+
 def test_authorized_thread_inputs_are_versioned_and_reports_exclude_content(tmp_path):
     database = tmp_path / "public.sqlite"
     with WorkspaceService(database) as host:

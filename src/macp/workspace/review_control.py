@@ -471,8 +471,10 @@ class ReviewControlMixin:
         review = DeliveryReview.model_validate_json(row[0]) if row else None
         return review if review is not None and review.target == target else None
 
-    def observed_request_metrics(self, member: Member, work_item_id: str) -> dict:
-        """Count reported dispatches, never estimate missing usage from a reserved budget."""
+    def observed_request_metrics(
+        self, member: Member, work_item_id: str, *, bound_run_id: str | None = None
+    ) -> dict:
+        """Reconcile command reports with physical attempts on this item's root."""
         from macp.workspace.resume_control import ResumeCommand
         from macp.workspace.store import WorkspaceAuthorizationError
 
@@ -492,12 +494,20 @@ class ReviewControlMixin:
                 )
             )
         counts = [command.model_requests for command in commands]
+        # Each usage row represents a unique (request_id, request_attempt_index).
+        # It survives a crash between observing a request and finishing the command.
+        durable = 0
+        if bound_run_id is not None:
+            # The composed workspace service stores both schemas in this database.
+            durable = self._connection.execute(
+                "SELECT COUNT(*) FROM usage JOIN collab_bindings USING (run_id) "
+                "WHERE collab_bindings.work_item_id = ? AND run_id = ?", (work_item_id, bound_run_id),
+            ).fetchone()[0]
+        known = sum(value for value in counts if value is not None)
         return {
-            "observed_model_requests": sum(
-                value for value in counts if value is not None
-            ),
-            "reported_model_requests": sum(counts)
-            if all(
+            "observed_model_requests": max(known, durable),
+            "reported_model_requests": known
+            if known >= durable and all(
                 command.state == "applied" and command.model_requests is not None
                 for command in commands
             )
