@@ -32,6 +32,14 @@ def test_inclusive_sum_common_root_budget(tmp_path, record_property, mode, model
         thread_id = host.setup.thread.thread_id
         claim = host.workspace.command_for_item(work)
         stages = host.workspace.stage_bindings(work)
+        turns = list(host.workspace.coder_receipts(work, binding["attempt_id"]))
+        for stage in stages:
+            if stage.stage == "rework_coder":
+                turns.extend(host.workspace.coder_receipts(work, stage.attempt_id))
+            elif stage.stage in {"reviewer", "rework_reviewer"}:
+                turn = host.workspace.review_turn_for(stage.attempt_id)
+                assert turn is not None
+                turns.append(turn)
         with host.runtime.transaction() as tx:
             root = tx.get_run(run)
         ops = [host.runtime.get_operation(entry.operation_id) for entry in host.runtime.list_outbox(run)
@@ -68,6 +76,18 @@ def test_inclusive_sum_common_root_budget(tmp_path, record_property, mode, model
     assert all(task["parent_task_id"] == (None if task["task_id"] == root.root_task_id else root.root_task_id)
                for task in tasks)
     observed = Counter(roles[row["task_id"]] for row in usage)
+    assert Counter(
+        turn.identity.request_id for turn in turns if turn.model_request and turn.model_request.request_attempts
+    ) == Counter(row["request_id"] for row in usage)
+    notes = [
+        {
+            "role": roles[turn.identity.task_id], "request_id": turn.identity.request_id,
+            "notes_version": turn.notes_version, "notes_sha256": turn.notes_sha256,
+            "included_notes": [ref.model_dump() for ref in turn.included_notes]
+            if turn.included_notes is not None else None,
+        }
+        for turn in turns
+    ]
     expected = {"coder": 6}
     if mode != "off":
         expected["reviewer"] = 1
@@ -94,6 +114,7 @@ def test_inclusive_sum_common_root_budget(tmp_path, record_property, mode, model
         "root_ledger_id": root.root_ledger_id, "deadline": root.wall_deadline_at.isoformat(),
         "candidate": final["candidate_snapshot"], "coder_checks": candidate["required_check_ids"],
         "root_check": final["operation_id"], "observed_model_calls_by_role": dict(observed),
+        "request_note_receipts": notes,
         "model_seconds": sum(row["duration_ms"] for row in usage) / 1000,
         "tool_calls": len(ops), "tool_seconds": sum(op.result.duration_ms for op in ops) / 1000,
         "submission_to_root_check_seconds": elapsed.total_seconds(), "summary": report["summary"],
