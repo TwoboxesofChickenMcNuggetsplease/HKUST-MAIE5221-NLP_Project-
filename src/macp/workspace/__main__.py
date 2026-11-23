@@ -15,11 +15,11 @@ from http.client import HTTPConnection
 from pathlib import Path, PureWindowsPath
 from urllib.parse import urlencode, urlsplit
 
+from macp.runtime.fixture_catalog import FIXTURE_IDS
+from macp.workspace.fixture_options import PILOT_MODES, FixtureUnavailable
+
 
 def _parser() -> argparse.ArgumentParser:
-    from macp.runtime.fixture_catalog import FIXTURE_IDS
-    from macp.workspace.fixture_host import PILOT_MODES
-
     parser = argparse.ArgumentParser(
         prog="python -m macp.workspace",
         description="Authenticated local workspace and recoverable v1 intake.",
@@ -477,8 +477,6 @@ def _control(args: argparse.Namespace) -> int:
 
 
 def main(argv: Sequence[str] | None = None) -> int:
-    from macp.workspace.fixture_host import FixtureUnavailable
-
     parser = _parser()
     args = parser.parse_args(argv)
     if getattr(args, "image", None) and not getattr(args, "fixture", None):

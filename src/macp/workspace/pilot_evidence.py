@@ -144,6 +144,8 @@ def freeze_conditions(origin: CheckOrigin) -> FrozenConditions:
                     "workspace/single_root.py",
                     "workspace/bridge.py",
                     "workspace/review_pipeline.py",
+                    "workspace/__main__.py",
+                    "workspace/fixture_options.py",
                     "workspace/fixture_host.py",
                     "adapters/fake.py",
                 ),

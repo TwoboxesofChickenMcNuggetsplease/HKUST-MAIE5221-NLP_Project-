@@ -39,6 +39,7 @@ from macp.runtime.pilot_fixture_vault import FixtureVault
 from macp.runtime.publication import ExportEvidence, ExportRuntimeConfig
 from macp.sandbox.docker import DockerAvailability
 from macp.workspace.driver import CoderWorkflowConfig, CoderWorkflowStep
+from macp.workspace.fixture_options import PILOT_MODES, FixtureUnavailable
 from macp.workspace.models import ClaimWorkItem, SubmitWorkItem
 from macp.workspace.service import MAX_REQUEST_BYTES, APIError, WorkspaceService
 
@@ -49,15 +50,10 @@ FIXTURE_CRITERIA = ("Provide captured checks for the requested repair.",)
 DEFAULT_IMAGE = "macp-sandbox:week2"
 PILOT_BUDGET = BudgetRequest(max_model_calls=14, max_tokens=65536)
 PILOT_WALL_SECONDS = 600
-PILOT_MODES = ("single", "coder_reviewer")
 _TRANSCRIPT = (
     Path(__file__).resolve().parents[3]
     / "tests/data/workspace/coder_inclusive_sum.json"
 )
-
-
-class FixtureUnavailable(RuntimeError):
-    """A safe local prerequisite diagnostic, never an execution result."""
 
 
 def _docker_metadata(binary: Path, *args: str, endpoint: str | None = None) -> str:

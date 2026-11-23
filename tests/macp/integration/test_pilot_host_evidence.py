@@ -4,6 +4,10 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
+import subprocess
+import sys
+from pathlib import Path
 
 import pytest
 from test_fixture_host import BoundaryDouble
@@ -26,6 +30,28 @@ from macp.workspace.pilot_evidence import (
     freeze_conditions,
 )
 from macp.workspace.store import WorkspaceAuthorizationError
+
+
+def test_plain_cli_checks_paths_without_importing_the_fixture_executor(tmp_path):
+    # The full suite often preloads fixture_host. Use a fresh interpreter so
+    # a parser dependency cannot hide behind a cached executor module.
+    probe = """\
+import sys
+from macp.workspace.__main__ import _parser, main
+assert _parser().parse_args(['serve']).fixture is None
+try:
+    main(['serve', '--database', sys.argv[1], '--token-file', sys.argv[1]])
+except SystemExit as exc:
+    assert exc.code == 1
+else:
+    raise AssertionError('overlapping control paths were accepted')
+assert 'macp.workspace.fixture_host' not in sys.modules
+"""
+    env = {**os.environ, "PYTHONPATH": str(Path(__file__).resolve().parents[3] / "src")}
+    path = tmp_path / "must-not-be-opened"
+    subprocess.run([sys.executable, "-c", probe, str(path)], env=env, capture_output=True,
+                   check=True, timeout=30)
+    assert not path.exists()
 
 
 def _start(service, token):
