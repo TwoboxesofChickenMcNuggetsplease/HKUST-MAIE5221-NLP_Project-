@@ -491,6 +491,7 @@ class ReviewControlMixin:
 
     def observed_request_metrics(self, member: Member, work_item_id: str) -> dict:
         """Count durable attempts independently of start/resume command completion."""
+        from macp.workspace.request_accounting import observed_requests
         from macp.workspace.resume_control import ResumeCommand
         from macp.workspace.store import WorkspaceAuthorizationError
 
@@ -500,27 +501,12 @@ class ReviewControlMixin:
                 "Run accounting is available only to its claimant."
             )
         has_resume = self.has_resume_schema()
-        receipt_tables = []
-        if has_resume:
-            receipt_tables.append("collab_coder_turn_inputs")
-        if self._has_stage_schema():
-            receipt_tables.append("collab_review_turn_receipts")
-
-        # Older writers could leave a usage row even when the adapter never
-        # sent a request. Only a matching zero-attempt receipt disqualifies it;
-        # usage can commit before the turn receipt, and sent requests can fail.
-        query = """SELECT COUNT(*) FROM usage
-                   JOIN collab_bindings USING (run_id)
-                   WHERE collab_bindings.work_item_id = ?"""
-        for table in receipt_tables:
-            query += f""" AND NOT EXISTS (
-                SELECT 1 FROM {table} AS receipt
-                WHERE receipt.request_id = usage.request_id
-                  AND receipt.attempt_id = usage.attempt_id
-                  AND json_extract(receipt.data, '$.identity.run_id') = usage.run_id
-                  AND json_extract(receipt.data, '$.model_request.request_attempts') = 0
-            )"""
-        observed = self._connection.execute(query, (work_item_id,)).fetchone()[0]
+        observed = observed_requests(
+            self._connection,
+            work_item_id,
+            has_coder=has_resume,
+            has_reviewer=self._has_stage_schema(),
+        )
 
         # Command totals are separate; adding them would count the same requests twice.
         start = self.start_for_item(work_item_id)

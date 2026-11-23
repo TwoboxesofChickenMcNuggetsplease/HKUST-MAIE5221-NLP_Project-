@@ -1,0 +1,422 @@
+"""Persistent, authenticated software groups for Mid Test; no scheduler or live provider."""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+import secrets
+import sqlite3
+from contextlib import contextmanager
+from http import HTTPStatus
+from pathlib import Path
+from urllib.parse import parse_qs, urlsplit
+from uuid import uuid4
+
+from macp.workspace.midtest_contract import (
+    HUMANS,
+    ROLES,
+    AdapterReply,
+    Answer,
+    AuthorizedTurn,
+    CreateGroup,
+    FakeGroupAdapter,
+    GroupAdapter,
+    Message,
+    Question,
+)
+from macp.workspace.service import (
+    API_VERSION,
+    MAX_REQUEST_BYTES,
+    APIError,
+    _open_private_token_file,
+    read_member_tokens,
+)
+
+PREFIX = "/v1/midtest/"
+APPLICATION_ID = 0x4D545354
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS mt_meta(id TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS mt_humans(id TEXT PRIMARY KEY, token_hash TEXT UNIQUE NOT NULL);
+CREATE TABLE IF NOT EXISTS mt_groups(id TEXT PRIMARY KEY, name TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS mt_members(
+    group_id TEXT REFERENCES mt_groups, human TEXT REFERENCES mt_humans,
+    PRIMARY KEY(group_id,human));
+CREATE TABLE IF NOT EXISTS mt_roles(
+    group_id TEXT REFERENCES mt_groups, role TEXT NOT NULL, role_id TEXT UNIQUE NOT NULL,
+    PRIMARY KEY(group_id,role));
+CREATE TABLE IF NOT EXISTS mt_messages(
+    id TEXT PRIMARY KEY, group_id TEXT REFERENCES mt_groups, sequence INTEGER NOT NULL,
+    question_id TEXT NOT NULL, question_number INTEGER NOT NULL, kind TEXT NOT NULL,
+    data TEXT NOT NULL, UNIQUE(group_id,sequence));
+CREATE TABLE IF NOT EXISTS mt_artifacts(
+    id TEXT PRIMARY KEY, group_id TEXT REFERENCES mt_groups, message_id TEXT REFERENCES mt_messages,
+    name TEXT NOT NULL, content TEXT NOT NULL, sha256 TEXT NOT NULL);
+CREATE INDEX IF NOT EXISTS mt_artifact_message ON mt_artifacts(message_id);
+CREATE TABLE IF NOT EXISTS mt_actions(
+    human TEXT REFERENCES mt_humans, command_key TEXT, group_id TEXT REFERENCES mt_groups,
+    body_hash TEXT NOT NULL, state TEXT NOT NULL, response TEXT,
+    PRIMARY KEY(human,command_key));
+"""
+
+
+def _id(prefix: str) -> str:
+    return prefix + "_" + uuid4().hex
+
+
+def _hash(value: str) -> str:
+    return hashlib.sha256(value.encode("utf-8")).hexdigest()
+
+
+def _denied():
+    # A fabricated ID and an existing object outside the group look the same.
+    raise APIError(HTTPStatus.FORBIDDEN, "group_scope_denied")
+
+
+class MidTestHost:
+    """One synchronous owner; independent state, member credentials and role identities."""
+
+    def __init__(self, state: Path, *, adapter: GroupAdapter | None = None) -> None:
+        self.adapter = FakeGroupAdapter() if adapter is None else adapter
+        # A replaceable test double is not automatically B's transport or the shipped fake.
+        self.provider = "fake" if type(self.adapter) is FakeGroupAdapter else "injected"
+        self.hkgai = "not_run" if self.provider == "fake" else "not_verified"
+        self.state = Path(state).absolute()
+        self.state.mkdir(mode=0o700, parents=True, exist_ok=True)
+        database = self.state / "midtest.sqlite3"
+        self.token_file = self.state / "member-tokens.json"
+        if self.state.is_symlink() or database.is_symlink() or self.token_file.is_symlink():
+            raise ValueError("Use a trusted non-linked local Mid Test state directory.")
+        exists = database.exists()
+        if exists != self.token_file.exists():
+            raise ValueError(
+                "Incomplete Mid Test state; use the original database/token pair or a new directory."
+            )
+        self.db = sqlite3.connect(database, isolation_level=None)
+        self.db.row_factory = sqlite3.Row
+        try:
+            if exists and self.db.execute("PRAGMA application_id").fetchone()[0] != APPLICATION_ID:
+                raise ValueError("This is not a Mid Test database.")
+            self.db.execute("PRAGMA foreign_keys=ON")
+            self.db.executescript(SCHEMA)
+            with self.transaction():
+                if not exists:
+                    self.db.execute(f"PRAGMA application_id={APPLICATION_ID}")
+                    self._provision()
+                else:
+                    saved = read_member_tokens(self.token_file)
+                    host_id = self.db.execute("SELECT id FROM mt_meta").fetchone()
+                    tokens = saved.get("tokens")
+                    if (
+                        not host_id
+                        or saved.get("workspace_id") != host_id[0]
+                        or not isinstance(tokens, dict)
+                        or set(tokens) != set(HUMANS)
+                        or any(self.authenticate(tokens[k]) != k for k in HUMANS)
+                    ):
+                        raise ValueError("The credential file does not belong to this Mid Test database.")
+        except BaseException:
+            self.db.close()
+            raise
+
+    def _provision(self):
+        host_id = _id("midtest")
+        tokens = {human: secrets.token_urlsafe(32) for human in HUMANS}
+        self.db.execute("INSERT INTO mt_meta VALUES (?)", (host_id,))
+        self.db.executemany("INSERT INTO mt_humans VALUES (?,?)", ((u, _hash(t)) for u, t in tokens.items()))
+        # The same no-follow/owner-only file and Windows DACL rules as the workspace.
+        with _open_private_token_file(self.token_file, create=True) as stream:
+            json.dump({"workspace_id": host_id, "tokens": tokens}, stream)
+            stream.flush()
+            os.fsync(stream.fileno())
+
+    @contextmanager
+    def transaction(self):
+        self.db.execute("BEGIN IMMEDIATE")
+        try:
+            yield
+            self.db.commit()
+        except BaseException:
+            self.db.rollback()
+            raise
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *_):
+        self.db.close()
+
+    def authenticate(self, token: str) -> str:
+        if isinstance(token, str) and 32 <= len(token) <= 256:
+            who = self.db.execute("SELECT id FROM mt_humans WHERE token_hash=?", (_hash(token),)).fetchone()
+            if who:
+                return who[0]
+        raise APIError(HTTPStatus.UNAUTHORIZED, "authentication_required")
+
+    def _group(self, actor: str, group: str):
+        row = self.db.execute(
+            "SELECT g.id,g.name FROM mt_groups g JOIN mt_members m ON g.id=m.group_id "
+            "WHERE g.id=? AND m.human=?",
+            (group, actor),
+        ).fetchone()
+        if not row:
+            _denied()
+        roles = dict(self.db.execute("SELECT role,role_id FROM mt_roles WHERE group_id=?", (group,)))
+        return {"group_id": row["id"], "name": row["name"], "roles": {r: roles[r] for r in ROLES}}
+
+    def _replay(self, actor: str, key: str, fingerprint: str):
+        row = self.db.execute(
+            "SELECT * FROM mt_actions WHERE human=? AND command_key=?", (actor, key)
+        ).fetchone()
+        if row is None:
+            return None
+        self._group(actor, row["group_id"])
+        if row["body_hash"] != fingerprint:
+            raise APIError(HTTPStatus.CONFLICT, "idempotency_conflict")
+        if row["state"] != "finished":
+            raise APIError(HTTPStatus.CONFLICT, "adapter_outcome_unknown_no_replay")
+        return json.loads(row["response"])
+
+    def _create(self, actor: str, command: CreateGroup) -> dict:
+        fingerprint = _hash("group:" + command.model_dump_json())
+        with self.transaction():
+            previous = self._replay(actor, command.idempotency_key, fingerprint)
+            if previous is not None:
+                return previous
+            members = {actor, *command.members}
+            if len(set(command.members)) != len(command.members) or not members.issubset(HUMANS):
+                raise ValueError("Unknown or repeated invitee.")
+            group = _id("group")
+            self.db.execute("INSERT INTO mt_groups VALUES (?,?)", (group, command.name))
+            self.db.executemany("INSERT INTO mt_members VALUES (?,?)", ((group, human) for human in members))
+            self.db.executemany(
+                "INSERT INTO mt_roles VALUES (?,?,?)", ((group, r, _id("role")) for r in ROLES)
+            )
+            result = self._group(actor, group)
+            self.db.execute(
+                "INSERT INTO mt_actions VALUES (?,?,?,?,?,?)",
+                (actor, command.idempotency_key, group, fingerprint, "finished", json.dumps(result)),
+            )
+            return result
+
+    def _append(self, group: str, **fields) -> Message:
+        sequence = self.db.execute(
+            "SELECT coalesce(max(sequence),0)+1 FROM mt_messages WHERE group_id=?",
+            (group,),
+        ).fetchone()[0]
+        msg = Message(message_id=_id("msg"), sequence=sequence, **fields)
+        self.db.execute(
+            "INSERT INTO mt_messages VALUES (?,?,?,?,?,?,?)",
+            (
+                msg.message_id,
+                group,
+                sequence,
+                msg.question_id,
+                msg.question_number,
+                msg.kind,
+                msg.model_dump_json(),
+            ),
+        )
+        return msg
+
+    def _start(self, actor: str, cmd: Question | Answer):
+        group = cmd.group_id
+        info = self._group(actor, group)
+        fingerprint = _hash(type(cmd).__name__ + ":" + cmd.model_dump_json())
+        previous = self._replay(actor, cmd.idempotency_key, fingerprint)
+        if previous is not None:
+            return previous
+        # A crashed or uncertain non-idempotent adapter call is not silently retried.
+        if self.db.execute(
+            "SELECT 1 FROM mt_actions WHERE group_id=? AND state!='finished'", (group,)
+        ).fetchone():
+            raise APIError(HTTPStatus.CONFLICT, "group_turn_unresolved")
+        if isinstance(cmd, Question):
+            number = self.db.execute(
+                "SELECT coalesce(max(question_number),0)+1 FROM mt_messages WHERE group_id=?",
+                (group,),
+            ).fetchone()[0]
+            role, parent, qid, kind = cmd.role, None, _id("question"), "question"
+            if number == 1 and role != "lead":
+                raise APIError(HTTPStatus.CONFLICT, "first_question_requires_lead")
+        else:
+            record = self.db.execute(
+                "SELECT data FROM mt_messages WHERE group_id=? AND id=? AND kind='role_reply'",
+                (group, cmd.reply_to),
+            ).fetchone()
+            if record is None:
+                _denied()
+            target = Message.model_validate_json(record[0])
+            role, parent, qid, number, kind = (
+                target.role,
+                target.message_id,
+                target.question_id,
+                target.question_number,
+                "answer",
+            )
+        message = self._append(
+            group,
+            question_id=qid,
+            question_number=number,
+            kind=kind,
+            author_id=actor,
+            role=role,
+            role_id=info["roles"][role],
+            reply_to=parent,
+            text=cmd.text,
+        )
+        self.db.execute(
+            "INSERT INTO mt_actions VALUES (?,?,?,?,?,NULL)",
+            (actor, cmd.idempotency_key, group, fingerprint, "started"),
+        )
+        latest = self.db.execute(
+            "SELECT data FROM mt_messages WHERE group_id=? ORDER BY sequence DESC LIMIT 16",
+            (group,),
+        ).fetchall()
+        # Pin the authenticated reply target and its original user question even when both
+        # are older than the rolling window. Fill remaining slots with the newest group
+        # messages, then sort in original order. Never look up a parent globally.
+        selected = {message.message_id: message}
+        if parent:
+            original = self.db.execute(
+                "SELECT data FROM mt_messages WHERE group_id=? AND question_id=? AND kind='question'",
+                (group, qid),
+            ).fetchone()
+            if original is None:
+                _denied()
+            question = Message.model_validate_json(original[0])
+            selected.update({target.message_id: target, question.message_id: question})
+        for row in latest:
+            if len(selected) == 16:
+                break
+            recent = Message.model_validate_json(row[0])
+            selected.setdefault(recent.message_id, recent)
+        return AuthorizedTurn(
+            group_id=group,
+            role=role,
+            role_id=message.role_id,
+            message=message,
+            history=tuple(sorted(selected.values(), key=lambda m: m.sequence)),
+        )
+
+    def _turn(self, actor: str, cmd: Question | Answer) -> dict:
+        with self.transaction():
+            turn = self._start(actor, cmd)
+        if not isinstance(turn, AuthorizedTurn):
+            return turn
+        # No SQLite write transaction, token, path, other group, or unauthenticated request crosses this seam.
+        try:
+            reply = AdapterReply.model_validate(self.adapter.reply(turn))
+        except Exception:  # noqa: BLE001 - a dispatched unknown adapter effect cannot be replayed safely.
+            raise APIError(HTTPStatus.SERVICE_UNAVAILABLE, "adapter_outcome_unknown_no_replay") from None
+        with self.transaction():
+            self._group(actor, turn.group_id)
+            message = self._append(
+                turn.group_id,
+                question_id=turn.message.question_id,
+                question_number=turn.message.question_number,
+                kind="role_reply",
+                author_id=turn.role_id,
+                role=turn.role,
+                role_id=turn.role_id,
+                reply_to=turn.message.message_id,
+                text=reply.text,
+                provider=self.provider,
+                hkgai=self.hkgai,
+            )
+            refs = []
+            for item in reply.artifacts:
+                aid, digest = _id("artifact"), _hash(item.text)
+                # Labels are inert; no member-supplied or worker-supplied filesystem paths are opened.
+                self.db.execute(
+                    "INSERT INTO mt_artifacts VALUES (?,?,?,?,?,?)",
+                    (aid, turn.group_id, message.message_id, item.name, item.text, digest),
+                )
+                refs.append({"artifact_id": aid, "name": item.name, "sha256": digest})
+            result = {
+                "group_id": turn.group_id,
+                "input": turn.message.model_dump(),
+                "reply": message.model_dump(),
+                "artifacts": refs,
+                "provider": self.provider,
+                "hkgai": self.hkgai,
+            }
+            self.db.execute(
+                "UPDATE mt_actions SET state='finished',response=? WHERE human=? AND command_key=?",
+                (json.dumps(result), actor, cmd.idempotency_key),
+            )
+            return result
+
+    def _history(self, actor, group, after, limit):
+        self._group(actor, group)
+        if not 0 <= after <= 2**63 - 1 or not 1 <= limit <= 32:
+            raise ValueError("Invalid page.")
+        messages = []
+        for row in self.db.execute(
+            "SELECT id,data FROM mt_messages WHERE group_id=? AND sequence>? ORDER BY sequence LIMIT ?",
+            (group, after, limit),
+        ):
+            msg = json.loads(row["data"])
+            msg["artifacts"] = [
+                dict(a)
+                for a in self.db.execute(
+                    "SELECT id AS artifact_id,name,sha256 FROM mt_artifacts WHERE group_id=? AND message_id=? ORDER BY rowid",
+                    (group, row["id"]),
+                )
+            ]
+            messages.append(msg)
+        return {"group_id": group, "messages": messages}
+
+    def _artifact(self, actor, group, aid):
+        self._group(actor, group)
+        row = self.db.execute(
+            "SELECT a.id AS artifact_id,a.group_id,a.message_id,a.name,a.content AS text,a.sha256,m.data AS message "
+            "FROM mt_artifacts a JOIN mt_messages m ON m.id=a.message_id AND m.group_id=a.group_id "
+            "WHERE a.group_id=? AND a.id=?",
+            (group, aid),
+        ).fetchone()
+        if row is None:
+            _denied()
+        result = dict(row)
+        msg = Message.model_validate_json(result.pop("message"))
+        return {**result, "provider": msg.provider, "hkgai": msg.hkgai}
+
+    def request(self, token: str, method: str, path: str, body: bytes = b"") -> dict:
+        actor = self.authenticate(token)
+        try:
+            url = urlsplit(path)
+            if url.scheme or url.netloc or url.fragment or not url.path.startswith(PREFIX):
+                raise APIError(HTTPStatus.NOT_FOUND, "endpoint_not_found")
+            route = url.path[len(PREFIX) :]
+            if method == "POST":
+                if url.query or not 0 < len(body) <= MAX_REQUEST_BYTES:
+                    raise ValueError("Invalid POST.")
+                if route == "groups":
+                    value = self._create(actor, CreateGroup.model_validate_json(body))
+                elif route in ("questions", "answers"):
+                    cls = Question if route == "questions" else Answer
+                    value = self._turn(actor, cls.model_validate_json(body))
+                else:
+                    raise APIError(HTTPStatus.NOT_FOUND, "endpoint_not_found")
+            elif method == "GET":
+                parsed = parse_qs(url.query, keep_blank_values=True, strict_parsing=True, max_num_fields=8)
+                if body or any(len(vals) != 1 for vals in parsed.values()):
+                    raise ValueError("Invalid GET.")
+                args = {k: vals[0] for k, vals in parsed.items()}
+                if route == "group" and set(args) == {"group_id"}:
+                    value = self._group(actor, args["group_id"])
+                elif route == "history" and set(args) <= {"group_id", "after", "limit"}:
+                    value = self._history(
+                        actor, args["group_id"], int(args.get("after", "0")), int(args.get("limit", "32"))
+                    )
+                elif route == "artifact" and set(args) == {"group_id", "artifact_id"}:
+                    value = self._artifact(actor, args["group_id"], args["artifact_id"])
+                elif route in ("group", "history", "artifact"):
+                    raise ValueError("Invalid query.")
+                else:
+                    raise APIError(HTTPStatus.NOT_FOUND, "endpoint_not_found")
+            else:
+                raise APIError(HTTPStatus.METHOD_NOT_ALLOWED, "method_not_allowed")
+        except (ValueError, KeyError):
+            raise APIError(HTTPStatus.BAD_REQUEST, "invalid_request") from None
+        return {"api_version": API_VERSION, "host_schema": "midtest/1", "data": value}
