@@ -17,6 +17,13 @@ must appear once per fixture/hash/repetition, including explicit `not_run` trial
 Every trial carries the complete configuration fingerprint. The same workspace
 work item cannot be reused to create an independent trial or reset the budget.
 
+The Markdown section **Matched fixture repetitions** groups both arms by
+fixture ID, fixture hash and repetition. Its completion rates use only pairs
+where both arms executed. A failed, rejected, inconclusive or cancelled arm
+keeps its observed outcome. A planned arm marked `not_run` leaves its pair
+out of that denominator. Rates are `null` when no pair executed. The existing
+per-mode metrics continue to include all executions in that mode.
+
 Legacy configurations without `pipeline` retain their original fingerprint and
 `single`/`parent_child` comparison. Existing evidence is not silently converted
 into a fixed-team experiment.

@@ -234,6 +234,7 @@ def test_legacy_configuration_hash_and_mode_remain_unchanged(config):
         trials=(planned(legacy, "single"), planned(legacy, "parent_child")),
     )
     assert "parent_child" in old.metrics() and "coder_reviewer" not in old.metrics()
+    assert "Matched fixture repetitions" not in old.markdown()
     with pytest.raises(ValidationError, match="declared comparison"):
         PilotReport(
             config=config,
@@ -250,6 +251,28 @@ def test_unexecuted_v13_plan_is_not_a_successful_pilot(config):
     assert "mechanics only" in report.markdown()
     assert "dynamic collaboration" in report.markdown()
     assert "Root totals across all stages" not in report.markdown()
+    paired = report.paired_metrics()
+    assert (paired["planned_pairs"], paired["both_arms_executed"]) == (1, 0)
+    assert paired["completion_rate_in_matched_pairs"] == {"single": None, "coder_reviewer": None}
+
+
+@pytest.mark.parametrize("different", [{"repetition": 1}, {"fixture_hash": "b" * 64}, {"fixture_id": "other"}])
+def test_separately_executed_arms_do_not_make_a_matched_pair(config, different):
+    single, team = executed(config, "single"), executed(config, "coder_reviewer")
+    team = team.model_copy(update={
+        **different,
+        "run": team.run.model_copy(update={k: v for k, v in different.items() if k != "repetition"}),
+    })
+    report = PilotReport(config=config, trials=(
+        team, single, planned(config, "coder_reviewer"), planned(config, "single").model_copy(update=different),
+    ))
+    report = PilotReport.model_validate_json(report.model_dump_json())
+    assert all(row["executed"] == 1 for row in report.metrics().values())
+    paired = report.paired_metrics()
+    assert (paired["planned_pairs"], paired["both_arms_executed"]) == (2, 0)
+    assert paired["completion_rate_in_matched_pairs"] == {"single": None, "coder_reviewer": None}
+    assert len(paired["pairs"]) == 2
+    assert all(list(pair["outcomes"].values()).count("not_run") == 1 for pair in paired["pairs"])
 
 
 @pytest.mark.parametrize("rework", [False, True])
@@ -569,6 +592,13 @@ def test_accepted_report_requires_final_coder_verification(config, verdict, exit
     team["outcome"] = verdict
     report = PilotReport.model_validate_json(json.dumps(payload))
     assert report.metrics()["coder_reviewer"]["outcomes"][verdict] == 1
+    paired = PilotReport(config=config, trials=(executed(config, "single"), report.trials[1]))
+    result = paired.paired_metrics()
+    assert (result["planned_pairs"], result["both_arms_executed"]) == (1, 1)
+    assert result["completion_rate_in_matched_pairs"] == {"single": 1, "coder_reviewer": 0}
+    assert result["pairs"][0]["outcomes"] == {"single": "accepted", "coder_reviewer": verdict}
+    section = paired.markdown().split("## Matched fixture repetitions", 1)[1].split("```json\n", 1)[1]
+    assert json.loads(section.split("\n```", 1)[0]) == result
 
 
 @pytest.mark.parametrize("receiver,source", [(0, 1), (1, 0)])

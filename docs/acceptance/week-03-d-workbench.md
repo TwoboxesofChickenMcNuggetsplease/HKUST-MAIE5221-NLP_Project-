@@ -38,6 +38,34 @@ these three runs. Actual tokens and cost were unknown.
 
 The RFT-12 pilot has zero eligible pairs.
 
+D registered one prospective offline repetition for each fixture using
+`fixed-responses-v1`, the measured image, 14 requests, 8,192 tokens, a
+600-second root deadline and the empty-note condition. The proposed single
+arm uses the same `coder_v1` profile as the team's Coder. The host still has
+to demonstrate that mapping. The input has four `not_run` records and no
+Run IDs. The pilot CLI reported two planned pairs, zero pairs with both
+arms executed and null paired completion rates. Earlier Docker control runs
+retain their own measurements above.
+
+The configuration fingerprint is
+`c0b3632f5e5bfdbd64f7e1dcd4aab7194f378174d02fee5c40276b0f818d9f24`.
+The local evidence directory `.macp/pr24-d-evidence/paired-pilot-plan-83675b9/`
+contains `source-inputs.txt` with the hash inputs, `pilot-input.txt` with the
+validated trial records, and `report.md` rendered by the normal CLI. This
+command reproduces the report from the D integration worktree.
+
+```text
+python -m macp.evaluation.pilot ../pr24-d-evidence/paired-pilot-plan-83675b9/pilot-input.txt
+```
+
+Before starting either arm, compare the actual profile, checks, image and
+source inputs with the plan. Changes require a new fingerprint for both
+arms. The two report modules passed 53 tests, including disjoint fixture
+versions and repetitions, absent arms and unsuccessful matched runs.
+The broader selection with fixture integrity and B/C telemetry passed 75
+tests. Both JUnit receipts are in the parent evidence directory as
+`paired-pilot-report.xml` and `paired-report-integration.xml`.
+
 | Fixture | Single agent | Fixed Coder-Reviewer |
 | --- | --- | --- |
 | `inclusive-sum` | Not run. The host has no single-agent entry point. | The runs above exercised real tools. Their note receipts do not establish the frozen note condition for the paired trial. |

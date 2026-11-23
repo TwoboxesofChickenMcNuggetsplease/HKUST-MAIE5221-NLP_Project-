@@ -61,6 +61,10 @@ class PilotTrial(ContractModel):
     interventions: tuple[str, ...] = ()
     pipeline: PipelineEvidence | None = None
 
+    @property
+    def pair_key(self) -> tuple[str, str, int]:
+        return self.fixture_id, self.fixture_hash, self.repetition
+
     @model_validator(mode="after")
     def validate_run(self) -> PilotTrial:
         if self.outcome == "not_run":
@@ -132,9 +136,7 @@ class PilotReport(ContractModel):
                     "Trials must be unique and use the frozen pilot configuration."
                 )
             seen.add(trial.trial_id)
-            pair = modes.setdefault(
-                (trial.fixture_id, trial.fixture_hash, trial.repetition), set()
-            )
+            pair = modes.setdefault(trial.pair_key, set())
             if trial.mode in pair:
                 raise ValueError(
                     "A fixture repetition cannot appear twice in the same mode."
@@ -260,6 +262,17 @@ class PilotReport(ContractModel):
             "```",
             "",
         ]
+        if self.config.pipeline is not None:
+            lines.extend([
+                "## Matched fixture repetitions",
+                "",
+                "A pair counts as executed when both arms ran, including failed or cancelled runs.",
+                "",
+                "```json",
+                json.dumps(self.paired_metrics(), indent=2),
+                "```",
+                "",
+            ])
         for trial in self.trials:
             lines.extend(
                 [
@@ -289,6 +302,34 @@ class PilotReport(ContractModel):
                     ]
                 )
         return "\n".join(lines)
+
+    def paired_metrics(self) -> dict[str, object]:
+        """Use a common denominator for arms run on the same fixture revision and repetition."""
+        grouped: dict[tuple[str, str, int], dict[str, PilotTrial]] = {}
+        for trial in self.trials:
+            grouped.setdefault(trial.pair_key, {})[trial.mode] = trial
+
+        matched = 0
+        accepted = dict.fromkeys(self.execution_modes(), 0)
+        pairs = []
+        for (fixture, digest, repetition), arms in sorted(grouped.items()):
+            if all(trial.run is not None for trial in arms.values()):
+                matched += 1
+                for mode, trial in arms.items():
+                    accepted[mode] += int(trial.outcome == "accepted")
+            pairs.append({
+                "fixture_id": fixture, "fixture_hash": digest, "repetition": repetition,
+                "outcomes": {mode: arms[mode].outcome for mode in self.execution_modes()},
+            })
+        return {
+            "planned_pairs": len(grouped),
+            "both_arms_executed": matched,
+            "accepted_in_matched_pairs": accepted,
+            "completion_rate_in_matched_pairs": {
+                mode: count / matched if matched else None for mode, count in accepted.items()
+            },
+            "pairs": pairs,
+        }
 
 
 def main() -> int:
