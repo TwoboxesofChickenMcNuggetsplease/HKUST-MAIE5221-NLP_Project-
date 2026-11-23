@@ -356,10 +356,10 @@ class EvidenceVerifier:
             or graph.grant.revocation_state != "active"
             or graph.root_grant.revocation_state != "active"
             or graph.attempt.state != "running"
-            or graph.attempt.lease_owner != self.controller.host_id
+            or graph.attempt.lease_owner != self.controller.execution_host(graph.run.run_id)
             or graph.attempt.lease_expires_at <= now
             or graph.root_attempt.state != "running"
-            or graph.root_attempt.lease_owner != self.controller.host_id
+            or graph.root_attempt.lease_owner != self.controller.execution_host(graph.run.run_id)
             or graph.root_attempt.lease_expires_at <= now
             or graph.root_task.state != "waiting_for_children"
             or graph.task.current_generation != graph.attempt.generation
@@ -391,7 +391,7 @@ class EvidenceVerifier:
         patch, _ = publication
         if (
             (submit.args.target_task_id, submit.args.target_agent_id)
-            != (graph.root_task.task_id, graph.root_session.agent_id)
+            != graph.handoff_target
             or submit.args.artifact_ids != report.args.artifact_ids
             or submit.args.artifact_ids != (patch.artifact_id,)
             or candidate.artifact_refs != (

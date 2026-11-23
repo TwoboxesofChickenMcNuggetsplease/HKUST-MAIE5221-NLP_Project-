@@ -59,6 +59,7 @@ class CoderStepContext(ContractModel):
     confirmed_check_ids: Annotated[tuple[OperationId, ...], Field(max_length=16)] = ()
     artifact_refs: Annotated[tuple[ArtifactRef, ...], Field(max_length=16)]
     base_snapshot_id: SnapshotId | None = None
+    revision_round: Literal[0, 1] = 0
 
 
 def _version(value: object) -> bool:

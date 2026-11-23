@@ -13,7 +13,7 @@ from collections.abc import Sequence
 from contextlib import contextmanager
 from http.client import HTTPConnection
 from pathlib import Path, PureWindowsPath
-from urllib.parse import urlsplit
+from urllib.parse import urlencode, urlsplit
 
 
 def _parser() -> argparse.ArgumentParser:
@@ -41,6 +41,10 @@ def _parser() -> argparse.ArgumentParser:
     for entry in (serve, demo):
         entry.add_argument("--fixture", choices=("inclusive-sum",), help="Enable the fixed real-Docker Coder exercise.")
         entry.add_argument("--image", help="Existing trusted local fixture image to resolve by ID (no pull).")
+        entry.add_argument(
+            "--review-mode", choices=("off", "accept", "request_changes"), default="off",
+            help="Host-only fixed Reviewer scenario; never represents human delivery acceptance.",
+        )
     request = commands.add_parser("request", help="Make an authenticated local API request.")
     request.add_argument("--url", default="http://127.0.0.1:8765")
     request.add_argument("--method", choices=("GET", "POST"), default="GET")
@@ -48,6 +52,22 @@ def _parser() -> argparse.ArgumentParser:
     request.add_argument("--json", default=None, dest="json_body")
     request.add_argument("--token-file", type=Path, default=Path(".macp/control/member-tokens.json"))
     request.add_argument("--user-id", required=True)
+
+    def control_parser(name: str, help_text: str):
+        command = commands.add_parser(name, help=help_text)
+        command.add_argument("target", metavar="WORK_ITEM_ID|RUN_ID")
+        command.add_argument("--url", default="http://127.0.0.1:8765")
+        command.add_argument("--token-file", type=Path, default=Path(".macp/control/member-tokens.json"))
+        command.add_argument("--user-id", required=True)
+        return command
+
+    control_parser("status", "Read the current persisted work-item status.")
+    resume = control_parser("resume", "Request one explicitly bounded safe resume.")
+    resume.add_argument("--expected-revision", required=True, type=int)
+    resume.add_argument("--idempotency-key", required=True)
+    export = control_parser("export", "Export the authorized delivery report.")
+    export.add_argument("--output", type=Path, default=None)
+    export.add_argument("--format", choices=("markdown", "json"), default="markdown")
     return parser
 
 
@@ -69,7 +89,8 @@ def _serve(args: argparse.Namespace) -> int:
         )
 
         fixture_paths(args.database, args.execution_root, args.token_file)
-        host = open_fixture_service(args.database, args.execution_root, image=args.image or DEFAULT_IMAGE)
+        options = {"review_mode": args.review_mode} if args.review_mode != "off" else {}
+        host = open_fixture_service(args.database, args.execution_root, image=args.image or DEFAULT_IMAGE, **options)
     else:
         host = WorkspaceService(args.database)
     with host as service:
@@ -81,6 +102,7 @@ def _serve(args: argparse.Namespace) -> int:
                 "workspace_id": service.setup.workspace.workspace_id,
                 "execution": "fixed_docker_fixture" if args.fixture else "fake_admission_only",
                 "image_id": service.origin.image_id if args.fixture else None,
+                "review_mode": args.review_mode,
             }), flush=True)
             try:
                 server.serve_forever(poll_interval=0.25)
@@ -206,7 +228,9 @@ def _demo(args: argparse.Namespace) -> int:
 
             _validate_host_paths(database, token_file, scratch)
             fixture_paths(database, scratch, token_file)
-        host = (open_fixture_service(database, scratch, image=args.image or DEFAULT_IMAGE)
+        review_mode = getattr(args, "review_mode", "off")
+        options = {"review_mode": review_mode} if review_mode != "off" else {}
+        host = (open_fixture_service(database, scratch, image=args.image or DEFAULT_IMAGE, **options)
                 if args.fixture else WorkspaceService(database))
         with host as service:
             if retain is not None:
@@ -229,16 +253,18 @@ def _demo(args: argparse.Namespace) -> int:
                 "acceptance_criteria": list(FIXTURE_CRITERIA),
                 "idempotency_key": "demo-submit",
             })
-            claim = post("/v1/claims", {
+            claim_payload = {
                 "work_item_id": item["work_item_id"],
                 "expected_revision": item["revision"],
                 "idempotency_key": "demo-claim",
-            })
-            replay = post("/v1/claims", {
-                "work_item_id": item["work_item_id"],
-                "expected_revision": item["revision"],
-                "idempotency_key": "demo-claim",
-            })
+            }
+            if review_mode != "off":
+                # Explicit authorization, once at intake: one 6-turn Coder and one
+                # Reviewer, optionally repeated once under the *same* deadline.
+                claim_payload["budget"] = {"max_model_calls": 7 if review_mode == "accept" else 14,
+                                           "max_tokens": 65536}
+            claim = post("/v1/claims", claim_payload)
+            replay = post("/v1/claims", claim_payload)
             queued = service.request(
                 token, "GET", f"/v1/item?work_item_id={item['work_item_id']}"
             )["data"]
@@ -263,6 +289,9 @@ def _demo(args: argparse.Namespace) -> int:
             finals = evidence.get("root_checks", [])
             verified = bool(finals and finals[-1]["root_final_validation"] == "accepted"
                             and finals[-1]["check_origin"]["backend"] == "docker" and evidence["run_state"] == "succeeded")
+            target = None
+            if review_mode != "off":
+                target = service.request(token, "GET", f"/v1/status?work_item_id={item['work_item_id']}")["data"]["delivery_target"]
             print(json.dumps({
                 "api_version": "workspace-api/1",
                 "work_item_id": item["work_item_id"],
@@ -280,18 +309,32 @@ def _demo(args: argparse.Namespace) -> int:
                 "tool_requests": sum(entry.kind == "execute" for entry in service.runtime.list_outbox(claim["binding"]["run_id"])),
                 "isolated_repair": "root_verified" if verified else "coder_check_recorded" if captured else "not_run",
                 "fixture": args.fixture,
+                "review_mode": review_mode,
                 "image_id": service.origin.image_id if args.fixture else None,
                 "coding_stages": stages,
                 "root_checks": finals,
+                "review": evidence.get("review"),
                 "root_task_state": evidence["root_task_state"],
                 "run_state": evidence["run_state"],
-                "delivery_accepted": False,
+                "delivery_accepted": persisted.get("delivery_accepted", False),
+                "delivery_target": target,
                 **({"retained_state": str(directory)} if retain is not None else {}),
             }, indent=2))
-            return 0 if not args.fixture or (captured and verified) else 1
+            return 0 if not args.fixture or (captured and verified and (review_mode == "off" or target)) else 1
 
 
 def _request(args: argparse.Namespace) -> int:
+    if args.method == "GET" and args.json_body is not None:
+        raise ValueError("GET cannot contain a request body.")
+    status, response = _http_request(args, args.method, args.path,
+                                     json.loads(args.json_body) if args.json_body is not None else None)
+    print(json.dumps(response, indent=2))
+    return 0 if status == 200 else 1
+
+
+def _http_request(
+    args: argparse.Namespace, method: str, path: str, payload: object | None,
+) -> tuple[int, dict]:
     from macp.workspace.service import (
         CSRF_HEADER_VALUE,
         MAX_REQUEST_BYTES,
@@ -309,7 +352,7 @@ def _request(args: argparse.Namespace) -> int:
         or address.fragment
     ):
         raise ValueError("Only an uncredentialed HTTP IPv4 loopback URL is allowed.")
-    if not args.path.startswith("/v1/") or args.path.startswith("//"):
+    if not path.startswith("/v1/") or path.startswith("//"):
         raise ValueError("A workspace API path is required.")
     credentials = read_member_tokens(args.token_file)
     token = credentials["tokens"][args.user_id]
@@ -317,27 +360,70 @@ def _request(args: argparse.Namespace) -> int:
         raise ValueError("Invalid member token.")
     headers = {"Authorization": f"Bearer {token}"}
     body = None
-    if args.method == "POST":
-        if args.json_body is None:
-            raise ValueError("POST requires --json.")
-        body = json.dumps(json.loads(args.json_body)).encode()
+    if method == "POST":
+        if payload is None:
+            raise ValueError("POST requires a JSON payload.")
+        body = json.dumps(payload).encode()
         if len(body) > MAX_REQUEST_BYTES:
             raise ValueError("The request body is too large.")
         headers.update({"Content-Type": "application/json", "X-MACP-CSRF": CSRF_HEADER_VALUE})
-    elif args.json_body is not None:
+    elif payload is not None:
         raise ValueError("GET cannot contain a request body.")
     # A fixed fixture start can wait for a Coder check followed by a separate
     # root check and bounded teardown. Short read timeouts are fine for polling.
-    timeout = 240 if args.method == "POST" and args.path == "/v1/start" else 10
+    timeout = 600 if method == "POST" and path in {"/v1/start", "/v1/resume"} else 10
     connection = HTTPConnection(address.hostname, address.port or 80, timeout=timeout)
     try:
-        connection.request(args.method, args.path, body=body, headers=headers)
+        connection.request(method, path, body=body, headers=headers)
         response = connection.getresponse()
-        content = response.read(1024 * 1024)
-        print(json.dumps(json.loads(content), indent=2))
-        return 0 if response.status == 200 else 1
+        content = response.read(1024 * 1024 + 1)
+        if len(content) > 1024 * 1024:
+            raise ValueError("The workspace response exceeded the size limit.")
+        return response.status, json.loads(content)
     finally:
         connection.close()
+
+
+def _control(args: argparse.Namespace) -> int:
+    from pydantic import TypeAdapter
+
+    from macp.contracts.domain import RunId
+    from macp.workspace.models import WorkItemId
+
+    as_run = args.target.startswith("run_")
+    identity = TypeAdapter(RunId if as_run else WorkItemId).validate_python(args.target)
+    reference = {"run_id" if as_run else "work_item_id": identity}
+    if args.command == "resume":
+        status, response = _http_request(args, "POST", "/v1/resume", {
+            **reference, "expected_revision": args.expected_revision, "idempotency_key": args.idempotency_key,
+        })
+    else:
+        path = f"/v1/{args.command}?{urlencode(reference)}"
+        status, response = _http_request(args, "GET", path, None)
+    if args.command != "export" or status != 200:
+        print(json.dumps(response, indent=2))
+        return 0 if status == 200 else 1
+    data = response["data"]
+    if data["schema_version"] != "workspace-report/1":
+        raise ValueError("The server did not return a workspace report.")
+    identifier = data["summary"]["run_id"] if as_run else data["summary"]["work_item_id"]
+    if identifier != identity:
+        raise ValueError("The server did not return the requested report.")
+    if args.format == "json":
+        report = json.dumps(data, indent=2) + "\n"
+    else:
+        report = data["markdown"]
+    if not isinstance(report, str) or not report:
+        raise ValueError("The server returned an empty export.")
+    if args.output is None:
+        sys.stdout.write(report)
+    else:
+        # A caller supplies a local report path. Never overwrite a report,
+        # database, credential, or symlink (including a dangling symlink).
+        target = _new_state_path(args.output)
+        with target.open("x", encoding="utf-8") as stream:
+            stream.write(report)
+    return 0
 
 
 def main(argv: Sequence[str] | None = None) -> int:
@@ -347,6 +433,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     args = parser.parse_args(argv)
     if getattr(args, "image", None) and not getattr(args, "fixture", None):
         parser.error("--image requires --fixture inclusive-sum")
+    if getattr(args, "review_mode", "off") != "off" and not getattr(args, "fixture", None):
+        parser.error("--review-mode requires --fixture inclusive-sum")
     if getattr(args, "retain_state", None) is not None and not getattr(args, "fixture", None):
         parser.error("--retain-state requires --fixture inclusive-sum")
     try:
@@ -354,6 +442,8 @@ def main(argv: Sequence[str] | None = None) -> int:
             return _serve(args)
         if args.command == "demo":
             return _demo(args)
+        if args.command in {"status", "resume", "export"}:
+            return _control(args)
         return _request(args)
     except FixtureUnavailable as exc:
         parser.exit(1, f"Fixture NOT RUN: {exc}. No host fallback.\n")

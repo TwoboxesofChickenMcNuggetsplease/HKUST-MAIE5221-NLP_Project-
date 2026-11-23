@@ -15,10 +15,11 @@ import shutil
 import stat
 import subprocess
 from dataclasses import replace
+from difflib import unified_diff
 from http import HTTPStatus
 from pathlib import Path
 
-from macp.contracts.domain import ArtifactRef, derive_operation_id
+from macp.contracts.domain import AclEntry, ArtifactRef, derive_operation_id
 from macp.runtime.coder_proposals import CoderProposalHooks, read_patch
 from macp.runtime.dispatch import ToolDispatchBlocked, ToolRuntimeConfig
 from macp.runtime.evidence import CandidateEvidence, CheckOrigin, EvidenceRuntimeConfig
@@ -142,6 +143,15 @@ def _workflow(version: str) -> CoderWorkflowConfig:
     if hashlib.sha256(raw).hexdigest() != _TRANSCRIPT_HASH:
         raise FixtureUnavailable("fixture_transcript_pin_mismatch")
     turns = json.loads(raw)["turns"]
+    # The one bounded revision has a distinct repair; both candidates are
+    # exercised by their own real captured check and verified canonical diff.
+    original_repair = turns[1]["args"]["arguments"]["text"]
+    revision_repair = original_repair.replace("    return sum(numbers)",
+        "    # Include the final element as well as every preceding one.\n    return sum(numbers)")
+    revised_patch = "".join(unified_diff(
+        original_repair.replace("sum(numbers)", "sum(numbers[:-1])").splitlines(keepends=True),
+        revision_repair.splitlines(keepends=True), fromfile="a/calculator.py", tofile="b/calculator.py",
+    ))
 
     def tool_step(template):
         args = template["args"]
@@ -159,7 +169,8 @@ def _workflow(version: str) -> CoderWorkflowConfig:
                     "kind": "call_tool",
                     "args": {
                         "tool_name": name,
-                        "arguments": {**args["arguments"], "resource_id": resource},
+                        "arguments": {**args["arguments"], "resource_id": resource,
+                                      **({"text": revision_repair} if name == "fs.write" and frame.revision_round else {})},
                     },
                 }
             )
@@ -171,7 +182,8 @@ def _workflow(version: str) -> CoderWorkflowConfig:
             raise ValueError("A verified fixture base and check are required.")
         return json.dumps({
             "kind": "publish_artifact",
-            "args": {**turns[3]["args"], "base_revision": frame.base_snapshot_id},
+            "args": {**turns[3]["args"], "base_revision": frame.base_snapshot_id,
+                     **({"text": revised_patch} if frame.revision_round else {})},
         })
 
     def result_step(template):
@@ -249,7 +261,12 @@ class _FixtureWorkspaceService(WorkspaceService):
         execution_root: Path,
         sandbox,
         origin: CheckOrigin,
+        *,
+        review_mode: str = "off",
     ):
+        if review_mode not in {"off", "accept", "request_changes"}:
+            raise ValueError("Unknown fixed fixture review mode.")
+        self.review_mode = review_mode
         self.origin = origin
         self._sandbox = sandbox
         if origin.backend == "docker":
@@ -273,6 +290,7 @@ class _FixtureWorkspaceService(WorkspaceService):
                     + origin.model_dump_json()
                     + ":"
                     + getattr(sandbox, "endpoint", "test")
+                    + (":fixed_review_v1:" + review_mode if review_mode != "off" else "")
                 ).encode()
             ).hexdigest()
         )
@@ -320,6 +338,8 @@ class _FixtureWorkspaceService(WorkspaceService):
     def _configure_host(self):
         from macp.runtime.fixture_final import FixtureFinalVerifier
 
+        self.bridge.controller.fixed_review = self.review_mode != "off"
+        self.bridge.controller.review_planned_calls = 14 if self.review_mode == "request_changes" else 7
         factory = (
             FixtureFinalVerifier
             if self.origin.backend == "docker"
@@ -331,9 +351,20 @@ class _FixtureWorkspaceService(WorkspaceService):
         self.bridge.root_final_records = self._final.records
 
     def _start_workflow(self, work_item_id):
+        if self.review_mode != "off":
+            return self._resume_review(work_item_id)
+        return self._finish_fixture(work_item_id, super()._start_workflow(work_item_id))
+
+    def _resume_review(self, work_item_id, *, resume_command=None):
+        from macp.workspace.review_pipeline import advance
+
+        return advance(self, work_item_id, resume_command=resume_command)
+
+    resume_review = _resume_review
+
+    def _finish_fixture(self, work_item_id, result, *, reviewed=None):
         from macp.runtime.fixture_final import FixtureFinalBlocked
 
-        result = super()._start_workflow(work_item_id)
         if (
             result.state != "applied"
             or result.error_code
@@ -352,9 +383,15 @@ class _FixtureWorkspaceService(WorkspaceService):
                 and stage == stages[0]
                 and graph.run.owner_id == receipt.owner_id
                 and stage.source_claim_revision == binding.claim_revision
-                and stage.source_input_revision == binding.input_revision
+                and stage.source_input_revision == self.workspace.work_item(work_item_id).input_revision
+                and (self.review_mode == "off" or (
+                    reviewed is not None and reviewed.report.evidence.input_revision == stage.source_input_revision
+                    and reviewed.report.evidence.candidate == stage.artifact_refs[0]
+                    and reviewed.report.evidence.snapshot == stage.candidate_snapshot
+                    and reviewed.report.evidence.required_check_ids == stage.required_check_ids
+                    and reviewed.report.decision.args.claimed_outcome == "completed"))
                 and self._matches(graph.root_task)
-                and self.bridge._workspace_authorized(binding, receipt)
+                and self.bridge._workspace_authorized(binding, receipt, input_revision=stage.source_input_revision)
             )
 
         try:
@@ -371,7 +408,7 @@ class _FixtureWorkspaceService(WorkspaceService):
                 state="uncertain",
                 error_code="independent_root_check_unresolved",
             )
-        if self.workspace.authorize_command(binding.command_id, for_dispatch=False):
+        if self.workspace.authorize_input(binding.command_id, for_dispatch=False, input_revision=final.source_input_revision):
             self.bridge.project_evidence_status(work_item_id)
             self.bridge.project_status(work_item_id)
         return (
@@ -595,10 +632,19 @@ class _FixtureWorkspaceService(WorkspaceService):
 
     def _prepare_patch(self, binding, decision, candidate, operation_id):
         source, base, files = self._source_files(binding, candidate)
-        return prepare_fixture_patch(
+        patch = prepare_fixture_patch(
             binding, decision, candidate, operation_id,
             base_files=base, candidate_files=files, source_artifact=source,
         )
+        graph = self.bridge.controller.load(self.bridge.controller._receipt_for(binding))
+        return self._review_acl(graph, patch)
+
+    @staticmethod
+    def _review_acl(graph, patch):
+        if graph.reviewer_agent_id is None:
+            return patch
+        return patch.model_copy(update={"acl": (*patch.acl,
+            AclEntry(principal_id=graph.reviewer_agent_id, rights=("read",)))})
 
     def _verify_snapshot(self, binding, candidate):
         source, base, files = self._source_files(binding, candidate)
@@ -613,7 +659,7 @@ class _FixtureWorkspaceService(WorkspaceService):
             derive_operation_id(binding.attempt.attempt_id, 3, 0),
             base_files=base, candidate_files=files, source_artifact=source,
         )
-        return patch == expected and candidate.artifact_refs == (
+        return patch == self._review_acl(graph, expected) and candidate.artifact_refs == (
             ArtifactRef(artifact_id=patch.artifact_id, content_hash=patch.content_hash),
         )
 
@@ -628,7 +674,7 @@ class _FixtureWorkspaceService(WorkspaceService):
 
 
 def open_fixture_service(
-    database: Path, execution_root: Path, *, image: str = DEFAULT_IMAGE
+    database: Path, execution_root: Path, *, image: str = DEFAULT_IMAGE, review_mode: str = "off"
 ) -> WorkspaceService:
     """The CLI's only fixture factory; a missing engine/image cannot open a fake host."""
     executor = local_docker_executor(image)
@@ -637,4 +683,5 @@ def open_fixture_service(
         execution_root,
         executor,
         CheckOrigin(backend="docker", image_id=executor.image),
+        review_mode=review_mode,
     )
