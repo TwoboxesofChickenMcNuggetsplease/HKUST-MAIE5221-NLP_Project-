@@ -164,8 +164,9 @@ def _evidence(bridge, execution, receipt):
 
 
 class _ReviewHost:
-    def __init__(self, bridge, execution, receipt, evidence, identity):
-        self.bridge, self.execution, self.receipt = bridge, execution, receipt
+    def __init__(self, service, execution, receipt, evidence, identity):
+        self.service = service
+        self.bridge, self.execution, self.receipt = service.bridge, execution, receipt
         self.evidence, self.identity = evidence, identity
         self.binding = evidence.pair.reviewer
         self.refreshed = self.binding.model_copy(
@@ -176,6 +177,11 @@ class _ReviewHost:
             }
         )
         self.messages = {}
+
+    def snapshot(self, binding):
+        # Marshalled by _OwnerProxy: neither SQLite store may be used from
+        # the asynchronous Reviewer thread.
+        return self.bridge.note_host.snapshot_for_turn(binding, authorize=self.authorize_context)
 
     def authorized(self):
         return (
@@ -263,13 +269,16 @@ class _ReviewHost:
             or not self.authorize_context(binding)
         ):
             return None
-        patch = read_patch(
-            self.bridge.runtime, self.bridge.controller.load(self.receipt)
-        )
+        graph = self.bridge.controller.load(self.receipt)
+        patch = read_patch(self.bridge.runtime, graph)
         if patch is None or not any(
             e.principal_id == binding.session.agent_id and e.rights == ("read",)
             for e in patch[0].acl
         ):
+            return None
+        # An ACL persisted by an earlier writer is not blanket consent to share.
+        # Recheck the candidate against the producer's own receipt history on read.
+        if not self.service._can_share_patch(self.execution.work_item_id, graph, patch[1].args.text):
             return None
         return ArtifactPreview(
             artifact_id=artifact_id,
@@ -345,7 +354,7 @@ def _review(service, execution, receipt, evidence, refresh, started_count):
     identity = stages.release(controller, receipt, evidence=evidence, authorize=refresh)
     # Running child snapshots are distinct from the reserved, not-runnable target.
     evidence = _evidence(bridge, execution, receipt)
-    host = _ReviewHost(bridge, execution, receipt, evidence, identity)
+    host = _ReviewHost(service, execution, receipt, evidence, identity)
     refs = frozenset((evidence.candidate.artifact_id, *evidence.required_check_ids))
     validator = DecisionValidator(
         context=DecisionContext(
@@ -375,6 +384,8 @@ def _review(service, execution, receipt, evidence, refresh, started_count):
             "claimed_outcome": "partial" if changes else "completed",
             "remaining_issues": [
                 "Add a short comment explaining that the last element is included."
+                if service.fixture_id == "inclusive-sum" else
+                "Add a short comment explaining that capitalization is preserved."
             ]
             if changes
             else [],
@@ -383,7 +394,8 @@ def _review(service, execution, receipt, evidence, refresh, started_count):
     provider = FakeProvider([json.dumps(proposal)])
     proxy = _OwnerProxy()
     runner = WorkspaceTurnRunner(
-        evidence.pair.reviewer, validator, provider, host=proxy, review=evidence
+        evidence.pair.reviewer, validator, provider, host=proxy, review=evidence,
+        notes=proxy if bridge.note_host is not None else None,
     )
     started = datetime.now(UTC)
     try:
@@ -641,6 +653,13 @@ def rework_feedback(bridge, binding):
         or recorded.report.evidence.input_revision != binding.source.input_revision
     ):
         raise RuntimeBlocked("rework_feedback_not_authorized")
+    # The prior report is private coordinator evidence. A Reviewer can quote
+    # or paraphrase its private input in any finding; do not pass generated
+    # prose to a different role unless the actual sent request proves it clean.
+    turn = bridge.workspace.review_turn_for(recorded.turn.identity.attempt_id)
+    if (turn is None or turn != recorded.turn or turn.identity != recorded.report.request
+            or not turn.model_request or not turn.model_request.request_attempts or turn.included_notes != ()):
+        return ("The Reviewer requested a revision; private findings are not shared.",)
     return recorded.report.decision.args.remaining_issues
 
 

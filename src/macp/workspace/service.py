@@ -23,6 +23,7 @@ from urllib.parse import parse_qs, urlsplit
 
 from pydantic import BaseModel, TypeAdapter, ValidationError
 
+from macp.adapters.provider_usage import TurnFailure
 from macp.contracts.domain import RunId
 from macp.runtime.coder_proposals import CoderProposalHooks
 from macp.runtime.dispatch import ToolRuntimeConfig
@@ -35,6 +36,7 @@ from macp.workspace.bridge import WorkspaceBridge
 from macp.workspace.control_queue import OwnerQueue, QueueUnavailable
 from macp.workspace.control_views import bound_run, export_work, work_status
 from macp.workspace.driver import CoderWorkflowConfig
+from macp.workspace.host_notes import ConfirmNote, EditNote, HostNotes, WithdrawNote
 from macp.workspace.models import (
     CancelWorkItem,
     ClaimWorkItem,
@@ -327,6 +329,7 @@ class WorkspaceService:
         workflow: CoderWorkflowConfig | None = None,
         exports: ExportRuntimeConfig | None = None,
         proposals: CoderProposalHooks | None = None,
+        frozen_empty_notes: bool = False,
     ) -> None:
         # Trusted embedding only. HTTP clients and the CLI cannot enable these
         # policies, register schemas, inject evidence, or select an executor.
@@ -340,6 +343,8 @@ class WorkspaceService:
                 self.runtime, self.workspace, tools=tools, evidence=evidence,
                 workflow=workflow, exports=exports, proposals=proposals,
             )
+            if not frozen_empty_notes:
+                self.bridge.note_host = HostNotes(self.workspace)
             self._configure_host()
             self.bridge.reconcile_pending()
             self.workspace.reconcile_starts()
@@ -429,6 +434,16 @@ class WorkspaceService:
             raise APIError(HTTPStatus.FORBIDDEN, "scope_denied") from None
         except WorkspaceConflictError:
             raise APIError(HTTPStatus.CONFLICT, "revision_or_idempotency_conflict") from None
+        except TurnFailure as exc:
+            if exc.code in {"note_read_unauthorized", "note_edit_unauthorized", "note_scope_mismatch"}:
+                raise APIError(HTTPStatus.FORBIDDEN, "scope_denied") from None
+            if exc.code in {"note_version_conflict", "note_not_active", "note_limit_exceeded"}:
+                raise APIError(HTTPStatus.CONFLICT, exc.code) from None
+            if exc.code == "empty_note":
+                raise APIError(HTTPStatus.BAD_REQUEST, "invalid_request") from None
+            if not exc.code.startswith("note_"):
+                raise
+            raise APIError(HTTPStatus.SERVICE_UNAVAILABLE, "private_notes_unavailable") from None
         except (ValidationError, ValueError, TypeError, KeyError):
             raise APIError(HTTPStatus.BAD_REQUEST, "invalid_request") from None
         except (StoreError, RuntimeBlocked):
@@ -443,6 +458,15 @@ class WorkspaceService:
         return {key: values[0] for key, values in query.items()}
 
     def _read(self, member: Any, path: str, query: dict[str, list[str]]) -> Any:
+        if path in {"/v1/notes", "/v1/note-receipts"}:
+            host = self.bridge.note_host
+            if host is None:
+                raise APIError(HTTPStatus.CONFLICT, "pilot_notes_frozen_empty")
+            if path == "/v1/notes":
+                values = self._query(query, {"teammate_id"})
+                return host.read(member, values["teammate_id"])
+            values = self._query(query, {"work_item_id"})
+            return host.receipts(member, values["work_item_id"])
         if path == "/v1/bootstrap":
             self._query(query, set())
             setup = self.workspace.describe(member)
@@ -492,6 +516,17 @@ class WorkspaceService:
     def _write(self, member: Any, path: str, body: bytes) -> Any:
         if not body or len(body) > MAX_REQUEST_BYTES:
             raise APIError(HTTPStatus.BAD_REQUEST, "invalid_request_body")
+        note_commands = {"/v1/notes/confirm": ConfirmNote, "/v1/notes/edit": EditNote,
+                         "/v1/notes/withdraw": WithdrawNote}
+        if path in note_commands:
+            host = self.bridge.note_host
+            if host is None:
+                raise APIError(HTTPStatus.CONFLICT, "pilot_notes_frozen_empty")
+            # Concurrent control requests may be serviced while a provider is in
+            # flight. An acknowledged withdrawal must not race a prebuilt prompt.
+            if getattr(self, "_dispatch_active", False) or self.bridge.controller._model_active:
+                raise APIError(HTTPStatus.CONFLICT, "note_change_requires_idle_dispatch")
+            return host.apply(member, path.rsplit("/", 1)[1], note_commands[path].model_validate_json(body))
         if path == "/v1/messages":
             return self.workspace.post(member, PostMessage.model_validate_json(body))
         if path == "/v1/items":

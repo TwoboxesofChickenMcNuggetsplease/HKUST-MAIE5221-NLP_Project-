@@ -15,6 +15,9 @@ from http.client import HTTPConnection
 from pathlib import Path, PureWindowsPath
 from urllib.parse import urlencode, urlsplit
 
+from macp.runtime.fixture_catalog import FIXTURE_IDS
+from macp.workspace.fixture_options import PILOT_MODES, FixtureUnavailable
+
 
 def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
@@ -38,8 +41,14 @@ def _parser() -> argparse.ArgumentParser:
         "--retain-state", type=Path, metavar="NEW_LOCAL_DIR",
         help="For --fixture only: retain this Run and private credentials in a new child of an existing trusted local directory.",
     )
+    demo.add_argument(
+        "--repetition", type=int, metavar="N",
+        help="Nonnegative index of a fresh paired pilot repetition (default: 0).",
+    )
     for entry in (serve, demo):
-        entry.add_argument("--fixture", choices=("inclusive-sum",), help="Enable the fixed real-Docker Coder exercise.")
+        entry.add_argument("--fixture", choices=FIXTURE_IDS, help="Run a frozen repair fixture in real Docker.")
+        entry.add_argument("--pilot-mode", choices=PILOT_MODES,
+                           help="Select the RFT-12 execution topology and its frozen root limits.")
         entry.add_argument("--image", help="Existing trusted local fixture image to resolve by ID (no pull).")
         entry.add_argument(
             "--review-mode", choices=("off", "accept", "request_changes"), default="off",
@@ -89,7 +98,7 @@ def _serve(args: argparse.Namespace) -> int:
         )
 
         fixture_paths(args.database, args.execution_root, args.token_file)
-        options = {"review_mode": args.review_mode} if args.review_mode != "off" else {}
+        options = _fixture_options(args)
         host = open_fixture_service(args.database, args.execution_root, image=args.image or DEFAULT_IMAGE, **options)
     else:
         host = WorkspaceService(args.database)
@@ -102,7 +111,8 @@ def _serve(args: argparse.Namespace) -> int:
                 "workspace_id": service.setup.workspace.workspace_id,
                 "execution": "fixed_docker_fixture" if args.fixture else "fake_admission_only",
                 "image_id": service.origin.image_id if args.fixture else None,
-                "review_mode": args.review_mode,
+                "review_mode": service.review_mode if args.fixture else args.review_mode,
+                **({"pilot_mode": args.pilot_mode} if args.pilot_mode else {}),
             }), flush=True)
             try:
                 server.serve_forever(poll_interval=0.25)
@@ -210,14 +220,28 @@ def _demo_directory(retain: Path | None):
         raise
 
 
+def _fixture_options(args: argparse.Namespace) -> dict[str, str]:
+    """Keep the original inclusive-sum entry point and persisted policy unchanged."""
+    options = {}
+    if args.fixture != "inclusive-sum":
+        options["fixture_id"] = args.fixture
+    if getattr(args, "pilot_mode", None):
+        options["pilot_mode"] = args.pilot_mode
+    if getattr(args, "review_mode", "off") != "off":
+        options["review_mode"] = args.review_mode
+    return options
+
+
 def _demo(args: argparse.Namespace) -> int:
     from macp.workspace.fixture_host import (
         DEFAULT_IMAGE,
         FIXTURE_CRITERIA,
         FIXTURE_OBJECTIVE,
+        PILOT_BUDGET,
+        PILOT_WALL_SECONDS,
         open_fixture_service,
     )
-    from macp.workspace.service import WorkspaceService, write_member_tokens
+    from macp.workspace.service import APIError, WorkspaceService, write_member_tokens
 
     retain = getattr(args, "retain_state", None)
     with _demo_directory(retain) as directory:
@@ -229,27 +253,33 @@ def _demo(args: argparse.Namespace) -> int:
             _validate_host_paths(database, token_file, scratch)
             fixture_paths(database, scratch, token_file)
         review_mode = getattr(args, "review_mode", "off")
-        options = {"review_mode": review_mode} if review_mode != "off" else {}
+        pilot_mode = getattr(args, "pilot_mode", None)
+        if pilot_mode == "coder_reviewer" and review_mode == "off":
+            review_mode = "accept"
+        options = _fixture_options(args)
         host = (open_fixture_service(database, scratch, image=args.image or DEFAULT_IMAGE, **options)
                 if args.fixture else WorkspaceService(database))
         with host as service:
             if retain is not None:
                 write_member_tokens(service, token_file, execution_root=scratch)
-            token = next(iter(service.setup.tokens.values()))
+            owner = next(member for member in service.setup.members if member.role == "owner")
+            token = service.setup.tokens[owner.user_id]
             thread_id = service.setup.thread.thread_id
+            objective = service.spec.objective if args.fixture else FIXTURE_OBJECTIVE
 
             def post(path: str, payload: dict[str, object]) -> dict:
                 return service.request(token, "POST", path, json.dumps(payload).encode())["data"]
 
             message = post("/v1/messages", {
                 "thread_id": thread_id,
-                "body": "Repair the inclusive sum fixture and retain trusted checks.",
+                "body": objective if pilot_mode or args.fixture == "display-name"
+                        else "Repair the inclusive sum fixture and retain trusted checks.",
                 "idempotency_key": "demo-message",
             })
             item = post("/v1/items", {
                 "source_message_id": message["message_id"],
                 "teammate_id": "teammate_coder",
-                "objective": FIXTURE_OBJECTIVE,
+                "objective": objective,
                 "acceptance_criteria": list(FIXTURE_CRITERIA),
                 "idempotency_key": "demo-submit",
             })
@@ -258,7 +288,9 @@ def _demo(args: argparse.Namespace) -> int:
                 "expected_revision": item["revision"],
                 "idempotency_key": "demo-claim",
             }
-            if review_mode != "off":
+            if pilot_mode:
+                claim_payload.update(budget=PILOT_BUDGET.model_dump(), deadline_seconds=PILOT_WALL_SECONDS)
+            elif review_mode != "off":
                 # Explicit authorization, once at intake: one 6-turn Coder and one
                 # Reviewer, optionally repeated once under the *same* deadline.
                 claim_payload["budget"] = {"max_model_calls": 7 if review_mode == "accept" else 14,
@@ -268,11 +300,25 @@ def _demo(args: argparse.Namespace) -> int:
             queued = service.request(
                 token, "GET", f"/v1/item?work_item_id={item['work_item_id']}"
             )["data"]
-            started = post("/v1/start", {
-                "work_item_id": item["work_item_id"],
-                "expected_revision": queued["revision"],
-                "idempotency_key": "demo-start",
-            })
+            try:
+                started = post("/v1/start", {
+                    "work_item_id": item["work_item_id"],
+                    "expected_revision": queued["revision"],
+                    "idempotency_key": "demo-start",
+                })
+            except APIError:
+                if not pilot_mode:
+                    raise
+                # The durable start command, not the exception, says whether any
+                # requests were attempted. Preserve even an interrupted prefix.
+                started = {"command": {"model_requests": None, "decision_kind": None,
+                                       "error_code": "pilot_start_incomplete"}}
+            bundle = None
+            if pilot_mode:
+                from macp.workspace.pilot_evidence import export_trial
+
+                bundle = export_trial(service, owner, item["work_item_id"], directory / "pilot",
+                                      repetition=args.repetition or 0)
             persisted = service.request(
                 token, "GET", f"/v1/item?work_item_id={item['work_item_id']}"
             )["data"]
@@ -309,6 +355,7 @@ def _demo(args: argparse.Namespace) -> int:
                 "tool_requests": sum(entry.kind == "execute" for entry in service.runtime.list_outbox(claim["binding"]["run_id"])),
                 "isolated_repair": "root_verified" if verified else "coder_check_recorded" if captured else "not_run",
                 "fixture": args.fixture,
+                **({"pilot_mode": pilot_mode, "evidence_directory": str(bundle)} if bundle else {}),
                 "review_mode": review_mode,
                 "image_id": service.origin.image_id if args.fixture else None,
                 "coding_stages": stages,
@@ -320,7 +367,10 @@ def _demo(args: argparse.Namespace) -> int:
                 "delivery_target": target,
                 **({"retained_state": str(directory)} if retain is not None else {}),
             }, indent=2))
-            return 0 if not args.fixture or (captured and verified and (review_mode == "off" or target)) else 1
+            return 0 if not args.fixture or (
+                captured and verified and (review_mode == "off" or target)
+                and (bundle is None or (bundle / "trial.json").is_file())
+            ) else 1
 
 
 def _request(args: argparse.Namespace) -> int:
@@ -372,6 +422,8 @@ def _http_request(
     # A fixed fixture start can wait for a Coder check followed by a separate
     # root check and bounded teardown. Short read timeouts are fine for polling.
     timeout = 600 if method == "POST" and path in {"/v1/start", "/v1/resume"} else 10
+    if method == "POST" and path in {"/v1/midtest/questions", "/v1/midtest/answers"}:
+        timeout = 135  # A live group turn has a 120-second end-to-end provider deadline.
     connection = HTTPConnection(address.hostname, address.port or 80, timeout=timeout)
     try:
         connection.request(method, path, body=body, headers=headers)
@@ -427,16 +479,23 @@ def _control(args: argparse.Namespace) -> int:
 
 
 def main(argv: Sequence[str] | None = None) -> int:
-    from macp.workspace.fixture_host import FixtureUnavailable
-
     parser = _parser()
     args = parser.parse_args(argv)
     if getattr(args, "image", None) and not getattr(args, "fixture", None):
-        parser.error("--image requires --fixture inclusive-sum")
+        parser.error("--image requires --fixture")
     if getattr(args, "review_mode", "off") != "off" and not getattr(args, "fixture", None):
-        parser.error("--review-mode requires --fixture inclusive-sum")
+        parser.error("--review-mode requires --fixture")
     if getattr(args, "retain_state", None) is not None and not getattr(args, "fixture", None):
-        parser.error("--retain-state requires --fixture inclusive-sum")
+        parser.error("--retain-state requires --fixture")
+    if getattr(args, "repetition", None) is not None and (not args.pilot_mode or args.repetition < 0):
+        parser.error("--repetition requires a pilot mode and a nonnegative index")
+    if getattr(args, "pilot_mode", None):
+        if not args.fixture:
+            parser.error("--pilot-mode requires --fixture")
+        if args.command == "demo" and args.retain_state is None:
+            parser.error("--pilot-mode requires --retain-state NEW_LOCAL_DIR so failed trials are retained")
+        if args.pilot_mode == "single" and args.review_mode != "off":
+            parser.error("single has no Reviewer; omit --review-mode")
     try:
         if args.command == "serve":
             return _serve(args)
