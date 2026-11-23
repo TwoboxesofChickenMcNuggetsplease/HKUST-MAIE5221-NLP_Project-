@@ -12,6 +12,19 @@ git switch --detach FETCH_HEAD
 
 This is a local file transfer, not a push. Use a clean checkout for reproduction. `ceff805` preserves the initial in-progress pilot; `200e19e` merges cached `3690309` and `c3660de` without rewriting them.
 
+## Recorded local verification (2026-11-23)
+
+All four trials below ran sequentially from host source `b19d50b34f3b453d787bc97d5cc27d14d31075cc`, repetition 0, on the existing local Docker image `sha256:2e46f2e0f1e74d8bf85b1dbb11b55ba00a0656556f8ed736ca281eccd98583f5`. The model was `fake`, all requests had empty `included_notes`, and every independent root check was `accepted`. This is a host acceptance result, not a comparison of live models or a human delivery approval.
+
+| Fixture | Mode | Raw tasks | Physical requests | Retained run ID |
+| --- | --- | ---: | ---: | --- |
+| `inclusive-sum` | `single` | 1 | 5 | `run_4b27139e5eeb4a96b79270f5f7ac5939` |
+| `inclusive-sum` | `coder_reviewer` | 3 | 7 | `run_e788a4e4bb3c40f0bac6340c493f9411` |
+| `display-name` | `single` | 1 | 5 | `run_b5277707e76d4f73908904427a68a43d` |
+| `display-name` | `coder_reviewer` | 3 | 7 | `run_7df0f76647e248cbb4bccbc755abfabd` |
+
+D's validated four-trial `report.json` SHA-256 is `16412008859aebf37246c1cc861fc620d40c024dc80b2659a892369c7da6a40e`; the common configuration fingerprint is `100ce97db48516a49e4d74f17552b9e36a4a49a8f5beea09120fbee7d3ea6fcf`. A fresh reproduction generates new run IDs and report bytes. Compare the frozen configuration and outcomes, not a new file's SHA to the previous report. HKGAI and DeepSeek: `not_run`.
+
 ## Mid Test: software group, first question and follow-up
 
 In terminal 1 start the independent software-group host. Its state is local, private, and reusable across restarts. CLI calls below use the default state and IPv4 loopback port 8766; if changing them, supply matching `--state` and `--url` in terminal 2. No Week 3 role, grant or database is used here.
@@ -110,7 +123,7 @@ python -m macp.workspace serve --provider fake --port 8765 --database .macp/note
 
 Checked sequence: v1 sent; edit to v2; reopen; fresh Coder session sends only v2; neither the other member's API access, their own Coder request, nor the Reviewer can read that Coder note. Withdrawal is v3; the next **sent** owner request contains no withdrawn note and its receipt has `included_notes: []`. Earlier receipts still identify their original versions. The Reviewer also receives its **own** authorized notes. Shared threads, events, status and exports do not contain note bodies. Pilot hosts refuse note changes and freeze the empty projection.
 
-For the scripted fixture, a Coder with private input cannot grant the Reviewer arbitrary model-written patch bytes. Both grant and read recheck that the patch matches the public script for that fixture and round. The negative tests use an actual fake-provider response that quotes a private note, including with a previously issued grant.
+The negative tests make the fake worker quote its private input. After a private turn, shared events expose a notice or tool metadata, not the worker's free text; withdrawing the note does not release an old event. A Reviewer that saw private input sends only a generic revision notice to the rework Coder. For the scripted fixture, both grant and read check that a note-bearing Coder's patch matches the public script for that fixture and round before it can reach the Reviewer, even with a previously issued grant.
 
 ## Accounting after interruption, including old databases
 

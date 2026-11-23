@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import secrets
+from dataclasses import replace
 
 import pytest
 
@@ -11,6 +12,7 @@ from macp.adapters.fake import FakeProvider
 from macp.runtime import review_stages
 from macp.runtime.evidence import CheckOrigin
 from macp.workspace import fixture_host
+from macp.workspace.driver import CoderWorkflowStep
 from macp.workspace.service import APIError, WorkspaceService
 from macp.workspace.store import canonical_hash
 from tests.macp.integration.test_fixture_host import BoundaryDouble, submit
@@ -129,6 +131,21 @@ def test_note_echo_never_becomes_shared_history(tmp_path, monkeypatch, week02_no
         clean_work, _ = started_item(host, alice, "public")
         assert saw_notes == [True, False]
         assert public in json.dumps(get(host, bob, "events"))
+        if action == "ask_human":
+            # A proven-public earlier effect on the same attempt must stay
+            # public after a later note arrives. Replaying it must not conflict.
+            note(host, alice, "confirm", 0, text=secret, note_id="later", idempotency_key="another-note")
+            item = get(host, alice, "item?work_item_id=" + clean_work)
+            answered = post(host, alice, "clarifications", work_item_id=clean_work, expected_revision=item["revision"],
+                            body="Continue.", idempotency_key="answer-public-question")
+            resumed = post(host, alice, "resume", work_item_id=clean_work, expected_revision=answered["revision"],
+                           idempotency_key="continue-with-new-note")["command"]
+            assert resumed["model_requests"] == 1 and resumed["state"] == "applied" and saw_notes == [True, False, True]
+            same_attempt = [e["payload"] for e in get(host, bob, "events")["events"]
+                            if e["work_item_id"] == clean_work and e["kind"] == "runtime_message"]
+            assert len(same_attempt) == 2 and same_attempt[0]["message"]["body"] == public
+            assert safe_from(same_attempt, (secret,)) and "message" not in same_attempt[1]
+            note(host, alice, "withdraw", 1, note_id="later", idempotency_key="withdraw-later-note")
         # Simulate the exact immutable shared event/receipt from an older
         # writer. No v1/v2 records, ACLs, or private-input receipts are changed.
         raw = {"run_id": binding.run_id, "task_id": message.payload.task_id,
@@ -151,6 +168,104 @@ def test_note_echo_never_becomes_shared_history(tmp_path, monkeypatch, week02_no
         monkeypatch.setattr(reopened.bridge.controller, "notifications", lambda _: (message,))
         assert reopened.bridge.project_notifications(work) == 0
         assert safe_from(get(reopened, bob, "events"), (secret,))
+        # With the exact event still present, lose either an old inclusion list
+        # or the extension input receipt completely. Neither loss declassifies
+        # a note-enabled scope. These are synthetic tables in this test only.
+        db = reopened.workspace._connection
+        row = db.execute("SELECT request_id,data FROM collab_coder_turn_inputs WHERE work_item_id=?", (work,)).fetchone()
+        with reopened.workspace._write():
+            if action == "ask_human":
+                unknown = json.loads(row[1]) | {"included_notes": None, "notes_version": None, "notes_sha256": None}
+                db.execute("UPDATE collab_coder_turn_inputs SET data=? WHERE request_id=?", (json.dumps(unknown), row[0]))
+            else:
+                db.execute("DELETE FROM collab_coder_boundaries WHERE request_id=?", (row[0],))
+                db.execute("DELETE FROM collab_coder_turn_inputs WHERE request_id=?", (row[0],))
+        assert safe_from(get(reopened, bob, "events"), (secret,))
+        assert public in json.dumps(get(reopened, bob, "events"))
+
+
+def test_real_tool_echo_excluded_after_withdrawal_on_same_attempt(tmp_path, monkeypatch, week02_no_network):
+    secret = "tool-private-" + secrets.token_hex(16)
+    sent = []
+    original = FakeProvider.single_generate_async
+    capture = fixture_host.FixtureExecutorPort._observation
+    configured = fixture_host._workflow
+
+    def wait_after_write(version, *args):
+        # Use the normal admitted broker and its two bounded fs handlers, then
+        # exercise an actual public human wait and resume on that same attempt.
+        workflow = configured(version, *args)
+        ask = CoderWorkflowStep("ask_human", "v1", "ask_human", lambda _: json.dumps({
+            "kind": "ask_human", "args": {"question": "Please confirm.", "answer_contract": "A yes or no.",
+                                          "deadline_seconds": 60},
+        }))
+        return replace(workflow, steps=(*workflow.steps[:2], ask))
+
+    async def echo(provider, messages, **kwargs):
+        response = await original(provider, messages, **kwargs)
+        wire = provider.requests[-1]
+        packet = json.loads(wire[-1]["content"])
+        context = packet["context"]
+        objective = json.loads(context["assignment"]["objective"])
+        envelope = objective.pop("confirmed_teammate_notes")
+        contains_raw = secret in json.dumps(wire)
+        context["assignment"]["objective"] = json.dumps(objective)
+        elsewhere = secret in json.dumps([wire[:-1], packet])
+        sent.append((contains_raw, len(envelope["notes"]), elsewhere, context["assignment"]["session_id"]))
+        proposal = json.loads(response)
+        if proposal["args"].get("tool_name") == "fs.write":
+            # Deliberately copy a real *sent* note into the actual tool arguments.
+            proposal["args"]["arguments"]["text"] += "\n# " + envelope["notes"][0]["text"] + "\n"
+            return json.dumps(proposal)
+        return response
+
+    def observed(request, job, result):
+        observation = capture(request, job, result)
+        if request.tool_name == "fs.write":
+            quoted = request.arguments.text.splitlines()[-1]
+            return observation.model_copy(update={"result": observation.result.model_copy(update={
+                "safe_summary": quoted, "stdout": quoted,
+            })})
+        return observation
+
+    monkeypatch.setattr(FakeProvider, "single_generate_async", echo)
+    monkeypatch.setattr(fixture_host.FixtureExecutorPort, "_observation", staticmethod(observed))
+    monkeypatch.setattr(fixture_host, "_workflow", wait_after_write)
+    with fixture_host._FixtureWorkspaceService(
+        tmp_path / "host", tmp_path / "execution", BoundaryDouble(), CheckOrigin(backend="test_double"),
+    ) as host:
+        alice, bob = host.setup.tokens.values()
+        note(host, alice, "confirm", 0, text=secret)
+        control, start, _ = submit(host, alice)
+        work = start["work_item_id"]
+        started = control("start", **start)["command"]
+        assert (started["state"], started["model_requests"], started["decision_kind"]) == ("applied", 3, "ask_human")
+        receipt = host.bridge._receipt(host.workspace.command_for_item(work))
+        _, private = host.bridge.controller.operation_observations(receipt)
+        assert not safe_from(private.safe_summary, (secret,)) and not safe_from(private.stdout, (secret,))
+        note(host, alice, "withdraw", 1)
+        before = get(host, alice, "item?work_item_id=" + work)
+        answered = control("clarifications", work_item_id=work, expected_revision=before["revision"], body="Confirmed.",
+                           idempotency_key="answer-after-withdraw")
+        resumed = control("resume", work_item_id=work, expected_revision=answered["revision"],
+                          idempotency_key="resume-withdrawn")["command"]
+        assert (resumed["state"], resumed["model_requests"], resumed["error_code"]) == ("applied", 1, None)
+        assert [r[:3] for r in sent] == [(True, 1, False)] * 3 + [(False, 0, False)]
+        assert len({r[-1] for r in sent}) == 1
+        assert safe_from(shared_surfaces(host, bob, work), (secret,))
+
+        # Restore the real captured observation in an old raw event shape: a
+        # read after withdrawal still must not show the old private tool prose.
+        db = host.workspace._connection
+        binding, = host.workspace.bindings(work)
+        with host.workspace._write():
+            row = db.execute("SELECT data FROM collab_projection_receipts WHERE binding_id=? AND source_id=? AND kind=?",
+                             (binding.binding_id, private.operation_id, "runtime_tool_observation")).fetchone()
+            event_id = json.loads(row[0])["event_id"]
+            event = json.loads(db.execute("SELECT data FROM collab_events WHERE id=?", (event_id,)).fetchone()[0])
+            event["payload"].update(operation_id=private.operation_id, safe_summary=private.safe_summary, error_code=None)
+            db.execute("UPDATE collab_events SET data=? WHERE id=?", (json.dumps(event), event_id))
+        assert safe_from(get(host, bob, "events"), (secret,))
 
 
 @pytest.mark.parametrize("has_note", [True, False])
