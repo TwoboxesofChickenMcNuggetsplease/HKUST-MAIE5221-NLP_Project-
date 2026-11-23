@@ -14,6 +14,7 @@ from contextlib import contextmanager
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from http.client import HTTPConnection
+from pathlib import Path
 from uuid import uuid4
 
 import pytest
@@ -22,6 +23,7 @@ from macp.contracts.domain import derive_operation_id
 from macp.runtime import local_fixture_docker
 from macp.runtime.evidence import CheckOrigin
 from macp.runtime.fixture_port import FIXTURE_CHECK_ARGV
+from macp.runtime.pilot_fixture_patch import patch_bytes
 from macp.workspace import fixture_host
 from macp.workspace.service import CSRF_HEADER_VALUE, WorkspaceHTTPServer
 from tests.macp.integration.test_fixture_port import InertSandbox
@@ -364,27 +366,27 @@ def test_public_http_cancel_stops_running_fixture_docker_and_fences_queued_revie
     nonce = uuid4()
     marker, name = f".fencing-ready-{nonce.hex}", f"macp-{nonce.hex}"
     monkeypatch.setattr(local_fixture_docker, "uuid4", lambda: nonce)
-    factory = fixture_host._workflow
+    load_script = fixture_host.scripted_fixture
 
-    def delayed_fixture(version):
-        # Only the scripted Coder response changes, with its own pinned step
-        # version. The authenticated API, scheduler, broker, check and Docker
-        # helper are the ordinary production path. Never change the public test.
-        workflow = factory(version)
-        steps = list(workflow.steps)
-        normal_write = steps[1].render
+    def delayed_script(fixture_id):
+        script = load_script(fixture_id)
+        spec = fixture_host.fixture_spec(fixture_id)
+        root = Path(__file__).resolve().parents[2] / "data" / "repair_fixtures" / fixture_id
+        base = {
+            spec.source_path: (root / "initial" / spec.source_path).read_bytes(),
+            spec.public_test: (root / spec.public_test).read_bytes(),
+        }
+        # The fake Coder must publish the same candidate that signals readiness in Docker.
+        write = script.turns[1]["args"]["arguments"]
+        write["text"] = (
+            f"from pathlib import Path\nimport time\nPath({marker!r}).touch()\ntime.sleep(15)\n\n"
+            + write["text"]
+        )
+        candidate = {**base, spec.source_path: write["text"].encode("utf-8")}
+        script.turns[3]["args"]["text"] = patch_bytes(base, candidate, fixture_id=fixture_id).decode("utf-8")
+        return script
 
-        def write(frame):
-            response = json.loads(normal_write(frame))
-            args = response["args"]["arguments"]
-            args["text"] = ("from pathlib import Path\nimport time\n" +
-                            f"Path({marker!r}).touch()\ntime.sleep(15)\n\n" + args["text"])
-            return json.dumps(response)
-
-        steps[1] = replace(steps[1], render=write, config_version="cancel_pause_test_v1")
-        return replace(workflow, steps=tuple(steps))
-
-    monkeypatch.setattr(fixture_host, "_workflow", delayed_fixture)
+    monkeypatch.setattr(fixture_host, "scripted_fixture", delayed_script)
     env = local_fixture_docker._child_environment(sandbox.endpoint)
 
     def docker(*args, check=True):

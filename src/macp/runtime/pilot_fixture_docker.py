@@ -103,6 +103,8 @@ class LocalFixtureDocker(LegacyDocker):
             request = _request_copy(request)
         except Exception:  # noqa: BLE001 - refuse before spawning any helper.
             return _failure("LOCAL_FIXTURE_REQUEST_DENIED", started, cleanup_ok=True)
+        if request.command == fixture_spec("inclusive-sum").check_argv:
+            return super().run(request, cancellation=cancellation)
         if not self._availability.usable:
             return _failure("SANDBOX_UNAVAILABLE", started, cleanup_ok=True)
         if is_cancelled(cancellation):
