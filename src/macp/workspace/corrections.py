@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import hashlib
-import json
 from dataclasses import dataclass
 from typing import Protocol
 
@@ -14,21 +13,18 @@ from macp.agents.retry_policy import RetryPlan
 from macp.contracts.domain import ArtifactId, ContractModel, NonNegativeInt, OperationId
 from macp.contracts.handoff import OperationObservation
 from macp.contracts.messages import Message
-from macp.messaging.context import ArtifactPreview, ProjectedContext, project_context
+from macp.messaging.context import ArtifactPreview
 from macp.workspace.context_adapter import (
     MessageProvenance,
     ThreadMessageRef,
     WorkspaceContextHost,
     WorkspaceProjection,
 )
-from macp.workspace.notes import NoteReference, NoteSnapshot, TeammateNotes
+from macp.workspace.note_projection import NoteSnapshotReader, project_confirmed_notes
+from macp.workspace.notes import NoteReference, NoteSnapshot
 from macp.workspace.review import ReviewEvidence, RevisionPair, require_current_review
 from macp.workspace.teammates import TeammateBinding
-from macp.workspace.turn_context import (
-    encode_turn_data,
-    project_turn_context,
-    require_action_context_fit,
-)
+from macp.workspace.turn_context import project_turn_context
 
 
 class ThreadInputs(ContractModel):
@@ -147,43 +143,11 @@ class _ScopeResolver:
         )
 
 
-def _project_notes(
-    context: ProjectedContext,
-    snapshot: NoteSnapshot | None,
-    action_budget: int | None,
-) -> tuple[ProjectedContext, tuple[NoteReference, ...]]:
-    if snapshot is None:
-        return context, ()
-    objective: dict[str, object] = json.loads(context.assignment.objective)
-    artifacts = {artifact.artifact_id: artifact for artifact in context.artifacts}
-    # The required context already fits. Drop only whole optional notes; even
-    # the empty note envelope may not fit at the exact context boundary.
-    for count in range(len(snapshot.notes), -1, -1):
-        objective["confirmed_teammate_notes"] = snapshot.prompt_data(max_notes=count)
-        try:
-            assignment = context.assignment.model_copy(
-                update={"objective": encode_turn_data(objective)}
-            )
-        except ValueError:
-            continue
-        try:
-            projected = project_context(
-                assignment, artifacts, context.recent_observations
-            )
-            require_action_context_fit(projected, action_budget)
-        except TurnFailure as exc:
-            if exc.code not in {"context_limit_exceeded", "prompt_limit_exceeded"}:
-                raise
-        else:
-            return projected, tuple(note.reference for note in snapshot.notes[:count])
-    return context, ()
-
-
 def project_turn_inputs(
     binding: TeammateBinding,
     *,
     host: ThreadInputHost,
-    notes: TeammateNotes | None = None,
+    notes: NoteSnapshotReader | None = None,
     review: ReviewEvidence | None = None,
     rework: RevisionPair | None = None,
     retry: RetryPlan | None = None,
@@ -269,16 +233,14 @@ def project_turn_inputs(
         not item.included or item.truncated for item in acknowledged
     ):
         raise TurnFailure("human_correction_not_in_context")
-    require_action_context_fit(projection.context, action_context_budget)
-    snapshot = notes.snapshot(refreshed) if notes is not None else None
-    context, included_notes = _project_notes(
-        projection.context, snapshot, action_context_budget
+    projected = project_confirmed_notes(
+        projection, notes=notes, action_context_budget=action_context_budget
     )
     return TurnInputs(
-        projection=projection.model_copy(update={"context": context}),
+        projection=projected.projection,
         corrections=acknowledged,
-        notes=snapshot,
+        notes=projected.notes,
         review=review,
         rework=rework,
-        included_notes=included_notes,
+        included_notes=projected.included_notes,
     )
