@@ -1,5 +1,108 @@
 # Week 3 workbench on A PR 24
 
+## November 23 follow-up on B's note adapter
+
+The D integration at `0c29c91` contains A `e1df252`, B `bdafe63`,
+C `a43166c` and the two host fixes below. The remote heads observed during
+verification were D `af04142` and develop `acbf0f9`. This checkout is local.
+
+| Gate | Actual observation |
+| --- | --- |
+| RFT-07, fresh Coder and Reviewer | Eight pending clarifications filled the queue. A ninth received HTTP 409. After the first Coder acknowledged the eight, the host accepted the ninth. The replacement Coder and Reviewer each recorded the exact nine body hashes and the projected message hashes for revisions 2 through 10. The original start used six model requests, explicit resume used seven, and Docker independently checked the revision-10 candidate. |
+| RFT-09/12, interrupted accounting | Stopping after the physical request was recorded and before the start command's final receipt left the command uncertain on restart. The claimant's export reported one observed model request and an unknown total. The ordinary member received no accounting. |
+| RFT-08, confirmed notes | The B readback, persistence, withdrawal and scope selection passed 38 tests. D also matched every recorded model request in the three Docker runs below with its actual turn receipt. All 27 had an empty included-note list and null snapshot version/hash. Authenticated host confirmation, restart, fresh-session inclusion, cross-teammate denial and withdrawal are still pending on A's host. |
+| RFT-11, UI/CLI | All 11 browser and rendering cases passed. The retained Week 2 comparison matched all 22 fields. Chrome rejected an otherwise successful candidate in `run_6479dfe4f32d4a3eb03c5b8741bffdea` and accepted the checked reworked candidate in `run_252baea0380c48879c61376d0a5ff9ee`. Both decisions were read back after restart. |
+
+The nine-clarification case used `workitem_08fab003a1b54440a60369c191cc1677`
+and `run_a6fbab0819c74bfc920804283f5d7fd5`. The candidate SHA-256 was
+`395283e5a33c130ed848f5690cc25373c04781bbae55b722b223a19f50e9bb53`.
+The root check was `operation_a47ddc0cde29a1915678254f751f59732f06d34fc41438f2983948ff1bf4af8a`.
+An intermediate fix stopped after one replacement Coder request with
+`assignment_mismatch` because the next turn dropped part of its original
+assignment. Commit `1cfd35b` keeps required input stable within a revision.
+The prompt byte limits, per-message checks and eight-pending limit still apply.
+Commit `6737e95` reconciles measured usage on the bound Run after restart.
+
+### Scripted Docker measurements on B's adapter
+
+Each independent claim used the same immutable Linux image below and allowed
+14 model requests, 8,192 tokens and 600 seconds on its root ledger. All roots
+succeeded and awaited human delivery review. No human intervention occurred in
+these three runs. Actual tokens and cost were unknown.
+
+| Fixture mode | Work item | Run | Model / tool requests | Model / tool seconds | Submission to root check (s) |
+| --- | --- | --- | --- | --- | ---: |
+| Root and Coder (`off`) | `workitem_f855315ec39e4da88e2e4f2e3c28c341` | `run_d71662b2f8094c7481e45ee7eefb866c` | 6 / 4 | 0.344 / 2.903 | 6.478293 |
+| Direct review (`accept`) | `workitem_0628d762eca644e1a03aa7c3ae3aa6e7` | `run_46bc81d687f44226b11be17710f59bcd` | 7 / 4 | 0.476 / 3.431 | 7.777460 |
+| Bounded rework (`request_changes`) | `workitem_fa08513c73b44dc584380388c154bf51` | `run_182b6ad2b93040bfaafdbd2fb8cc27ba` | 14 / 7 | 0.928 / 4.674 | 12.936562 |
+
+The RFT-12 pilot has zero eligible pairs.
+
+| Fixture | Single agent | Fixed Coder-Reviewer |
+| --- | --- | --- |
+| `inclusive-sum` | Not run. The host has no single-agent entry point. | The runs above exercised real tools. Their note receipts do not establish the frozen note condition for the paired trial. |
+| `display-name` | Not run. The host has no single-agent entry point or fixture selector for this case. | Not run. The host fixture selector accepts only `inclusive-sum`. |
+
+A's remaining handoff is the single-agent entry point, the second fixture in
+both modes and the authorized host note controls.
+B supplied the [host readback contract](week-03-member-b.md#rft-08-host-readback-handoff-2026-11-23).
+D can repeat the same public claims and compare prompt inclusion with durable
+receipts when those paths ship. Live provider trials remain deferred.
+
+Raw evidence is in the main checkout under `.macp/pr24-d-evidence/`.
+`combined-sandbox.xml` records 55 passes, one Windows symlink privilege skip,
+the three runs above and their redacted per-request note receipts.
+`combined-linux/junit.xml` records the skipped case passing on Linux.
+`combined-review-browser/` contains the 11-case JUnit, browser captures and
+field comparisons. `review-regressions.xml` records 33 passing offline tests.
+`notes-bdafe63.xml` records the 38 note and scope cases. The Docker command
+below uses the fixture image configured in the following sections.
+
+```text
+python -m pytest -q -m sandbox -o junit_family=legacy tests/macp/integration tests/team_integration --junitxml=combined-sandbox.xml
+```
+
+A new Python 3.11.7 environment installed the README dependencies and the
+editable checkout. Invoked from outside the repository in Python isolated
+mode, the demo reached `waiting_for_human` with one fake model request,
+zero tool calls and human acceptance false. The installation and demo evidence
+are in `combined-clean-dependencies.txt`, `combined-clean-install.txt` and
+`combined-clean-demo.json` in the same evidence directory.
+
+B's verifier passed all 503 original files. All 62 frozen v1 file hashes
+matched the manifest on disk. A's author-specific entry check reported nine
+changed paths in the combined B/D documentation, inputs, turn projection and
+workbench. Its full result is `combined-a-author-check.txt`. The author
+manifest remains pinned to A's original scope. A's head still runs a deadline
+sweep on every 25 ms HTTP poll. The two functional fixes above leave that
+separate performance finding open.
+
+The full offline selection passed 2,283 tests, skipped 18 and deselected 59
+in 811.15 seconds (`combined-offline.xml`). Of the skips, the four opt-in
+browser cases passed in the dedicated browser selection, the two-client cancel
+case passed with `MACP_VERIFY_RUNNING_CANCEL=1`, and eleven POSIX filesystem
+cases passed inside the network-disabled Linux image. The latter used the
+fixtures defined by the selected modules. The two informational Windows
+`CON` and `AUX` device-stat probes were still skipped when run in a terminal.
+The same Windows selection passed 17 device-name checks. The corresponding
+records are `combined-two-client-cancel.xml`, `combined-linux-offline/junit.xml`
+and `combined-win-devices.xml`.
+
+The final browser selection on the committed runtime passed all 11 cases.
+`combined-final-browser/` retains the 22 matching fields and the final human
+decision receipts. The claimant rejected `run_abf1a824658344bba386f5ab493f177b`
+and accepted `run_d7f5fcfe278e45fb8a97eca5c1196b0a`. Commit `17b88b5` also
+inspected the actual model prompts in the nine-clarification regression. All
+six fresh Coder requests and the Reviewer request received the complete ordered
+text. The offline and real-Docker selections both passed
+(`combined-nine-prompts-final.xml`). An initial test probe intercepted only
+the Reviewer's synchronous provider method. The final probe observes the
+shared asynchronous call before either provider consumes the prompt.
+The local file `combined-evidence-sha256.txt` lists the SHA-256 hashes of
+28 verification artifacts, including the final Chrome captures and receipts.
+
+## Initial workbench integration
+
 D integrated the task view with A's authenticated workspace at `e1df252`.
 The workbench, tests and workflow are in local integration commit `8446492`.
 The browser reads the task, status and permitted evidence from the same host as
@@ -13,6 +116,20 @@ operation IDs. The status and export APIs supply the persisted decision receipt.
 Use the development environment in the README, Chrome and a previously built
 Linux sandbox image. On the machine that owns a retained workspace, set
 `$state` to that workspace directory and use its original image and review mode.
+
+On D's machine the reviewed source and its verified Python environment are
+under `.macp`. From the main repository root, this starts the task page on D's
+retained rework Run using its recorded state and exact image ID.
+
+```powershell
+$run = Get-Content -Raw .macp/pr24-d-evidence/request_changes.json | ConvertFrom-Json
+$state = $run.retained_state
+$image = $run.image_id
+& ./.macp/pr24-d-evidence/combined-clean-env/Scripts/python.exe -I -m macp.workspace.views --state $state --image $image --review-mode request_changes --port 8765
+```
+
+From another checkout installed according to its README, launch the same
+service with its local interpreter.
 
 ```powershell
 python -m macp.workspace.views --state $state --image $image --review-mode request_changes --port 8765
@@ -46,7 +163,7 @@ local trusted directory. The following commands use the checked-in fixture and
 a scripted model. The scripts retain a member token file in the local state.
 
 ```powershell
-$image = (docker image inspect --format '{{.Id}}' macp-sandbox:week2).Trim()
+$image = 'sha256:f72aa41caef0d837e98cd95092d8ab23bfcb0fa80bb7c414d2c7f1905d514449'
 $state = Join-Path $env:TEMP ('d-workbench-' + [guid]::NewGuid().ToString('N'))
 python -m macp.workspace demo --provider fake --fixture inclusive-sum --review-mode request_changes --image $image --retain-state $state
 ```

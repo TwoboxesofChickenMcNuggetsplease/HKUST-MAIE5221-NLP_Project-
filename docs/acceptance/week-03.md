@@ -1,5 +1,11 @@
 # Week 3 Member D Report and Release Checklist
 
+The [November 23 follow-up](week-03-d-workbench.md#november-23-follow-up-on-bs-note-adapter)
+verifies nine clarifications across two batches, interrupted request accounting,
+and B's note readback against the Docker host. The two-agent fixture ran with
+equal limits. RFT-08 still needs authenticated host note wiring. RFT-12 has
+zero matched pairs pending the single-agent host and second fixture.
+
 The [November 23 workbench verification on A PR 24](week-03-d-workbench.md)
 records the real Docker review and rework paths, Chrome decisions against the
 authenticated status API and the outstanding single-agent comparison. The

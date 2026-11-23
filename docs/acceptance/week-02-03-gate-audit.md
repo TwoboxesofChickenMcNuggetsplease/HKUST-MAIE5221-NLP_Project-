@@ -1,5 +1,13 @@
 # Week 2-3 v1.3 Completion Audit
 
+## November 23 D integration checkpoint
+
+Week 2 retains its owner-host RFT-05 receipt and 22 matching browser fields.
+The [current Week 3 gate table](week-03-d-workbench.md#release-gate-readback)
+and [November 23 follow-up](week-03-d-workbench.md#november-23-follow-up-on-bs-note-adapter)
+supersede the earlier waiting states below. RFT-08 lacks authenticated host
+note evidence. RFT-12 has zero eligible single-agent versus fixed-team pairs.
+
 ## November 22 workbench verification
 
 A PR #19 and C's November 22 updates enabled an independent real-Docker
