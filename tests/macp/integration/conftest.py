@@ -1,4 +1,4 @@
-"""Shared fixtures for integration tests that need a real Docker daemon.
+"""Shared fixtures for real Docker and offline workspace integration tests.
 
 An unexecuted check is reported as *not run*: when the daemon or the image is
 missing the fixture skips, it never silently passes.
@@ -10,10 +10,14 @@ import os
 import re
 import subprocess
 from collections.abc import Callable
+from typing import TYPE_CHECKING
 
 import pytest
 
 from macp.sandbox.docker import DockerExecutor, probe_docker
+
+if TYPE_CHECKING:
+    from tests.macp.integration.week03_host import FakeTurnHost
 
 IMAGE = os.environ.get("MACP_SANDBOX_IMAGE", "macp-sandbox:week2")
 
@@ -68,3 +72,11 @@ def labelled_containers() -> Callable[..., set[str]]:
         return ids
 
     return read
+
+
+@pytest.fixture
+def week03_host(week02_no_network) -> FakeTurnHost:
+    from macp.workspace.coder_demo import make_demo_case
+    from tests.macp.integration.week03_host import FakeTurnHost
+
+    return FakeTurnHost(make_demo_case().host)
