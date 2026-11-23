@@ -4,13 +4,30 @@ from __future__ import annotations
 
 from typing import Annotated, Literal, Protocol
 
-from pydantic import BaseModel, ConfigDict, Field, StringConstraints
+from pydantic import AfterValidator, BaseModel, ConfigDict, Field, StringConstraints
+
+from macp.workspace.midtest_b_receipt import BReceipt
 
 Role = Literal["lead", "dev", "qa", "release"]
 ROLES: tuple[Role, ...] = ("lead", "dev", "qa", "release")
 HUMANS = ("owner", "member", "outsider")
 Key = Annotated[str, StringConstraints(pattern=r"^[A-Za-z0-9][A-Za-z0-9_.:-]{0,79}$")]
-Text = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=2048)]
+MAX_QUESTION_BYTES = 8192
+MAX_REPLY_BYTES = 16384
+
+
+def _exact_text(value: str, limit: int) -> str:
+    # Validate without transforming: whitespace, CRLF/LF and Unicode spelling are input identity.
+    if not value.strip() or len(value.encode("utf-8")) > limit:
+        raise ValueError("Expected nonblank UTF-8 text within the size limit.")
+    return value
+
+
+Text = Annotated[str, StringConstraints(min_length=1, max_length=2048),
+                 AfterValidator(lambda value: _exact_text(value, MAX_QUESTION_BYTES))]
+ReplyText = Annotated[str, StringConstraints(min_length=1, max_length=MAX_REPLY_BYTES),
+                      AfterValidator(lambda value: _exact_text(value, MAX_REPLY_BYTES))]
+ArtifactID = Annotated[str, StringConstraints(pattern=r"^artifact_[0-9a-f]{32}$")]
 Label = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=96)]
 
 
@@ -48,8 +65,8 @@ class Message(Contract):
     role: Role
     role_id: str
     reply_to: str | None
-    text: str
-    provider: Literal["fake", "injected"] | None = None
+    text: ReplyText
+    provider: Literal["fake", "injected", "b-mock"] | None = None
     hkgai: Literal["not_run", "not_verified"] | None = None
 
 
@@ -61,6 +78,7 @@ class AuthorizedTurn(Contract):
     role_id: str
     message: Message
     history: tuple[Message, ...] = Field(max_length=16)
+    artifact_refs: tuple[ArtifactID, ...] = Field(default=(), max_length=32)
 
 
 class TextArtifact(Contract):
@@ -69,8 +87,9 @@ class TextArtifact(Contract):
 
 
 class AdapterReply(Contract):
-    text: Text
+    text: ReplyText | None
     artifacts: tuple[TextArtifact, ...] = Field(default=(), max_length=3)
+    receipt: BReceipt | None = None
 
 
 class GroupAdapter(Protocol):

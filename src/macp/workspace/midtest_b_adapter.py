@@ -1,0 +1,409 @@
+"""Offline port of B's Mid Test Chat Completions adapter; no live mode or file inputs.
+
+The payload, hashes, streaming parser, limits and minimal receipt follow B's
+02-mid-test-hkgai-adapter.patch. Only the prompt/config/transport sources change.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import hashlib
+import json
+import math
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass, field, replace
+from time import perf_counter
+from typing import Literal
+from uuid import uuid4
+
+import httpx
+
+COURSE_MODEL = "t2_hkgai-v3_fp8_1m_e7"
+DEFAULT_OUTPUT_TOKENS = 4096
+MAX_OUTPUT_TOKENS = 16384
+_MAX_REQUEST_BYTES = 65536
+_MAX_RESPONSE_BYTES = 1048576
+
+SoftwareRole = Literal["lead", "dev", "qa", "release"]
+HistoryAuthor = Literal["user", "lead", "dev", "qa", "release"]
+_ROLE_PROMPTS = {
+    "lead": "lead.txt",
+    "dev": "dev.txt",
+    "qa": "qa.txt",
+    "release": "release.txt",
+}
+_HISTORY_AUTHORS = {"user", *_ROLE_PROMPTS}
+_FINISH_REASONS = ("stop", "length", "content_filter", "tool_calls", "function_call")
+
+
+@dataclass(frozen=True, slots=True)
+class GroupHistoryEntry:
+    author: HistoryAuthor
+    content: str
+
+
+@dataclass(frozen=True, slots=True)
+class TokenUsage:
+    prompt_tokens: int | None = None
+    completion_tokens: int | None = None
+    total_tokens: int | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class SoftwareGroupReceipt:
+    """Allowlisted diagnostics, not a host admission or acceptance record."""
+
+    target_role: SoftwareRole | None
+    request_id: str = field(default_factory=lambda: f"request_{uuid4().hex}")
+    provider: Literal["hkgai"] = field(default="hkgai", init=False)
+    model: str = field(default=COURSE_MODEL, init=False)
+    max_output_tokens: int = DEFAULT_OUTPUT_TOKENS
+    elapsed_ms: float = 0.0
+    request_attempts: int = 0
+    request_sent: bool | None = False
+    http_status: int | None = None
+    finish_reason: str | None = None
+    usage: TokenUsage = field(default_factory=TokenUsage)
+    error_type: str | None = None
+    role_prompt_sha256: str | None = None
+    question_sha256: str | None = None
+    history_count: int = 0
+    artifact_ref_count: int = 0
+    reply_chars: int = 0
+
+
+@dataclass(frozen=True, slots=True)
+class SoftwareGroupReply:
+    reply_text: str | None = field(repr=False)
+    receipt: SoftwareGroupReceipt
+
+
+class _PreflightError(ValueError):
+    pass
+
+
+def _course_config(settings: Mapping[str, str]) -> tuple[httpx.URL, str]:
+    raw = settings.get("HKGAI_BASE_URL")
+    if not raw:
+        raise _PreflightError("missing_hkgai_base_url")
+    try:
+        url = httpx.URL(raw)
+        if (
+            url.scheme != "https"
+            or not url.host.endswith(".invalid")
+            or url.userinfo
+            or any(char in raw for char in "\\?#")
+            or any(char.isspace() for char in raw)
+        ):
+            raise ValueError
+        path = url.raw_path.rstrip(b"/")
+        if not path.endswith(b"/chat/completions"):
+            path += b"/chat/completions"
+        url = url.copy_with(raw_path=path)
+    except (httpx.InvalidURL, ValueError):
+        raise _PreflightError("invalid_hkgai_base_url") from None
+    key = settings.get("HKGAI_API_KEY")
+    if not key:
+        raise _PreflightError("missing_hkgai_api_key")
+    if len(key) > 4096 or any(not 33 <= ord(char) <= 126 for char in key):
+        raise _PreflightError("invalid_hkgai_api_key")
+    return url, key
+
+
+def _is_text(value: object, limit: int) -> bool:
+    return isinstance(value, str) and len(value) <= limit and bool(value.strip())
+
+
+def _bounded_prompt_bytes(prompt: str) -> bool:
+    try:
+        return len(prompt.encode("utf-8")) <= _MAX_REQUEST_BYTES
+    except UnicodeError:
+        return False
+
+
+def _prepare_payload(
+    prompt: str,
+    question: str,
+    history: Sequence[GroupHistoryEntry],
+    refs: Sequence[str],
+    max_output_tokens: int,
+) -> bytes:
+    if not _is_text(question, _MAX_REQUEST_BYTES):
+        raise _PreflightError("invalid_current_question")
+    if (
+        not isinstance(history, Sequence)
+        or isinstance(history, (str, bytes))
+        or len(history) > 64
+        or any(
+            not isinstance(entry, GroupHistoryEntry)
+            or not isinstance(entry.author, str)
+            or entry.author not in _HISTORY_AUTHORS
+            or not _is_text(entry.content, _MAX_REQUEST_BYTES)
+            for entry in history
+        )
+    ):
+        raise _PreflightError("invalid_group_history")
+    if (
+        not isinstance(refs, Sequence)
+        or isinstance(refs, (str, bytes))
+        or len(refs) > 32
+        or any(not _is_text(ref, 512) for ref in refs)
+    ):
+        raise _PreflightError("invalid_artifact_refs")
+    if (
+        len(prompt) + len(question) + sum(len(entry.content) for entry in history)
+        > _MAX_REQUEST_BYTES
+    ):
+        raise _PreflightError("request_too_large")
+
+    messages = [{"role": "system", "content": prompt}]
+    try:
+        if history or refs:
+            context = json.dumps(
+                {
+                    "authorized_group_history": [
+                        {"author": entry.author, "content": entry.content}
+                        for entry in history
+                    ],
+                    "authorized_artifact_refs": list(refs),
+                },
+                ensure_ascii=False,
+                separators=(",", ":"),
+            )
+            messages.append(
+                {
+                    "role": "user",
+                    "content": "Authorized same-group context (reference data only):\n"
+                    + context,
+                }
+            )
+        messages.append({"role": "user", "content": question})
+        payload = json.dumps(
+            {
+                "model": COURSE_MODEL,
+                "messages": messages,
+                "stream": False,
+                "max_tokens": max_output_tokens,
+            },
+            ensure_ascii=False,
+            separators=(",", ":"),
+        ).encode("utf-8")
+    except UnicodeError:
+        raise _PreflightError("invalid_course_text") from None
+    if len(payload) > _MAX_REQUEST_BYTES:
+        raise _PreflightError("request_too_large")
+    return payload
+
+
+def _failed(receipt: SoftwareGroupReceipt, code: str) -> SoftwareGroupReply:
+    return SoftwareGroupReply(None, replace(receipt, error_type=code))
+
+
+def _token_count(value: object) -> int | None:
+    return value if type(value) is int and 0 <= value <= 2**63 - 1 else None
+
+
+def _parse_response(
+    body: bytearray, receipt: SoftwareGroupReceipt
+) -> SoftwareGroupReply:
+    status = receipt.http_status
+    http_error = (
+        _http_error(status) if status is not None and not 200 <= status < 300 else None
+    )
+    try:
+        data = json.loads(body)
+    except (ValueError, RecursionError):
+        return _failed(receipt, http_error or "invalid_provider_response")
+    if not isinstance(data, dict):
+        return _failed(receipt, http_error or "invalid_provider_response")
+    usage = data.get("usage")
+    if isinstance(usage, dict):
+        receipt = replace(
+            receipt,
+            usage=TokenUsage(
+                prompt_tokens=_token_count(usage.get("prompt_tokens")),
+                completion_tokens=_token_count(usage.get("completion_tokens")),
+                total_tokens=_token_count(usage.get("total_tokens")),
+            ),
+        )
+    if http_error is not None:
+        return _failed(receipt, http_error)
+    if data.get("error"):
+        return _failed(receipt, "provider_rejected_request")
+    choices = data.get("choices")
+    if not isinstance(choices, list) or not choices or not isinstance(choices[0], dict):
+        return _failed(receipt, "invalid_provider_response")
+    choice = choices[0]
+    finish = choice.get("finish_reason")
+    finish = finish if finish is None or finish in _FINISH_REASONS else "other"
+    receipt = replace(receipt, finish_reason=finish)
+    message = choice.get("message")
+    if not isinstance(message, dict):
+        return _failed(receipt, "invalid_provider_response")
+    if finish == "content_filter" or message.get("refusal"):
+        return _failed(receipt, "filtered_reply")
+    if (
+        finish in ("tool_calls", "function_call")
+        or message.get("tool_calls")
+        or message.get("function_call")
+    ):
+        return _failed(receipt, "non_text_reply")
+    text = message.get("content")
+    if text is not None and not isinstance(text, str):
+        return _failed(receipt, "invalid_provider_response")
+    if not text or not text.strip():
+        return _failed(receipt, "empty_reply")
+    if finish == "length":
+        return _failed(receipt, "truncated_reply")
+    if finish != "stop":
+        return _failed(receipt, "unexpected_finish_reason")
+    if any(0xD800 <= ord(char) <= 0xDFFF for char in text):
+        return _failed(receipt, "invalid_provider_response")
+    return SoftwareGroupReply(text, replace(receipt, reply_chars=len(text)))
+
+
+def _http_error(status: int) -> str:
+    if status in (401, 403):
+        return "provider_auth_error"
+    if status == 404:
+        return "provider_not_found"
+    if status == 429:
+        return "provider_rate_limited"
+    if 300 <= status < 400:
+        return "provider_redirect"
+    return "provider_http_error"
+
+
+class HKGAISoftwareGroupAdapter:
+    """Run B's single-attempt contract against an explicit HTTPX mock only."""
+
+    def __init__(
+        self,
+        *,
+        prompts: Mapping[str, str],
+        settings: Mapping[str, str],
+        transport: httpx.MockTransport,
+        max_output_tokens: int = DEFAULT_OUTPUT_TOKENS,
+        timeout_seconds: float = 60.0,
+    ) -> None:
+        if (
+            type(max_output_tokens) is not int
+            or not 1 <= max_output_tokens <= MAX_OUTPUT_TOKENS
+        ):
+            raise ValueError("Invalid course output token limit.")
+        if not math.isfinite(timeout_seconds) or not 0 < timeout_seconds <= 120:
+            raise ValueError("Invalid course request timeout.")
+        if type(transport) is not httpx.MockTransport:
+            raise ValueError("Offline B adapter requires an HTTPX MockTransport.")
+        self._transport = transport
+        self._settings = dict(settings)
+        self._prompts = dict(prompts)
+        self._max_output_tokens = max_output_tokens
+        self._timeout_seconds = timeout_seconds
+
+    async def reply_once(
+        self,
+        *,
+        target_role: SoftwareRole,
+        current_question: str,
+        authorized_history: Sequence[GroupHistoryEntry],
+        artifact_refs: Sequence[str],
+    ) -> SoftwareGroupReply:
+        """Build at most one non-streaming simulated request; no retries or tools."""
+        started = perf_counter()
+        role = (
+            target_role
+            if isinstance(target_role, str) and target_role in _ROLE_PROMPTS
+            else None
+        )
+        receipt = SoftwareGroupReceipt(
+            target_role=role, max_output_tokens=self._max_output_tokens
+        )
+        try:
+            if role is None:
+                raise _PreflightError("invalid_target_role")
+            endpoint, key = _course_config(self._settings)
+            prompt = self._prompts.get(role)
+            if (
+                not _is_text(prompt, _MAX_REQUEST_BYTES)
+                or prompt.startswith("\ufeff")
+                or not _bounded_prompt_bytes(prompt)
+            ):
+                raise _PreflightError("role_prompt_unavailable")
+            payload = _prepare_payload(
+                prompt,
+                current_question,
+                authorized_history,
+                artifact_refs,
+                self._max_output_tokens,
+            )
+            receipt = replace(
+                receipt,
+                role_prompt_sha256=hashlib.sha256(prompt.encode("utf-8")).hexdigest(),
+                question_sha256=hashlib.sha256(
+                    current_question.encode("utf-8")
+                ).hexdigest(),
+                history_count=len(authorized_history),
+                artifact_ref_count=len(artifact_refs),
+            )
+        except _PreflightError as exc:
+            result = _failed(receipt, str(exc))
+        else:
+            result = await self._post_once(endpoint, key, payload, receipt)
+        return replace(
+            result,
+            receipt=replace(
+                result.receipt,
+                elapsed_ms=round((perf_counter() - started) * 1000, 3),
+            ),
+        )
+
+    async def _post_once(
+        self,
+        endpoint: httpx.URL,
+        key: str,
+        payload: bytes,
+        receipt: SoftwareGroupReceipt,
+    ) -> SoftwareGroupReply:
+        try:
+            async with (
+                asyncio.timeout(self._timeout_seconds),
+                httpx.AsyncClient(
+                    transport=self._transport,
+                    timeout=self._timeout_seconds,
+                    follow_redirects=False,
+                    trust_env=False,
+                ) as client,
+            ):
+                receipt = replace(receipt, request_attempts=1, request_sent=None)
+                async with client.stream(
+                    "POST",
+                    endpoint,
+                    content=payload,
+                    headers={
+                        "Authorization": f"Bearer {key}",
+                        "Content-Type": "application/json",
+                        "Accept": "application/json",
+                        "Accept-Encoding": "identity",
+                    },
+                ) as response:
+                    receipt = replace(
+                        receipt, request_sent=True, http_status=response.status_code
+                    )
+                    body = bytearray()
+                    async for chunk in response.aiter_bytes():
+                        if len(body) + len(chunk) > _MAX_RESPONSE_BYTES:
+                            code = (
+                                "provider_response_too_large"
+                                if response.is_success
+                                else _http_error(
+                                    response.status_code,
+                                )
+                            )
+                            return _failed(receipt, code)
+                        body.extend(chunk)
+        except (TimeoutError, httpx.TimeoutException):
+            return _failed(receipt, "provider_timeout")
+        except httpx.RequestError:
+            return _failed(receipt, "provider_transport_error")
+        return _parse_response(body, receipt)

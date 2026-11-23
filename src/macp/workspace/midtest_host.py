@@ -19,11 +19,13 @@ from macp.workspace.midtest_contract import (
     AdapterReply,
     Answer,
     AuthorizedTurn,
+    BReceipt,
     CreateGroup,
     FakeGroupAdapter,
     GroupAdapter,
     Message,
     Question,
+    TextArtifact,
 )
 from macp.workspace.service import (
     API_VERSION,
@@ -57,6 +59,10 @@ CREATE TABLE IF NOT EXISTS mt_actions(
     human TEXT REFERENCES mt_humans, command_key TEXT, group_id TEXT REFERENCES mt_groups,
     body_hash TEXT NOT NULL, state TEXT NOT NULL, response TEXT,
     PRIMARY KEY(human,command_key));
+CREATE TABLE IF NOT EXISTS mt_b_turn_receipts(
+    input_id TEXT PRIMARY KEY REFERENCES mt_messages(id),
+    group_id TEXT NOT NULL REFERENCES mt_groups(id), receipt TEXT);
+CREATE INDEX IF NOT EXISTS mt_b_receipts_group ON mt_b_turn_receipts(group_id);
 """
 
 
@@ -79,8 +85,12 @@ class MidTestHost:
     def __init__(self, state: Path, *, adapter: GroupAdapter | None = None) -> None:
         self.adapter = FakeGroupAdapter() if adapter is None else adapter
         # A replaceable test double is not automatically B's transport or the shipped fake.
-        self.provider = "fake" if type(self.adapter) is FakeGroupAdapter else "injected"
-        self.hkgai = "not_run" if self.provider == "fake" else "not_verified"
+        self.provider = "fake"
+        if type(self.adapter) is not FakeGroupAdapter:
+            from macp.workspace.midtest_b_bridge import OfflineBGroupAdapter
+
+            self.provider = "b-mock" if type(self.adapter) is OfflineBGroupAdapter else "injected"
+        self.hkgai = "not_verified" if self.provider == "injected" else "not_run"
         self.state = Path(state).absolute()
         self.state.mkdir(mode=0o700, parents=True, exist_ok=True)
         database = self.state / "midtest.sqlite3"
@@ -269,6 +279,10 @@ class MidTestHost:
             "INSERT INTO mt_actions VALUES (?,?,?,?,?,NULL)",
             (actor, cmd.idempotency_key, group, fingerprint, "started"),
         )
+        if self.provider == "b-mock":
+            # NULL means we have not durably observed the adapter result. It
+            # must never be reconstructed as either 0 sends or 1 send on restart.
+            self.db.execute("INSERT INTO mt_b_turn_receipts VALUES (?,?,NULL)", (message.message_id, group))
         latest = self.db.execute(
             "SELECT data FROM mt_messages WHERE group_id=? ORDER BY sequence DESC LIMIT 16",
             (group,),
@@ -291,12 +305,22 @@ class MidTestHost:
                 break
             recent = Message.model_validate_json(row[0])
             selected.setdefault(recent.message_id, recent)
+        history = tuple(sorted(selected.values(), key=lambda m: m.sequence))
+        # An artifact is visible via its authorized, same-group parent. Do
+        # not load its content (or accept a caller's path/ref) at this boundary.
+        refs = self.db.execute(
+            "SELECT a.id FROM mt_artifacts a JOIN mt_messages m ON m.group_id=a.group_id AND m.id=a.message_id "
+            "WHERE m.group_id=? AND m.id IN (SELECT value FROM json_each(?)) "
+            "ORDER BY m.sequence,a.rowid LIMIT 32",
+            (group, json.dumps([m.message_id for m in history if m.message_id != message.message_id])),
+        )
         return AuthorizedTurn(
             group_id=group,
             role=role,
             role_id=message.role_id,
             message=message,
-            history=tuple(sorted(selected.values(), key=lambda m: m.sequence)),
+            history=history,
+            artifact_refs=tuple(row["id"] for row in refs),
         )
 
     def _turn(self, actor: str, cmd: Question | Answer) -> dict:
@@ -307,45 +331,98 @@ class MidTestHost:
         # No SQLite write transaction, token, path, other group, or unauthenticated request crosses this seam.
         try:
             reply = AdapterReply.model_validate(self.adapter.reply(turn))
+            self._admit_reply(turn, reply)
         except Exception:  # noqa: BLE001 - a dispatched unknown adapter effect cannot be replayed safely.
             raise APIError(HTTPStatus.SERVICE_UNAVAILABLE, "adapter_outcome_unknown_no_replay") from None
         with self.transaction():
             self._group(actor, turn.group_id)
-            message = self._append(
-                turn.group_id,
-                question_id=turn.message.question_id,
-                question_number=turn.message.question_number,
-                kind="role_reply",
-                author_id=turn.role_id,
-                role=turn.role,
-                role_id=turn.role_id,
-                reply_to=turn.message.message_id,
-                text=reply.text,
-                provider=self.provider,
-                hkgai=self.hkgai,
-            )
-            refs = []
-            for item in reply.artifacts:
-                aid, digest = _id("artifact"), _hash(item.text)
-                # Labels are inert; no member-supplied or worker-supplied filesystem paths are opened.
-                self.db.execute(
-                    "INSERT INTO mt_artifacts VALUES (?,?,?,?,?,?)",
-                    (aid, turn.group_id, message.message_id, item.name, item.text, digest),
+            receipt = reply.receipt
+            if receipt is not None:
+                updated = self.db.execute(
+                    "UPDATE mt_b_turn_receipts SET receipt=? WHERE input_id=? AND group_id=? AND receipt IS NULL",
+                    (receipt.model_dump_json(), turn.message.message_id, turn.group_id),
                 )
-                refs.append({"artifact_id": aid, "name": item.name, "sha256": digest})
+                if updated.rowcount != 1:
+                    raise RuntimeError("Missing pending B receipt.")
+            message, refs = None, []
+            if reply.text is not None:
+                message, refs = self._publish(turn, reply)
             result = {
                 "group_id": turn.group_id,
                 "input": turn.message.model_dump(),
-                "reply": message.model_dump(),
+                "reply": message.model_dump() if message else None,
                 "artifacts": refs,
                 "provider": self.provider,
                 "hkgai": self.hkgai,
             }
+            if receipt is not None:
+                result["receipt"] = receipt.model_dump()
+            unresolved = receipt is not None and receipt.outcome == "send_unknown"
             self.db.execute(
-                "UPDATE mt_actions SET state='finished',response=? WHERE human=? AND command_key=?",
-                (json.dumps(result), actor, cmd.idempotency_key),
+                "UPDATE mt_actions SET state=?,response=? WHERE human=? AND command_key=?",
+                ("unknown" if unresolved else "finished", None if unresolved else json.dumps(result),
+                 actor, cmd.idempotency_key),
             )
             return result
+
+    def _admit_reply(self, turn: AuthorizedTurn, reply: AdapterReply) -> None:
+        receipt = reply.receipt
+        if self.provider != "b-mock":
+            if receipt is not None or reply.text is None:
+                raise ValueError("Unexpected receipt or missing reply.")
+            return
+        if (receipt is None or receipt.target_role != turn.role or reply.artifacts
+                or (reply.text is not None) != (receipt.outcome == "publishable_text")
+                or (reply.text is not None and len(reply.text) != receipt.reply_chars)):
+            raise ValueError("B did not return a matching text-only outcome.")
+        if receipt.request_attempts and (
+            receipt.question_sha256 != _hash(turn.message.text)
+            or receipt.artifact_ref_count != len(turn.artifact_refs)
+            or receipt.history_count != sum(m.message_id != turn.message.message_id for m in turn.history)
+        ):
+            raise ValueError("Receipt does not describe this admitted input.")
+
+    def _publish(self, turn: AuthorizedTurn, reply: AdapterReply) -> tuple[Message, list[dict]]:
+        message = self._append(
+            turn.group_id, question_id=turn.message.question_id, question_number=turn.message.question_number,
+            kind="role_reply", author_id=turn.role_id, role=turn.role, role_id=turn.role_id,
+            reply_to=turn.message.message_id, text=reply.text, provider=self.provider, hkgai=self.hkgai,
+        )
+        artifacts = reply.artifacts
+        if self.provider == "b-mock" and turn.message.kind == "question":
+            # A's publication policy: file the authenticated human question as a brief.
+            # Provider text is group chat only: never parse it for tools, transfers, paths or artifact grants.
+            artifacts = (TextArtifact(name=f"question-{turn.message.question_number}-brief.md", text=turn.message.text),)
+        refs = []
+        for item in artifacts:
+            aid, digest = _id("artifact"), _hash(item.text)
+            self.db.execute(
+                "INSERT INTO mt_artifacts VALUES (?,?,?,?,?,?)",
+                (aid, turn.group_id, message.message_id, item.name, item.text, digest),
+            )
+            refs.append({"artifact_id": aid, "name": item.name, "sha256": digest})
+        return message, refs
+
+    def _receipts(self, actor: str, group: str, after: int, limit: int) -> dict:
+        self._group(actor, group)
+        if not 0 <= after <= 2**63 - 1 or not 1 <= limit <= 32:
+            raise ValueError("Invalid page.")
+        rows = self.db.execute(
+            "SELECT m.id,m.sequence,r.receipt FROM mt_b_turn_receipts r JOIN mt_messages m "
+            "ON m.group_id=r.group_id AND m.id=r.input_id WHERE r.group_id=? AND m.sequence>? "
+            "ORDER BY m.sequence LIMIT ?", (group, after, limit),
+        )
+        items = []
+        for row in rows:
+            raw = row["receipt"]
+            try:
+                metadata = BReceipt.model_validate_json(raw).model_dump() if raw is not None else None
+            except ValueError:
+                raise APIError(HTTPStatus.SERVICE_UNAVAILABLE, "invalid_stored_receipt") from None
+            items.append({"input_message_id": row["id"], "sequence": row["sequence"],
+                          "observation": "recorded" if metadata is not None else "no_adapter_receipt",
+                          "receipt": metadata})
+        return {"group_id": group, "receipts": items}
 
     def _history(self, actor, group, after, limit):
         self._group(actor, group)
@@ -405,13 +482,14 @@ class MidTestHost:
                 args = {k: vals[0] for k, vals in parsed.items()}
                 if route == "group" and set(args) == {"group_id"}:
                     value = self._group(actor, args["group_id"])
-                elif route == "history" and set(args) <= {"group_id", "after", "limit"}:
-                    value = self._history(
+                elif route in ("history", "receipts") and set(args) <= {"group_id", "after", "limit"}:
+                    reader = self._history if route == "history" else self._receipts
+                    value = reader(
                         actor, args["group_id"], int(args.get("after", "0")), int(args.get("limit", "32"))
                     )
                 elif route == "artifact" and set(args) == {"group_id", "artifact_id"}:
                     value = self._artifact(actor, args["group_id"], args["artifact_id"])
-                elif route in ("group", "history", "artifact"):
+                elif route in ("group", "history", "artifact", "receipts"):
                     raise ValueError("Invalid query.")
                 else:
                     raise APIError(HTTPStatus.NOT_FOUND, "endpoint_not_found")

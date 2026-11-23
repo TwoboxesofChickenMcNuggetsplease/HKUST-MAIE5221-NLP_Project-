@@ -4,17 +4,48 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
+import stat
 from http.server import HTTPServer
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 from urllib.parse import urlencode
 
+from pydantic import TypeAdapter
+
 from macp.workspace.__main__ import _http_request
-from macp.workspace.midtest_contract import HUMANS, ROLES
+from macp.workspace.midtest_contract import HUMANS, MAX_QUESTION_BYTES, ROLES, Text
 from macp.workspace.midtest_host import PREFIX, MidTestHost
 from macp.workspace.service import APIError, WorkspaceRequestHandler
 
 DEFAULT_STATE = Path(".macp/midtest")
 DEFAULT_URL = "http://127.0.0.1:8766"
+_INPUT_TEXT = TypeAdapter(Text)
+
+
+def _read_text_file(path: Path) -> str:
+    """Read only an explicitly selected, bounded local regular file; preserve its UTF-8."""
+    win = PureWindowsPath(path)
+    parts = win.parts[1:] if win.anchor else win.parts
+    if (win.drive.startswith("\\\\") or (win.drive and not win.root) or not parts
+            or any(p == ".." or ":" in p or p.endswith((" ", ".")) or PureWindowsPath(p).is_reserved()
+                   for p in parts)):
+        raise ValueError("Unsafe local input path.")
+    path = path.absolute()
+    for ancestor in (*reversed(path.parents), path):
+        info = ancestor.lstat()
+        if stat.S_ISLNK(info.st_mode) or getattr(info, "st_file_attributes", 0) & 0x400:
+            raise ValueError("Input must not traverse links or reparse points.")
+    if not stat.S_ISREG(info.st_mode) or info.st_size > MAX_QUESTION_BYTES:
+        raise ValueError("Expected a bounded regular text file.")
+    flags = os.O_RDONLY | getattr(os, "O_BINARY", 0) | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
+    with os.fdopen(os.open(path, flags), "rb") as src:
+        opened = os.fstat(src.fileno())
+        if not stat.S_ISREG(opened.st_mode) or not os.path.samestat(info, opened):
+            raise ValueError("Input file changed before reading.")
+        raw = src.read(MAX_QUESTION_BYTES + 1)
+    if len(raw) > MAX_QUESTION_BYTES or raw.startswith(b"\xef\xbb\xbf") or b"\x00" in raw:
+        raise ValueError("Expected bounded UTF-8 text without a BOM.")
+    return raw.decode("utf-8")
 
 
 class MidTestHTTPServer(HTTPServer):
@@ -45,12 +76,13 @@ def _parser():
         ),
     )
     sub = parser.add_subparsers(dest="command", required=True)
-    serve = sub.add_parser("serve", help="Open or create private Mid Test state (fake only).")
+    serve = sub.add_parser("serve", help="Open or create private Mid Test state (offline only).")
     serve.add_argument("--state", type=Path, default=DEFAULT_STATE)
     serve.add_argument("--port", type=int, default=8766)
-    serve.add_argument("--provider", choices=("fake",), default="fake")
+    serve.add_argument("--provider", choices=("fake", "b-mock"), default="fake",
+                       help="Default: fake. b-mock exercises B through an in-process HTTPX mock only.")
 
-    for name in ("create-group", "ask", "answer", "group", "history", "artifact"):
+    for name in ("create-group", "ask", "answer", "group", "history", "artifact", "receipts"):
         cmd = sub.add_parser(name)
         cmd.add_argument(
             "--state",
@@ -73,12 +105,14 @@ def _parser():
         else:
             cmd.add_argument("--group", required=True)
         if name in ("ask", "answer"):
-            cmd.add_argument("--text", required=True)
+            source = cmd.add_mutually_exclusive_group(required=True)
+            source.add_argument("--text", help="Literal text to submit, including any surrounding whitespace.")
+            source.add_argument("--text-file", type=Path, help="A local UTF-8 file without BOM; preserves CRLF/LF.")
         if name == "ask":
             cmd.add_argument("--role", required=True, choices=ROLES)
         if name == "answer":
             cmd.add_argument("--reply-to", required=True, help="ID of the scoped role reply.")
-        if name == "history":
+        if name in ("history", "receipts"):
             cmd.add_argument("--after", type=int, default=0)
             cmd.add_argument("--limit", type=int, default=32)
         if name == "artifact":
@@ -91,8 +125,13 @@ def main(argv=None) -> int:
     args = parser.parse_args(argv)
     try:
         if args.command == "serve":
-            with MidTestHost(args.state) as host, MidTestHTTPServer(host, args.port) as server:
-                print(json.dumps({"api": server.origin, "provider": "fake", "hkgai": "not_run"}), flush=True)
+            adapter = None
+            if args.provider == "b-mock":
+                from macp.workspace.midtest_b_bridge import OfflineBGroupAdapter
+
+                adapter = OfflineBGroupAdapter()
+            with MidTestHost(args.state, adapter=adapter) as host, MidTestHTTPServer(host, args.port) as server:
+                print(json.dumps({"api": server.origin, "provider": host.provider, "hkgai": host.hkgai}), flush=True)
                 try:
                     server.serve_forever(poll_interval=0.2)
                 except KeyboardInterrupt:
@@ -100,6 +139,10 @@ def main(argv=None) -> int:
             return 0
         if args.token_file is None:
             args.token_file = args.state / "member-tokens.json"
+        if args.command in ("ask", "answer"):
+            args.text = _INPUT_TEXT.validate_python(
+                _read_text_file(args.text_file) if args.text_file is not None else args.text
+            )
         payload = None
         if args.command == "create-group":
             route, payload = (
@@ -125,7 +168,7 @@ def main(argv=None) -> int:
             query = {"group_id": args.group}
             if args.command == "artifact":
                 query["artifact_id"] = args.artifact_id
-            elif args.command == "history":
+            elif args.command in ("history", "receipts"):
                 query.update(after=args.after, limit=args.limit)
             route = args.command + "?" + urlencode(query)
         status, response = _http_request(args, "GET" if payload is None else "POST", PREFIX + route, payload)
