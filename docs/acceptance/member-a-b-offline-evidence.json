@@ -1,0 +1,414 @@
+{
+  "schema": "a-b-host-offline/1",
+  "source_commit": "a0ee2c97edc3f80e089645afff2b9885a30655f8",
+  "clean_checkout_at_start": true,
+  "hkgai_live": "not_run",
+  "docker_this_run": "not_run",
+  "week3_four_cells_this_run": "not_run",
+  "freeze": {
+    "entry_commit": "acbf0f9f601ce3855d276d0c0afea61708df0479",
+    "entry_files_checked": 676,
+    "protected_existing_files": 663,
+    "historic_b_frozen_v1_git_matches": 62
+  },
+  "passed_by_suite": {
+    "b_adapter": 43,
+    "mid_test_host": 18,
+    "reviewer_lifecycle": 1,
+    "existing_notes": 23,
+    "accounting_and_controls": 39
+  },
+  "mid_test": [
+    {
+      "case": "role_scope_restart_and_artifacts",
+      "hkgai": "not_run",
+      "receipts": [
+        {
+          "outcome": "publishable_text",
+          "transport": "httpx_mock",
+          "request_id": "request_6291817a4bf943bfbb3e524c32c71f41",
+          "target_role": "lead",
+          "request_attempts": 1,
+          "request_sent": true,
+          "http_status": 200,
+          "error_type": null,
+          "role_prompt_sha256": "f513d6905aa30a661976098d58007936636388fdd962278f2ecca7ea064d6425",
+          "question_sha256": "95687ea0134292e121cf3b3a97b573b7b7b9d510ea09d59ab1a9ec316c58f84c",
+          "history_count": 0,
+          "artifact_ref_count": 0,
+          "reply_chars": 29
+        },
+        {
+          "outcome": "publishable_text",
+          "transport": "httpx_mock",
+          "request_id": "request_1534584f1a524564ad24492e2660d3a9",
+          "target_role": "lead",
+          "request_attempts": 1,
+          "request_sent": true,
+          "http_status": 200,
+          "error_type": null,
+          "role_prompt_sha256": "f513d6905aa30a661976098d58007936636388fdd962278f2ecca7ea064d6425",
+          "question_sha256": "6d3ecc3e211ed358cd5867a29b44b8c3bb5f8acfbea07026f901a2a8e7fd6695",
+          "history_count": 2,
+          "artifact_ref_count": 1,
+          "reply_chars": 29
+        },
+        {
+          "outcome": "publishable_text",
+          "transport": "httpx_mock",
+          "request_id": "request_f7d6ea811c14476ca748015104285985",
+          "target_role": "qa",
+          "request_attempts": 1,
+          "request_sent": true,
+          "http_status": 200,
+          "error_type": null,
+          "role_prompt_sha256": "6d9eac065d184d580241f74390c5ac471383faf72d7a833e4592c89a911f992b",
+          "question_sha256": "95687ea0134292e121cf3b3a97b573b7b7b9d510ea09d59ab1a9ec316c58f84c",
+          "history_count": 4,
+          "artifact_ref_count": 1,
+          "reply_chars": 29
+        },
+        {
+          "outcome": "publishable_text",
+          "transport": "httpx_mock",
+          "request_id": "request_8d33fbae23494550be6be8730274dcbd",
+          "target_role": "dev",
+          "request_attempts": 1,
+          "request_sent": true,
+          "http_status": 200,
+          "error_type": null,
+          "role_prompt_sha256": "08e1e80256201247a51b886479799337be492d1ec36863f204a092e52ac1996f",
+          "question_sha256": "2d25ea339f1d8c916513384e501fcd0c7d93d30b0657e0003c117f8f9b3d155e",
+          "history_count": 6,
+          "artifact_ref_count": 2,
+          "reply_chars": 29
+        },
+        {
+          "outcome": "publishable_text",
+          "transport": "httpx_mock",
+          "request_id": "request_094e0529fd604dfb9dc2ea374203e357",
+          "target_role": "release",
+          "request_attempts": 1,
+          "request_sent": true,
+          "http_status": 200,
+          "error_type": null,
+          "role_prompt_sha256": "08d35a61c01809ab7a3a486d3c2a30cc7e1892fc450af2ac181c86a9a7d12942",
+          "question_sha256": "c8cb888482bb594e455860756a11b04d2fcc7ff0eb069e2be82d6d984155a215",
+          "history_count": 8,
+          "artifact_ref_count": 3,
+          "reply_chars": 29
+        }
+      ]
+    },
+    {
+      "case": "preflight",
+      "hkgai": "not_run",
+      "receipts": [
+        {
+          "outcome": "preflight_not_sent",
+          "transport": "httpx_mock",
+          "request_id": "request_1b6bb61bb4db48e387c337a064465166",
+          "target_role": "lead",
+          "request_attempts": 0,
+          "request_sent": false,
+          "http_status": null,
+          "error_type": "missing_hkgai_base_url",
+          "role_prompt_sha256": null,
+          "question_sha256": null,
+          "history_count": 0,
+          "artifact_ref_count": 0,
+          "reply_chars": 0
+        }
+      ]
+    },
+    {
+      "case": "unknown",
+      "hkgai": "not_run",
+      "receipts": [
+        {
+          "outcome": "send_unknown",
+          "transport": "httpx_mock",
+          "request_id": "request_01320515666c482881a441d65288096e",
+          "target_role": "lead",
+          "request_attempts": 1,
+          "request_sent": null,
+          "http_status": null,
+          "error_type": "provider_timeout",
+          "role_prompt_sha256": "f513d6905aa30a661976098d58007936636388fdd962278f2ecca7ea064d6425",
+          "question_sha256": "95687ea0134292e121cf3b3a97b573b7b7b9d510ea09d59ab1a9ec316c58f84c",
+          "history_count": 0,
+          "artifact_ref_count": 0,
+          "reply_chars": 0
+        }
+      ]
+    },
+    {
+      "case": "after_headers",
+      "hkgai": "not_run",
+      "receipts": [
+        {
+          "outcome": "http_response",
+          "transport": "httpx_mock",
+          "request_id": "request_fbb4e61d86db45ba9d6907f383638502",
+          "target_role": "lead",
+          "request_attempts": 1,
+          "request_sent": true,
+          "http_status": 200,
+          "error_type": "provider_transport_error",
+          "role_prompt_sha256": "f513d6905aa30a661976098d58007936636388fdd962278f2ecca7ea064d6425",
+          "question_sha256": "95687ea0134292e121cf3b3a97b573b7b7b9d510ea09d59ab1a9ec316c58f84c",
+          "history_count": 0,
+          "artifact_ref_count": 0,
+          "reply_chars": 0
+        }
+      ]
+    },
+    {
+      "case": "rate_limited",
+      "hkgai": "not_run",
+      "receipts": [
+        {
+          "outcome": "http_response",
+          "transport": "httpx_mock",
+          "request_id": "request_61292d0b5b0249f28420ea3c13b1e949",
+          "target_role": "lead",
+          "request_attempts": 1,
+          "request_sent": true,
+          "http_status": 429,
+          "error_type": "provider_rate_limited",
+          "role_prompt_sha256": "f513d6905aa30a661976098d58007936636388fdd962278f2ecca7ea064d6425",
+          "question_sha256": "95687ea0134292e121cf3b3a97b573b7b7b9d510ea09d59ab1a9ec316c58f84c",
+          "history_count": 0,
+          "artifact_ref_count": 0,
+          "reply_chars": 0
+        }
+      ]
+    },
+    {
+      "case": "empty",
+      "hkgai": "not_run",
+      "receipts": [
+        {
+          "outcome": "http_response",
+          "transport": "httpx_mock",
+          "request_id": "request_053a53917895409ea9697e97bee3987f",
+          "target_role": "lead",
+          "request_attempts": 1,
+          "request_sent": true,
+          "http_status": 200,
+          "error_type": "empty_reply",
+          "role_prompt_sha256": "f513d6905aa30a661976098d58007936636388fdd962278f2ecca7ea064d6425",
+          "question_sha256": "95687ea0134292e121cf3b3a97b573b7b7b9d510ea09d59ab1a9ec316c58f84c",
+          "history_count": 0,
+          "artifact_ref_count": 0,
+          "reply_chars": 0
+        }
+      ]
+    },
+    {
+      "case": "truncated",
+      "hkgai": "not_run",
+      "receipts": [
+        {
+          "outcome": "http_response",
+          "transport": "httpx_mock",
+          "request_id": "request_f6e4ea8848c64674a1973e22b06d0013",
+          "target_role": "lead",
+          "request_attempts": 1,
+          "request_sent": true,
+          "http_status": 200,
+          "error_type": "truncated_reply",
+          "role_prompt_sha256": "f513d6905aa30a661976098d58007936636388fdd962278f2ecca7ea064d6425",
+          "question_sha256": "95687ea0134292e121cf3b3a97b573b7b7b9d510ea09d59ab1a9ec316c58f84c",
+          "history_count": 0,
+          "artifact_ref_count": 0,
+          "reply_chars": 0
+        }
+      ]
+    },
+    {
+      "case": "too_long",
+      "hkgai": "not_run",
+      "receipts": [
+        {
+          "outcome": "http_response",
+          "transport": "httpx_mock",
+          "request_id": "request_59c5a76b1cc449b19edc2d42a144d91d",
+          "target_role": "lead",
+          "request_attempts": 1,
+          "request_sent": true,
+          "http_status": 200,
+          "error_type": "reply_too_large",
+          "role_prompt_sha256": "f513d6905aa30a661976098d58007936636388fdd962278f2ecca7ea064d6425",
+          "question_sha256": "95687ea0134292e121cf3b3a97b573b7b7b9d510ea09d59ab1a9ec316c58f84c",
+          "history_count": 0,
+          "artifact_ref_count": 0,
+          "reply_chars": 6000
+        }
+      ]
+    },
+    {
+      "case": "inert_candidate_2049_bytes",
+      "hkgai": "not_run",
+      "receipts": [
+        {
+          "outcome": "publishable_text",
+          "transport": "httpx_mock",
+          "request_id": "request_6d5058a26baf4acab0f6d81d11d80886",
+          "target_role": "lead",
+          "request_attempts": 1,
+          "request_sent": true,
+          "http_status": 200,
+          "error_type": null,
+          "role_prompt_sha256": "f513d6905aa30a661976098d58007936636388fdd962278f2ecca7ea064d6425",
+          "question_sha256": "95687ea0134292e121cf3b3a97b573b7b7b9d510ea09d59ab1a9ec316c58f84c",
+          "history_count": 0,
+          "artifact_ref_count": 0,
+          "reply_chars": 2047
+        }
+      ]
+    },
+    {
+      "case": "inert_candidate_16384_bytes",
+      "hkgai": "not_run",
+      "receipts": [
+        {
+          "outcome": "publishable_text",
+          "transport": "httpx_mock",
+          "request_id": "request_09d1b99e363547eaa406d2011513f49d",
+          "target_role": "lead",
+          "request_attempts": 1,
+          "request_sent": true,
+          "http_status": 200,
+          "error_type": null,
+          "role_prompt_sha256": "f513d6905aa30a661976098d58007936636388fdd962278f2ecca7ea064d6425",
+          "question_sha256": "95687ea0134292e121cf3b3a97b573b7b7b9d510ea09d59ab1a9ec316c58f84c",
+          "history_count": 0,
+          "artifact_ref_count": 0,
+          "reply_chars": 16382
+        }
+      ]
+    },
+    {
+      "case": "candidate_observed_host_commit_lost",
+      "transport": "httpx_mock",
+      "hkgai": "not_run",
+      "wire_calls_observed_by_test": 1,
+      "durable_observation": "no_adapter_receipt",
+      "durable_receipt": null,
+      "replay_blocked": true
+    },
+    {
+      "case": "real_cli_restart_synthetic_files",
+      "hkgai": "not_run",
+      "receipts": [
+        {
+          "outcome": "publishable_text",
+          "transport": "httpx_mock",
+          "request_id": "request_57c1e8b67e0f4862b3115861041de06b",
+          "target_role": "lead",
+          "request_attempts": 1,
+          "request_sent": true,
+          "http_status": 200,
+          "error_type": null,
+          "role_prompt_sha256": "4aa30a767e18cc1d4bbb0ba9226fea5153ddc09a1c89dec1bde871de95b4af70",
+          "question_sha256": "95687ea0134292e121cf3b3a97b573b7b7b9d510ea09d59ab1a9ec316c58f84c",
+          "history_count": 0,
+          "artifact_ref_count": 0,
+          "reply_chars": 64
+        }
+      ]
+    }
+  ],
+  "reviewer_notes": {
+    "provider": "fake",
+    "check_backend": "test_double",
+    "peer_read_status": 403,
+    "peer_receipt_status": 403,
+    "peer_write_status": 403,
+    "coder_requests_excluded": 18,
+    "actual_request_compared": true,
+    "prior_receipts_unchanged": true,
+    "requests": [
+      {
+        "run_id": "run_0d807a159b0648c5aad7b34121f81477",
+        "session_id": "session_413dcbfba98049dbb5e7a3782137fb77",
+        "request_id": "request_e4a90e472110401383d0fe8fe0b481a4",
+        "notes_version": 1,
+        "notes_sha256": "73e987b08ae38973628e7aef805732ee30380909f226ec849597c128d5bd2d06",
+        "request_attempts": 1,
+        "included_notes": [
+          {
+            "note_id": "preference",
+            "version": 1
+          }
+        ]
+      },
+      {
+        "run_id": "run_d3fd89a97f7241e7950dd1213a0c4348",
+        "session_id": "session_a3619661125d4cb0b03bd062b8e129d9",
+        "request_id": "request_60ecfb2a591b4d8db69b6a089e8a97ca",
+        "notes_version": 2,
+        "notes_sha256": "8200b9340f436f9fb0790809d1877fdc6314c2ad656ec7b80ba59137b379f850",
+        "request_attempts": 1,
+        "included_notes": [
+          {
+            "note_id": "preference",
+            "version": 2
+          }
+        ]
+      },
+      {
+        "run_id": "run_8ea9a9e8506143689ed0fde0ae5a6c2d",
+        "session_id": "session_69e7798c97b149f0a7a82399b3fdf599",
+        "request_id": "request_a6a024ad33244d7aae0addd72311c3d6",
+        "notes_version": 3,
+        "notes_sha256": "cee8318f78dc3fadf956ba3d38b9504747db374198691ecfefe08cadb27f2bb5",
+        "request_attempts": 1,
+        "included_notes": []
+      }
+    ]
+  },
+  "legacy_counts": [
+    {
+      "case": "successful_usage_no_turn_receipt",
+      "observed_model_requests": 1,
+      "reported_model_requests": null
+    },
+    {
+      "case": "usage_and_receipts_one_send",
+      "observed_model_requests": 1,
+      "reported_model_requests": 1
+    },
+    {
+      "case": "legacy_error_with_0_attempt_receipt",
+      "observed_model_requests": 0,
+      "reported_model_requests": null
+    },
+    {
+      "case": "legacy_error_with_1_attempt_receipt",
+      "observed_model_requests": 1,
+      "reported_model_requests": null
+    },
+    {
+      "case": "legacy_error_no_receipt_actual_sends_0",
+      "observed_model_requests": null,
+      "reported_model_requests": null
+    },
+    {
+      "case": "legacy_error_no_receipt_actual_sends_1",
+      "observed_model_requests": null,
+      "reported_model_requests": null
+    },
+    {
+      "case": "six_confirmed_plus_ambiguous",
+      "observed_model_requests": null,
+      "reported_model_requests": null
+    },
+    {
+      "case": "six_confirmed_plus_measured",
+      "observed_model_requests": 7,
+      "reported_model_requests": null
+    }
+  ]
+}

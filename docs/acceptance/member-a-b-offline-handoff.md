@@ -2,6 +2,10 @@
 
 从 `codex/rft-12-pilot-host` 的干净 `2779040` 接续。这个交付验证的是 **A 鉴权宿主 → B 请求构造与解析 → HTTPX MockTransport → A 入库**，不需要 B 的 ZIP、课程材料、环境变量或外网。真实 HKGAI：`not_run`；本轮 Docker 和四格：`not_run`。不要把 mock 的 HTTP 200、request_sent、token 计量或回复当成实网、推理质量或账单。
 
+**本轮实跑：**以干净的实现提交 `a0ee2c97edc3f80e089645afff2b9885a30655f8` 执行下述复验脚本，**124 passed、3 deselected**。分项是 B 适配器与 CLI 单测 43、Mid Test 宿主 18（新增 14 + 原 fake 4）、Reviewer 新生命周期 1、已有笔记 23、旧库计数与宿主控制 39。冻结检查核对 676 个入口文件，663 个受保护，B 历史冻结文件 62/62 匹配。手动按双终端命令另起并重启宿主，也看到 6 条有序消息、3 份回执、首题 brief 哈希一致和群外的 3 次拒读。
+
+[本轮脱敏证据](member-a-b-offline-evidence.json)保存 12 组 Mid Test 观察、同一 Reviewer 三次实发的 run/session/request ID、快照哈希与实际入选引用，以及旧库计数判例（SHA-256：`723ec9e08ec6f78de8ed618872f8620c659c3f82abd8b5f78b5ceea55cf08fd9`）。18 次 Coder 请求均不含 Reviewer 笔记；同组其他成员读取笔记、读回执、尝试撤回均为 403。证据提交只新增这份报告和说明，不改变受测实现。
+
 ## 取得代码和运行环境
 
 同仓库可直接检出本地分支。若收到的是 `a-b-offline.bundle`，在已有项目的干净 clone 中导入；需要该仓库的 `c3660de` 和祖先（已交付的 A 分支包含它）。以下 fetch **只读取本地文件**，不会推送，也不连接远端：
