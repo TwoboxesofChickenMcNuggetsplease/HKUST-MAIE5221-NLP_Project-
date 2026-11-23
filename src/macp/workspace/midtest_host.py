@@ -1,4 +1,4 @@
-"""Persistent, authenticated software groups for Mid Test; no scheduler or live provider."""
+"""Persistent, authenticated software groups for Mid Test."""
 
 from __future__ import annotations
 
@@ -37,6 +37,7 @@ from macp.workspace.service import (
 
 PREFIX = "/v1/midtest/"
 APPLICATION_ID = 0x4D545354
+LIVE_APPLICATION_ID = 0x4D544C56
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS mt_meta(id TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS mt_humans(id TEXT PRIMARY KEY, token_hash TEXT UNIQUE NOT NULL);
@@ -87,10 +88,17 @@ class MidTestHost:
         # A replaceable test double is not automatically B's transport or the shipped fake.
         self.provider = "fake"
         if type(self.adapter) is not FakeGroupAdapter:
-            from macp.workspace.midtest_b_bridge import OfflineBGroupAdapter
+            from macp.workspace.midtest_b_bridge import (
+                LiveBGroupAdapter,
+                OfflineBGroupAdapter,
+            )
 
-            self.provider = "b-mock" if type(self.adapter) is OfflineBGroupAdapter else "injected"
-        self.hkgai = "not_verified" if self.provider == "injected" else "not_run"
+            self.provider = {OfflineBGroupAdapter: "b-mock", LiveBGroupAdapter: "hkgai"}.get(
+                type(self.adapter), "injected"
+            )
+        self.receipt_transport = {"b-mock": "httpx_mock", "hkgai": "https"}.get(self.provider)
+        self.hkgai = "not_verified" if self.provider in ("injected", "hkgai") else "not_run"
+        application_id = LIVE_APPLICATION_ID if self.provider == "hkgai" else APPLICATION_ID
         self.state = Path(state).absolute()
         self.state.mkdir(mode=0o700, parents=True, exist_ok=True)
         database = self.state / "midtest.sqlite3"
@@ -105,13 +113,13 @@ class MidTestHost:
         self.db = sqlite3.connect(database, isolation_level=None)
         self.db.row_factory = sqlite3.Row
         try:
-            if exists and self.db.execute("PRAGMA application_id").fetchone()[0] != APPLICATION_ID:
-                raise ValueError("This is not a Mid Test database.")
+            if exists and self.db.execute("PRAGMA application_id").fetchone()[0] != application_id:
+                raise ValueError("Select a Mid Test state directory for the same live or offline mode.")
             self.db.execute("PRAGMA foreign_keys=ON")
             self.db.executescript(SCHEMA)
             with self.transaction():
                 if not exists:
-                    self.db.execute(f"PRAGMA application_id={APPLICATION_ID}")
+                    self.db.execute(f"PRAGMA application_id={application_id}")
                     self._provision()
                 else:
                     saved = read_member_tokens(self.token_file)
@@ -279,7 +287,7 @@ class MidTestHost:
             "INSERT INTO mt_actions VALUES (?,?,?,?,?,NULL)",
             (actor, cmd.idempotency_key, group, fingerprint, "started"),
         )
-        if self.provider == "b-mock":
+        if self.receipt_transport is not None:
             # NULL means we have not durably observed the adapter result. It
             # must never be reconstructed as either 0 sends or 1 send on restart.
             self.db.execute("INSERT INTO mt_b_turn_receipts VALUES (?,?,NULL)", (message.message_id, group))
@@ -345,6 +353,12 @@ class MidTestHost:
                 if updated.rowcount != 1:
                     raise RuntimeError("Missing pending B receipt.")
             message, refs = None, []
+            hkgai = self.hkgai
+            if self.provider == "hkgai" and receipt is not None:
+                if receipt.http_status is not None:
+                    hkgai = "http_response"
+                elif receipt.request_attempts == 0:
+                    hkgai = "not_run"
             if reply.text is not None:
                 message, refs = self._publish(turn, reply)
             result = {
@@ -353,7 +367,7 @@ class MidTestHost:
                 "reply": message.model_dump() if message else None,
                 "artifacts": refs,
                 "provider": self.provider,
-                "hkgai": self.hkgai,
+                "hkgai": hkgai,
             }
             if receipt is not None:
                 result["receipt"] = receipt.model_dump()
@@ -367,11 +381,12 @@ class MidTestHost:
 
     def _admit_reply(self, turn: AuthorizedTurn, reply: AdapterReply) -> None:
         receipt = reply.receipt
-        if self.provider != "b-mock":
+        if self.receipt_transport is None:
             if receipt is not None or reply.text is None:
                 raise ValueError("Unexpected receipt or missing reply.")
             return
-        if (receipt is None or receipt.target_role != turn.role or reply.artifacts
+        if (receipt is None or receipt.transport != self.receipt_transport
+                or receipt.target_role != turn.role or reply.artifacts
                 or (reply.text is not None) != (receipt.outcome == "publishable_text")
                 or (reply.text is not None and len(reply.text) != receipt.reply_chars)):
             raise ValueError("B did not return a matching text-only outcome.")
@@ -386,10 +401,11 @@ class MidTestHost:
         message = self._append(
             turn.group_id, question_id=turn.message.question_id, question_number=turn.message.question_number,
             kind="role_reply", author_id=turn.role_id, role=turn.role, role_id=turn.role_id,
-            reply_to=turn.message.message_id, text=reply.text, provider=self.provider, hkgai=self.hkgai,
+            reply_to=turn.message.message_id, text=reply.text, provider=self.provider,
+            hkgai="http_response" if self.provider == "hkgai" else self.hkgai,
         )
         artifacts = reply.artifacts
-        if self.provider == "b-mock" and turn.message.kind == "question":
+        if self.receipt_transport is not None and turn.message.kind == "question":
             # A's publication policy: file the authenticated human question as a brief.
             # Provider text is group chat only: never parse it for tools, transfers, paths or artifact grants.
             artifacts = (TextArtifact(name=f"question-{turn.message.question_number}-brief.md", text=turn.message.text),)

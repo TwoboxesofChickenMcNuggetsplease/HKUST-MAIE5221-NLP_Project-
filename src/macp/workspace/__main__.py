@@ -422,6 +422,8 @@ def _http_request(
     # A fixed fixture start can wait for a Coder check followed by a separate
     # root check and bounded teardown. Short read timeouts are fine for polling.
     timeout = 600 if method == "POST" and path in {"/v1/start", "/v1/resume"} else 10
+    if method == "POST" and path in {"/v1/midtest/questions", "/v1/midtest/answers"}:
+        timeout = 135  # A live group turn has a 120-second end-to-end provider deadline.
     connection = HTTPConnection(address.hostname, address.port or 80, timeout=timeout)
     try:
         connection.request(method, path, body=body, headers=headers)

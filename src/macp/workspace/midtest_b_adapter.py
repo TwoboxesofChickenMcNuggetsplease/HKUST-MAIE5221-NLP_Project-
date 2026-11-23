@@ -1,4 +1,4 @@
-"""Offline port of B's Mid Test Chat Completions adapter; no live mode or file inputs.
+"""B's Mid Test Chat Completions protocol for offline and course-hosted requests.
 
 The payload, hashes, streaming parser, limits and minimal receipt follow B's
 02-mid-test-hkgai-adapter.patch. Only the prompt/config/transport sources change.
@@ -19,6 +19,7 @@ from uuid import uuid4
 import httpx
 
 COURSE_MODEL = "t2_hkgai-v3_fp8_1m_e7"
+COURSE_BASE_URL = "https://api1.hkgai.net/v1"
 DEFAULT_OUTPUT_TOKENS = 4096
 MAX_OUTPUT_TOKENS = 16384
 _MAX_REQUEST_BYTES = 65536
@@ -82,7 +83,7 @@ class _PreflightError(ValueError):
     pass
 
 
-def _course_config(settings: Mapping[str, str]) -> tuple[httpx.URL, str]:
+def _course_config(settings: Mapping[str, str], *, live: bool = False) -> tuple[httpx.URL, str]:
     raw = settings.get("HKGAI_BASE_URL")
     if not raw:
         raise _PreflightError("missing_hkgai_base_url")
@@ -90,7 +91,7 @@ def _course_config(settings: Mapping[str, str]) -> tuple[httpx.URL, str]:
         url = httpx.URL(raw)
         if (
             url.scheme != "https"
-            or not url.host.endswith(".invalid")
+            or (raw != COURSE_BASE_URL if live else not url.host.endswith(".invalid"))
             or url.userinfo
             or any(char in raw for char in "\\?#")
             or any(char.isspace() for char in raw)
@@ -274,15 +275,15 @@ def _http_error(status: int) -> str:
     return "provider_http_error"
 
 
-class HKGAISoftwareGroupAdapter:
-    """Run B's single-attempt contract against an explicit HTTPX mock only."""
+class _SoftwareGroupClient:
+    """Shared payload, one transport attempt and bounded response parsing."""
 
     def __init__(
         self,
         *,
         prompts: Mapping[str, str],
         settings: Mapping[str, str],
-        transport: httpx.MockTransport,
+        transport: httpx.MockTransport | None,
         max_output_tokens: int = DEFAULT_OUTPUT_TOKENS,
         timeout_seconds: float = 60.0,
     ) -> None:
@@ -293,8 +294,6 @@ class HKGAISoftwareGroupAdapter:
             raise ValueError("Invalid course output token limit.")
         if not math.isfinite(timeout_seconds) or not 0 < timeout_seconds <= 120:
             raise ValueError("Invalid course request timeout.")
-        if type(transport) is not httpx.MockTransport:
-            raise ValueError("Offline B adapter requires an HTTPX MockTransport.")
         self._transport = transport
         self._settings = dict(settings)
         self._prompts = dict(prompts)
@@ -309,7 +308,7 @@ class HKGAISoftwareGroupAdapter:
         authorized_history: Sequence[GroupHistoryEntry],
         artifact_refs: Sequence[str],
     ) -> SoftwareGroupReply:
-        """Build at most one non-streaming simulated request; no retries or tools."""
+        """Build at most one non-streaming request without retries or tools."""
         started = perf_counter()
         role = (
             target_role
@@ -322,7 +321,7 @@ class HKGAISoftwareGroupAdapter:
         try:
             if role is None:
                 raise _PreflightError("invalid_target_role")
-            endpoint, key = _course_config(self._settings)
+            endpoint, key = _course_config(self._settings, live=self._transport is None)
             prompt = self._prompts.get(role)
             if (
                 not _is_text(prompt, _MAX_REQUEST_BYTES)
@@ -407,3 +406,26 @@ class HKGAISoftwareGroupAdapter:
         except httpx.RequestError:
             return _failed(receipt, "provider_transport_error")
         return _parse_response(body, receipt)
+
+
+class HKGAISoftwareGroupAdapter(_SoftwareGroupClient):
+    """The offline adapter accepts only an explicit in-process mock."""
+
+    def __init__(
+        self, *, prompts: Mapping[str, str], settings: Mapping[str, str], transport: httpx.MockTransport,
+        max_output_tokens: int = DEFAULT_OUTPUT_TOKENS, timeout_seconds: float = 60.0,
+    ) -> None:
+        if type(transport) is not httpx.MockTransport:
+            raise ValueError("Offline B adapter requires an HTTPX MockTransport.")
+        super().__init__(prompts=prompts, settings=settings, transport=transport,
+                         max_output_tokens=max_output_tokens, timeout_seconds=timeout_seconds)
+
+
+class LiveSoftwareGroupClient(_SoftwareGroupClient):
+    """Send only to the fixed TLS endpoint with no redirects, retries or proxy lookup."""
+
+    def __init__(self, prompts: Mapping[str, str], key: str, max_output_tokens: int):
+        settings = {"HKGAI_BASE_URL": COURSE_BASE_URL, "HKGAI_API_KEY": key}
+        _course_config(settings, live=True)
+        super().__init__(prompts=prompts, settings=settings, transport=None,
+                         max_output_tokens=max_output_tokens, timeout_seconds=120.0)

@@ -66,8 +66,8 @@ class Message(Contract):
     role_id: str
     reply_to: str | None
     text: ReplyText
-    provider: Literal["fake", "injected", "b-mock"] | None = None
-    hkgai: Literal["not_run", "not_verified"] | None = None
+    provider: Literal["fake", "injected", "b-mock", "hkgai"] | None = None
+    hkgai: Literal["not_run", "not_verified", "http_response"] | None = None
 
 
 class AuthorizedTurn(Contract):

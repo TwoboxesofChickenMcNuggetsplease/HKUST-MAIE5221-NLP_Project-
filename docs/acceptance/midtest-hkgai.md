@@ -1,0 +1,53 @@
+# Run the software Mid Test with HKGAI
+
+The authenticated group host can send a turn to `t2_hkgai-v3_fp8_1m_e7` at `https://api1.hkgai.net/v1/chat/completions`. It reads the four software role prompts from the operator's local course archive. Each turn sends only the target role prompt, the question, and authorized group context. Starting the server, creating a group, or reading history and receipts makes no model call. A new question or answer can incur usage. The default maximum is 4096 output tokens per turn. Set `--max-output-tokens` on the server to change it.
+
+## Start the host
+
+Use the checkout containing this feature and its Python 3.11 environment. In both PowerShell terminals, set the following values. On this D workstation, the virtual environment is in the primary checkout, two levels above the feature worktree.
+
+```powershell
+$env:PYTHONPATH = (Resolve-Path .\src).Path
+$py = (Resolve-Path ..\..\.venv-team\Scripts\python.exe).Path
+$desktop = [Environment]::GetFolderPath('Desktop')
+$state = Join-Path $env:LOCALAPPDATA 'MACP\midtest-hkgai'
+```
+
+In terminal 1:
+
+```powershell
+& $py -m macp.workspace.midtest serve --provider hkgai --port 8766 --state $state --course-archive (Join-Path $desktop 'Mid_Test.zip') --key-file (Join-Path $desktop 'key.txt')
+```
+
+The server prints the loopback address. The initial `hkgai: not_verified` is expected before a provider response. On another installation, use the corresponding Python executable, archive and credential locations. Alternatively, set `HKGAI_API_KEY` in the host environment and omit `--key-file`. Use a private user directory for state. A live host reopens existing live state with its original member credentials. The offline modes keep their original state format.
+
+## Create a group and submit a question
+
+In terminal 2, create the group once. Use the saved group ID after a restart, and use the same state and port as the host.
+
+```powershell
+$client = @('--state', $state, '--url', 'http://127.0.0.1:8766')
+$group = (& $py -m macp.workspace.midtest create-group @client --user owner --name Software --invite member --key software-group | ConvertFrom-Json).data
+$gid = $group.group_id
+```
+
+Put the exact first question in a local UTF-8 file without a BOM, then submit it to the lead. The first command below makes a model call. Replace the example file path with your own. The last two commands read the locally stored evidence.
+
+```powershell
+$result = (& $py -m macp.workspace.midtest ask @client --user owner --group $gid --role lead --key software-q1 --text-file .\question-1.txt | ConvertFrom-Json).data
+$result.reply.text
+& $py -m macp.workspace.midtest receipts @client --user owner --group $gid
+```
+
+For a follow-up, use `answer --reply-to` with the stored reply's message ID. For question two use `ask` with a new key and the intended role. After a possible timeout, check the receipts before making another call. Replaying a completed command with the original key returns its stored result. A turn with an unresolved send stays blocked.
+
+## Live verification
+
+On 2026-11-24 (Taipei) D submitted one synthetic readiness question through the authenticated host using the live gateway. The lead returned `READY`. The stored receipt showed HTTPS, HTTP 200, one attempt, finish reason `stop`, 104 input tokens and 17 output tokens. The output limit was 256. The official software role archive was parsed locally; the live probe used a synthetic role prompt and sent no exam questions. The two official tasks have not been evaluated with this entry point.
+
+For repeatable regression tests without external calls:
+
+```powershell
+& $py scripts/verify_b_host_offline.py
+& $py -m pytest -q tests/macp/integration/test_midtest_hkgai.py
+```

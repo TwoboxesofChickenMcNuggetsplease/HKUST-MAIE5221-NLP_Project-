@@ -76,11 +76,14 @@ def _parser():
         ),
     )
     sub = parser.add_subparsers(dest="command", required=True)
-    serve = sub.add_parser("serve", help="Open or create private Mid Test state (offline only).")
+    serve = sub.add_parser("serve", help="Open or create private Mid Test state.")
     serve.add_argument("--state", type=Path, default=DEFAULT_STATE)
     serve.add_argument("--port", type=int, default=8766)
-    serve.add_argument("--provider", choices=("fake", "b-mock"), default="fake",
-                       help="Default: fake. b-mock exercises B through an in-process HTTPX mock only.")
+    serve.add_argument("--provider", choices=("fake", "b-mock", "hkgai"), default="fake",
+                       help="Use hkgai for live software-group turns at the course gateway.")
+    serve.add_argument("--course-archive", type=Path, help="Local Mid_Test.zip for live role prompts.")
+    serve.add_argument("--key-file", type=Path, help="Local HKGAI key file (default: HKGAI_API_KEY).")
+    serve.add_argument("--max-output-tokens", type=int, help="Live output limit per turn (default: 4096).")
 
     for name in ("create-group", "ask", "answer", "group", "history", "artifact", "receipts"):
         cmd = sub.add_parser(name)
@@ -126,6 +129,19 @@ def main(argv=None) -> int:
     try:
         if args.command == "serve":
             adapter = None
+            if args.provider != "hkgai" and any(
+                v is not None for v in (args.course_archive, args.key_file, args.max_output_tokens)
+            ):
+                parser.error("Live options require --provider hkgai.")
+            if args.provider == "hkgai":
+                from macp.workspace.midtest_live import live_adapter
+
+                if args.course_archive is None:
+                    parser.error("--provider hkgai requires --course-archive.")
+                try:
+                    adapter = live_adapter(args.course_archive, args.key_file, args.max_output_tokens)
+                except ValueError as exc:
+                    parser.error(str(exc))
             if args.provider == "b-mock":
                 from macp.workspace.midtest_b_bridge import OfflineBGroupAdapter
 

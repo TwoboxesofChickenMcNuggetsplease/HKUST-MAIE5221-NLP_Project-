@@ -59,7 +59,7 @@ class BReceipt(_Record):
     """B's local correlation ID is not a provider ID, budget hold or replay key."""
 
     outcome: Outcome
-    transport: Literal["httpx_mock"] = "httpx_mock"
+    transport: Literal["httpx_mock", "https"] = "httpx_mock"
     provider: Literal["hkgai"]
     model: Literal["t2_hkgai-v3_fp8_1m_e7"]
     target_role: Literal["lead", "dev", "qa", "release"]
