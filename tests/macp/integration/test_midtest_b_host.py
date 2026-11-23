@@ -422,7 +422,7 @@ def test_failures_never_publish_and_replay_is_decided_by_receipt(
     def failure(req):
         hits.append(1)
         if case == "unknown":
-            raise httpx.ConnectTimeout(DIAGNOSTIC, request=req)
+            raise httpx.ReadTimeout(DIAGNOSTIC, request=req)
         if case == "after_headers":
             return httpx.Response(200, stream=BrokenAfterHeaders())
         if case == "rate_limited":

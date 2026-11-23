@@ -1,10 +1,14 @@
-"""Metadata A will persist from B's offline transport. No arbitrary provider strings."""
+"""Bounded transport metadata the host can store and return to group members."""
 
 from __future__ import annotations
 
 from typing import Annotated, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_validator
+
+COURSE_MODEL = "t2_hkgai-v3_fp8_1m_e7"
+ReceiptProvider = Literal["hkgai", "openai-compatible"]
+ModelID = Annotated[str, StringConstraints(pattern=r"^[A-Za-z0-9][A-Za-z0-9._:/@+-]{0,255}$")]
 
 
 class _Record(BaseModel):
@@ -16,7 +20,7 @@ class _Record(BaseModel):
 Count = Annotated[int, Field(ge=0, le=2**63 - 1)]
 Digest = Annotated[str, Field(pattern=r"^[a-f0-9]{64}$")]
 Outcome = Literal[
-    "preflight_not_sent", "send_unknown", "http_response", "publishable_text"
+    "preflight_not_sent", "connect_not_sent", "send_unknown", "http_response", "publishable_text"
 ]
 Error = Literal[
     "invalid_target_role",
@@ -30,6 +34,8 @@ Error = Literal[
     "invalid_artifact_refs",
     "request_too_large",
     "invalid_course_text",
+    "provider_connect_timeout",
+    "provider_connect_error",
     "provider_timeout",
     "provider_transport_error",
     "provider_response_too_large",
@@ -46,6 +52,7 @@ Error = Literal[
     "truncated_reply",
     "unexpected_finish_reason",
     "reply_too_large",
+    "reply_contains_credential",
 ]
 
 
@@ -60,8 +67,8 @@ class BReceipt(_Record):
 
     outcome: Outcome
     transport: Literal["httpx_mock", "https"] = "httpx_mock"
-    provider: Literal["hkgai"]
-    model: Literal["t2_hkgai-v3_fp8_1m_e7"]
+    provider: ReceiptProvider
+    model: ModelID
     target_role: Literal["lead", "dev", "qa", "release"]
     request_id: Annotated[str, Field(pattern=r"^request_[0-9a-f]{32}$")]
     max_output_tokens: Annotated[int, Field(ge=1, le=16384)]
@@ -84,10 +91,21 @@ class BReceipt(_Record):
     reply_chars: Annotated[int, Field(ge=0, le=1048576)]
 
     @model_validator(mode="after")
+    def _provider_and_model_agree(self) -> BReceipt:
+        if self.provider == "hkgai" and self.model != COURSE_MODEL:
+            raise ValueError("A course receipt must identify the fixed course model.")
+        if self.transport == "httpx_mock" and self.provider != "hkgai":
+            raise ValueError("A mock receipt must identify the offline course adapter.")
+        return self
+
+    @model_validator(mode="after")
     def _facts_agree(self) -> BReceipt:
         if self.request_attempts == 0:
             expected = "preflight_not_sent"
             valid = self.request_sent is False and self.http_status is None
+        elif self.request_sent is False:
+            expected = "connect_not_sent"
+            valid = self.http_status is None
         elif self.request_sent is None:
             expected = "send_unknown"
             valid = self.http_status is None
@@ -100,6 +118,10 @@ class BReceipt(_Record):
             raise ValueError(
                 "Receipt outcome disagrees with the transport observations."
             )
+        if (self.outcome == "connect_not_sent") != (
+            self.error_type in {"provider_connect_timeout", "provider_connect_error"}
+        ):
+            raise ValueError("Only a proven connection failure can mark a transport attempt unsent.")
         if self.http_status is None and (
             self.finish_reason is not None
             or self.reply_chars

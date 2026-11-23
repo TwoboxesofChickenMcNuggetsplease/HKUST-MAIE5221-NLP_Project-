@@ -71,6 +71,65 @@ def test_authenticated_live_turn_and_durable_replay(tmp_path, monkeypatch, week0
         MidTestHost(state)
 
 
+@pytest.mark.parametrize(
+    ("failure", "outcome", "sent", "code"),
+    [
+        (httpx.ConnectError, "connect_not_sent", False, "provider_connect_error"),
+        (httpx.ConnectTimeout, "connect_not_sent", False, "provider_connect_timeout"),
+        (httpx.WriteTimeout, "send_unknown", None, "provider_timeout"),
+    ],
+)
+def test_live_connection_receipt_sets_durable_recovery_boundary(
+    tmp_path, monkeypatch, week02_no_network, failure, outcome, sent, code,
+):
+    monkeypatch.setenv("HKGAI_API_KEY", "synthetic-only")
+    adapter = live_adapter(role_archive(tmp_path), 128)
+    hits = []
+
+    async def handle(_transport, request):
+        limits = request.extensions["timeout"]
+        assert 0 < limits["connect"] < limits["read"]
+        hits.append(request.url)
+        if len(hits) == 1:
+            raise failure("Synthetic private transport detail", request=request)
+        return httpx.Response(200, json={
+            "choices": [{"finish_reason": "stop", "message": {"content": "Connection recovered."}}],
+        })
+
+    monkeypatch.setattr(httpx.AsyncHTTPTransport, "handle_async_request", handle)
+    state = tmp_path / "live-recovery"
+    with MidTestHost(state, adapter=adapter) as host:
+        call = api(host)
+        gid = group(call, members=("member",))["group_id"]
+        cmd = question(gid, "first")
+        result = call("owner", "questions", body=cmd)
+        receipt = result["receipt"]
+        assert (receipt["outcome"], receipt["request_sent"], receipt["error_type"]) == (outcome, sent, code)
+        assert receipt["request_attempts"] == 1 and receipt["http_status"] is None
+        assert all(value is None for value in receipt["usage"].values())
+        assert result["hkgai"] == ("not_run" if sent is False else "not_verified")
+        assert result["reply"] is None and result["artifacts"] == []
+        assert len(hits) == 1
+
+    with MidTestHost(state, adapter=adapter) as host:
+        call = api(host)
+        saved = call("member", "receipts", group_id=gid)["receipts"]
+        assert len(saved) == 1 and saved[0]["receipt"] == receipt
+        assert "Synthetic private transport detail" not in json.dumps((saved, result))
+        fresh_cmd = question(gid, "second")
+        if sent is False:
+            assert call("owner", "questions", body=cmd) == result
+            assert len(hits) == 1
+            recovered = call("member", "questions", body=fresh_cmd)
+            assert recovered["receipt"]["outcome"] == "publishable_text"
+            assert recovered["reply"]["text"] == "Connection recovered."
+            assert len(hits) == 2
+        else:
+            assert denied(409, lambda: call("owner", "questions", body=cmd)) == "adapter_outcome_unknown_no_replay"
+            assert denied(409, lambda: call("member", "questions", body=fresh_cmd)) == "group_turn_unresolved"
+            assert len(hits) == 1
+
+
 def test_live_credentials_and_prompts_are_explicit(tmp_path, monkeypatch):
     archive = role_archive(tmp_path)
     monkeypatch.delenv("HKGAI_API_KEY", raising=False)

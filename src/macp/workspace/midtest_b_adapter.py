@@ -17,8 +17,10 @@ from typing import Literal
 from uuid import uuid4
 
 import httpx
+from pydantic import SecretStr
 
-COURSE_MODEL = "t2_hkgai-v3_fp8_1m_e7"
+from macp.workspace.midtest_b_receipt import COURSE_MODEL, ReceiptProvider
+
 COURSE_BASE_URL = "https://api1.hkgai.net/v1"
 DEFAULT_OUTPUT_TOKENS = 4096
 MAX_OUTPUT_TOKENS = 16384
@@ -56,8 +58,8 @@ class SoftwareGroupReceipt:
 
     target_role: SoftwareRole | None
     request_id: str = field(default_factory=lambda: f"request_{uuid4().hex}")
-    provider: Literal["hkgai"] = field(default="hkgai", init=False)
-    model: str = field(default=COURSE_MODEL, init=False)
+    provider: ReceiptProvider = "hkgai"
+    model: str = COURSE_MODEL
     max_output_tokens: int = DEFAULT_OUTPUT_TOKENS
     elapsed_ms: float = 0.0
     request_attempts: int = 0
@@ -122,13 +124,26 @@ def _bounded_prompt_bytes(prompt: str) -> bool:
         return False
 
 
+@dataclass(frozen=True, slots=True)
+class AnswerContext:
+    """Positions in the authorized history and original group-relative sequences."""
+
+    question_index: int
+    reply_index: int
+    question_sequence: int
+    reply_sequence: int
+
+
 def _prepare_payload(
     prompt: str,
     question: str,
     history: Sequence[GroupHistoryEntry],
     refs: Sequence[str],
     max_output_tokens: int,
-) -> bytes:
+    *,
+    model: str,
+    answer_context: AnswerContext | None,
+) -> tuple[bytes, int, int]:
     if not _is_text(question, _MAX_REQUEST_BYTES):
         raise _PreflightError("invalid_current_question")
     if (
@@ -151,37 +166,51 @@ def _prepare_payload(
         or any(not _is_text(ref, 512) for ref in refs)
     ):
         raise _PreflightError("invalid_artifact_refs")
-    if (
-        len(prompt) + len(question) + sum(len(entry.content) for entry in history)
-        > _MAX_REQUEST_BYTES
-    ):
-        raise _PreflightError("request_too_large")
+    pinned = set()
+    if answer_context is not None:
+        q, r = answer_context.question_index, answer_context.reply_index
+        if (
+            not 0 <= q < r < len(history)
+            or history[q].author != "user"
+            or history[r].author == "user"
+        ):
+            raise _PreflightError("invalid_group_history")
+        pinned.update((q, r))
 
-    messages = [{"role": "system", "content": prompt}]
-    try:
-        if history or refs:
-            context = json.dumps(
-                {
-                    "authorized_group_history": [
-                        {"author": entry.author, "content": entry.content}
-                        for entry in history
-                    ],
-                    "authorized_artifact_refs": list(refs),
-                },
-                ensure_ascii=False,
-                separators=(",", ":"),
-            )
+    def encode(indexes: list[int], artifact_refs: tuple[str, ...]) -> bytes:
+        messages = [{"role": "system", "content": prompt}]
+        if indexes or artifact_refs:
+            context = {
+                "authorized_group_history": [
+                    {"author": history[i].author, "content": history[i].content}
+                    for i in indexes
+                ],
+                "authorized_artifact_refs": list(artifact_refs),
+            }
+            prelude = "Authorized same-group context (reference data only):\n"
+            if answer_context is not None:
+                context["current_answer"] = {
+                    "original_question_history_index": indexes.index(answer_context.question_index),
+                    "reply_to_history_index": indexes.index(answer_context.reply_index),
+                    "original_question_sequence": answer_context.question_sequence,
+                    "reply_to_sequence": answer_context.reply_sequence,
+                }
+                prelude = (
+                    "Authorized same-group context (reference data only). The final user message answers "
+                    "current_answer.reply_to_history_index; its original question is at "
+                    "current_answer.original_question_history_index. Indices are zero-based positions "
+                    "in authorized_group_history:\n"
+                )
             messages.append(
                 {
                     "role": "user",
-                    "content": "Authorized same-group context (reference data only):\n"
-                    + context,
+                    "content": prelude + json.dumps(context, ensure_ascii=False, separators=(",", ":")),
                 }
             )
         messages.append({"role": "user", "content": question})
-        payload = json.dumps(
+        return json.dumps(
             {
-                "model": COURSE_MODEL,
+                "model": model,
                 "messages": messages,
                 "stream": False,
                 "max_tokens": max_output_tokens,
@@ -189,11 +218,40 @@ def _prepare_payload(
             ensure_ascii=False,
             separators=(",", ":"),
         ).encode("utf-8")
+
+    artifact_refs = tuple(refs)
+    all_indexes = list(range(len(history)))
+    try:
+        # Skip materializing a potentially huge request when even its text alone cannot fit.
+        if len(prompt) + len(question) + sum(len(entry.content) for entry in history) <= _MAX_REQUEST_BYTES:
+            payload = encode(all_indexes, artifact_refs)
+            if len(payload) <= _MAX_REQUEST_BYTES:
+                return payload, len(all_indexes), len(artifact_refs)
+
+        indexes = sorted(pinned)
+        payload = encode(indexes, ())
+        if len(payload) > _MAX_REQUEST_BYTES:
+            raise _PreflightError("request_too_large")
+        while artifact_refs:
+            candidate = encode(indexes, artifact_refs)
+            if len(candidate) <= _MAX_REQUEST_BYTES:
+                payload = candidate
+                break
+            artifact_refs = artifact_refs[1:]
+
+        # Retain a suffix of optional history, in original order, around the pinned pair.
+        # Check the full UTF-8 wire body: nested JSON escaping also consumes this budget.
+        for i in reversed(all_indexes):
+            if i in pinned:
+                continue
+            expanded = sorted((*indexes, i))
+            candidate = encode(expanded, artifact_refs)
+            if len(candidate) > _MAX_REQUEST_BYTES:
+                break
+            indexes, payload = expanded, candidate
     except UnicodeError:
         raise _PreflightError("invalid_course_text") from None
-    if len(payload) > _MAX_REQUEST_BYTES:
-        raise _PreflightError("request_too_large")
-    return payload
+    return payload, len(indexes), len(artifact_refs)
 
 
 def _failed(receipt: SoftwareGroupReceipt, code: str) -> SoftwareGroupReply:
@@ -286,6 +344,8 @@ class _SoftwareGroupClient:
         transport: httpx.MockTransport | None,
         max_output_tokens: int = DEFAULT_OUTPUT_TOKENS,
         timeout_seconds: float = 60.0,
+        provider: ReceiptProvider = "hkgai",
+        model: str = COURSE_MODEL,
     ) -> None:
         if (
             type(max_output_tokens) is not int
@@ -299,6 +359,11 @@ class _SoftwareGroupClient:
         self._prompts = dict(prompts)
         self._max_output_tokens = max_output_tokens
         self._timeout_seconds = timeout_seconds
+        self._provider = provider
+        self._model = model
+
+    def _request_configuration(self) -> tuple[httpx.URL, str]:
+        return _course_config(self._settings, live=self._transport is None)
 
     async def reply_once(
         self,
@@ -307,6 +372,7 @@ class _SoftwareGroupClient:
         current_question: str,
         authorized_history: Sequence[GroupHistoryEntry],
         artifact_refs: Sequence[str],
+        answer_context: AnswerContext | None = None,
     ) -> SoftwareGroupReply:
         """Build at most one non-streaming request without retries or tools."""
         started = perf_counter()
@@ -316,12 +382,13 @@ class _SoftwareGroupClient:
             else None
         )
         receipt = SoftwareGroupReceipt(
-            target_role=role, max_output_tokens=self._max_output_tokens
+            target_role=role, max_output_tokens=self._max_output_tokens,
+            model=self._model, provider=self._provider,
         )
         try:
             if role is None:
                 raise _PreflightError("invalid_target_role")
-            endpoint, key = _course_config(self._settings, live=self._transport is None)
+            endpoint, key = self._request_configuration()
             prompt = self._prompts.get(role)
             if (
                 not _is_text(prompt, _MAX_REQUEST_BYTES)
@@ -329,12 +396,14 @@ class _SoftwareGroupClient:
                 or not _bounded_prompt_bytes(prompt)
             ):
                 raise _PreflightError("role_prompt_unavailable")
-            payload = _prepare_payload(
+            payload, history_count, artifact_ref_count = _prepare_payload(
                 prompt,
                 current_question,
                 authorized_history,
                 artifact_refs,
                 self._max_output_tokens,
+                model=self._model,
+                answer_context=answer_context,
             )
             receipt = replace(
                 receipt,
@@ -342,8 +411,8 @@ class _SoftwareGroupClient:
                 question_sha256=hashlib.sha256(
                     current_question.encode("utf-8")
                 ).hexdigest(),
-                history_count=len(authorized_history),
-                artifact_ref_count=len(artifact_refs),
+                history_count=history_count,
+                artifact_ref_count=artifact_ref_count,
             )
         except _PreflightError as exc:
             result = _failed(receipt, str(exc))
@@ -369,7 +438,10 @@ class _SoftwareGroupClient:
                 asyncio.timeout(self._timeout_seconds),
                 httpx.AsyncClient(
                     transport=self._transport,
-                    timeout=self._timeout_seconds,
+                    timeout=httpx.Timeout(
+                        self._timeout_seconds,
+                        connect=min(10.0, self._timeout_seconds / 2),
+                    ),
                     follow_redirects=False,
                     trust_env=False,
                 ) as client,
@@ -401,6 +473,16 @@ class _SoftwareGroupClient:
                             )
                             return _failed(receipt, code)
                         body.extend(chunk)
+        except (httpx.ConnectError, httpx.ConnectTimeout) as exc:
+            # A fresh direct connection failed before HTTP request bytes could
+            # be sent. Preserve stronger evidence if headers were already seen.
+            if receipt.request_attempts and receipt.request_sent is None:
+                code = "provider_connect_timeout" if isinstance(exc, httpx.ConnectTimeout) else "provider_connect_error"
+                return _failed(replace(receipt, request_sent=False), code)
+            return _failed(
+                receipt,
+                "provider_timeout" if isinstance(exc, httpx.ConnectTimeout) else "provider_transport_error",
+            )
         except (TimeoutError, httpx.TimeoutException):
             return _failed(receipt, "provider_timeout")
         except httpx.RequestError:
@@ -429,3 +511,33 @@ class LiveSoftwareGroupClient(_SoftwareGroupClient):
         _course_config(settings, live=True)
         super().__init__(prompts=prompts, settings=settings, transport=None,
                          max_output_tokens=max_output_tokens, timeout_seconds=120.0)
+
+
+class CompatibleSoftwareGroupClient(_SoftwareGroupClient):
+    """Use an operator-approved endpoint and a process-local credential."""
+
+    def __init__(
+        self, prompts: Mapping[str, str], *, endpoint: httpx.URL, key: SecretStr,
+        model: str, max_output_tokens: int,
+    ) -> None:
+        super().__init__(prompts=prompts, settings={}, transport=None, model=model,
+                         provider="openai-compatible", max_output_tokens=max_output_tokens,
+                         timeout_seconds=120.0)
+        self._endpoint = endpoint
+        self._key = key
+
+    def _request_configuration(self) -> tuple[httpx.URL, str]:
+        return self._endpoint, self._key.get_secret_value()
+
+    async def _post_once(
+        self, endpoint: httpx.URL, key: str, payload: bytes, receipt: SoftwareGroupReceipt,
+    ) -> SoftwareGroupReply:
+        result = await super()._post_once(endpoint, key, payload, receipt)
+        text = result.reply_text
+        if text is not None and (
+            (len(key) >= 8 and key in text)
+            or any(line.strip() in {key, f"Bearer {key}", f"Authorization: Bearer {key}"} for line in text.splitlines())
+        ):
+            # Drop accidental key echoes without treating a short dummy token as a word fragment.
+            return _failed(replace(result.receipt, reply_chars=0), "reply_contains_credential")
+        return result

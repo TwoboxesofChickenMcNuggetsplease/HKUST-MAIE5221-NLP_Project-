@@ -38,6 +38,7 @@ from macp.workspace.service import (
 PREFIX = "/v1/midtest/"
 APPLICATION_ID = 0x4D545354
 LIVE_APPLICATION_ID = 0x4D544C56
+COMPATIBLE_APPLICATION_ID = 0x4D544F43
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS mt_meta(id TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS mt_humans(id TEXT PRIMARY KEY, token_hash TEXT UNIQUE NOT NULL);
@@ -87,18 +88,30 @@ class MidTestHost:
         self.adapter = FakeGroupAdapter() if adapter is None else adapter
         # A replaceable test double is not automatically B's transport or the shipped fake.
         self.provider = "fake"
+        self._configurable = None
         if type(self.adapter) is not FakeGroupAdapter:
             from macp.workspace.midtest_b_bridge import (
+                ConfigurableLiveBGroupAdapter,
                 LiveBGroupAdapter,
                 OfflineBGroupAdapter,
             )
 
-            self.provider = {OfflineBGroupAdapter: "b-mock", LiveBGroupAdapter: "hkgai"}.get(
-                type(self.adapter), "injected"
-            )
-        self.receipt_transport = {"b-mock": "httpx_mock", "hkgai": "https"}.get(self.provider)
-        self.hkgai = "not_verified" if self.provider in ("injected", "hkgai") else "not_run"
-        application_id = LIVE_APPLICATION_ID if self.provider == "hkgai" else APPLICATION_ID
+            self.provider = {
+                OfflineBGroupAdapter: "b-mock",
+                LiveBGroupAdapter: "hkgai",
+                ConfigurableLiveBGroupAdapter: "openai-compatible",
+            }.get(type(self.adapter), "injected")
+            if type(self.adapter) is ConfigurableLiveBGroupAdapter:
+                self._configurable = self.adapter
+        self.receipt_transport = {"b-mock": "httpx_mock", "hkgai": "https", "openai-compatible": "https"}.get(
+            self.provider
+        )
+        self.hkgai = {"injected": "not_verified", "hkgai": "not_verified", "openai-compatible": None}.get(
+            self.provider, "not_run"
+        )
+        application_id = {"hkgai": LIVE_APPLICATION_ID, "openai-compatible": COMPATIBLE_APPLICATION_ID}.get(
+            self.provider, APPLICATION_ID
+        )
         self.state = Path(state).absolute()
         self.state.mkdir(mode=0o700, parents=True, exist_ok=True)
         database = self.state / "midtest.sqlite3"
@@ -114,7 +127,7 @@ class MidTestHost:
         self.db.row_factory = sqlite3.Row
         try:
             if exists and self.db.execute("PRAGMA application_id").fetchone()[0] != application_id:
-                raise ValueError("Select a Mid Test state directory for the same live or offline mode.")
+                raise ValueError("Select a Mid Test state directory for the same live or offline mode and provider.")
             self.db.execute("PRAGMA foreign_keys=ON")
             self.db.executescript(SCHEMA)
             with self.transaction():
@@ -249,6 +262,8 @@ class MidTestHost:
             "SELECT 1 FROM mt_actions WHERE group_id=? AND state!='finished'", (group,)
         ).fetchone():
             raise APIError(HTTPStatus.CONFLICT, "group_turn_unresolved")
+        if self._configurable is not None and not self._configurable.configured:
+            raise APIError(HTTPStatus.SERVICE_UNAVAILABLE, "provider_not_configured")
         if isinstance(cmd, Question):
             number = self.db.execute(
                 "SELECT coalesce(max(question_number),0)+1 FROM mt_messages WHERE group_id=?",
@@ -357,7 +372,7 @@ class MidTestHost:
             if self.provider == "hkgai" and receipt is not None:
                 if receipt.http_status is not None:
                     hkgai = "http_response"
-                elif receipt.request_attempts == 0:
+                elif receipt.request_sent is False:
                     hkgai = "not_run"
             if reply.text is not None:
                 message, refs = self._publish(turn, reply)
@@ -385,17 +400,21 @@ class MidTestHost:
             if receipt is not None or reply.text is None:
                 raise ValueError("Unexpected receipt or missing reply.")
             return
-        if (receipt is None or receipt.transport != self.receipt_transport
+        provider = "openai-compatible" if self._configurable is not None else "hkgai"
+        if (receipt is None or receipt.transport != self.receipt_transport or receipt.provider != provider
                 or receipt.target_role != turn.role or reply.artifacts
                 or (reply.text is not None) != (receipt.outcome == "publishable_text")
                 or (reply.text is not None and len(reply.text) != receipt.reply_chars)):
             raise ValueError("B did not return a matching text-only outcome.")
-        if receipt.request_attempts and (
-            receipt.question_sha256 != _hash(turn.message.text)
-            or receipt.artifact_ref_count != len(turn.artifact_refs)
-            or receipt.history_count != sum(m.message_id != turn.message.message_id for m in turn.history)
-        ):
-            raise ValueError("Receipt does not describe this admitted input.")
+        if receipt.request_attempts:
+            available = sum(m.message_id != turn.message.message_id for m in turn.history)
+            required = 2 if turn.message.kind == "answer" else 0
+            if (
+                receipt.question_sha256 != _hash(turn.message.text)
+                or receipt.artifact_ref_count > len(turn.artifact_refs)
+                or not required <= receipt.history_count <= available
+            ):
+                raise ValueError("Receipt does not describe this admitted input.")
 
     def _publish(self, turn: AuthorizedTurn, reply: AdapterReply) -> tuple[Message, list[dict]]:
         message = self._append(
@@ -474,6 +493,20 @@ class MidTestHost:
         msg = Message.model_validate_json(result.pop("message"))
         return {**result, "provider": msg.provider, "hkgai": msg.hkgai}
 
+    def _provider_config(self, actor: str, body: bytes | None = None) -> dict:
+        if actor != "owner":
+            raise APIError(HTTPStatus.FORBIDDEN, "scope_denied")
+        if self._configurable is None:
+            raise APIError(HTTPStatus.CONFLICT, "provider_configuration_disabled")
+        if body is None:
+            return self._configurable.configuration()
+        from macp.workspace.midtest_provider import ProviderConfig, ProviderOriginDenied
+
+        try:
+            return self._configurable.configure(ProviderConfig.model_validate_json(body))
+        except ProviderOriginDenied:
+            raise APIError(HTTPStatus.FORBIDDEN, "provider_origin_denied") from None
+
     def request(self, token: str, method: str, path: str, body: bytes = b"") -> dict:
         actor = self.authenticate(token)
         try:
@@ -486,6 +519,8 @@ class MidTestHost:
                     raise ValueError("Invalid POST.")
                 if route == "groups":
                     value = self._create(actor, CreateGroup.model_validate_json(body))
+                elif route == "provider-config":
+                    value = self._provider_config(actor, body)
                 elif route in ("questions", "answers"):
                     cls = Question if route == "questions" else Answer
                     value = self._turn(actor, cls.model_validate_json(body))
@@ -498,6 +533,8 @@ class MidTestHost:
                 args = {k: vals[0] for k, vals in parsed.items()}
                 if route == "group" and set(args) == {"group_id"}:
                     value = self._group(actor, args["group_id"])
+                elif route == "provider-config" and not args:
+                    value = self._provider_config(actor)
                 elif route in ("history", "receipts") and set(args) <= {"group_id", "after", "limit"}:
                     reader = self._history if route == "history" else self._receipts
                     value = reader(
@@ -505,7 +542,7 @@ class MidTestHost:
                     )
                 elif route == "artifact" and set(args) == {"group_id", "artifact_id"}:
                     value = self._artifact(actor, args["group_id"], args["artifact_id"])
-                elif route in ("group", "history", "artifact", "receipts"):
+                elif route in ("group", "history", "artifact", "receipts", "provider-config"):
                     raise ValueError("Invalid query.")
                 else:
                     raise APIError(HTTPStatus.NOT_FOUND, "endpoint_not_found")

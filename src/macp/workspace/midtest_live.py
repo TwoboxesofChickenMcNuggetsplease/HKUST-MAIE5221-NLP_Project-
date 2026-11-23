@@ -1,4 +1,4 @@
-"""Load the operator's software scenario prompts and HKGAI credential at startup."""
+"""Load local software role prompts and initialize the selected live mode."""
 
 from __future__ import annotations
 
@@ -8,7 +8,10 @@ from pathlib import Path
 from zipfile import BadZipFile, ZipFile
 
 from macp.workspace.midtest_b_adapter import DEFAULT_OUTPUT_TOKENS
-from macp.workspace.midtest_b_bridge import LiveBGroupAdapter
+from macp.workspace.midtest_b_bridge import (
+    ConfigurableLiveBGroupAdapter,
+    LiveBGroupAdapter,
+)
 from macp.workspace.midtest_contract import ROLES
 
 
@@ -80,3 +83,10 @@ def live_adapter(archive: Path, limit: int | None) -> LiveBGroupAdapter:
     if not key:
         raise ValueError("Set HKGAI_API_KEY or save MACP/MidTest/HKGAI in Windows Credential Manager.")
     return LiveBGroupAdapter(_software_prompts(archive), key, DEFAULT_OUTPUT_TOKENS if limit is None else limit)
+
+
+def configurable_adapter(archive: Path, limit: int | None) -> ConfigurableLiveBGroupAdapter:
+    """Start with local role prompts and no credential; the owner configures it via the API."""
+    return ConfigurableLiveBGroupAdapter(
+        _software_prompts(archive), DEFAULT_OUTPUT_TOKENS if limit is None else limit,
+    )

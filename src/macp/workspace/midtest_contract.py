@@ -66,7 +66,7 @@ class Message(Contract):
     role_id: str
     reply_to: str | None
     text: ReplyText
-    provider: Literal["fake", "injected", "b-mock", "hkgai"] | None = None
+    provider: Literal["fake", "injected", "b-mock", "hkgai", "openai-compatible"] | None = None
     hkgai: Literal["not_run", "not_verified", "http_response"] | None = None
 
 

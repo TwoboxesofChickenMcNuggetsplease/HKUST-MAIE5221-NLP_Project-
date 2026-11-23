@@ -2,6 +2,8 @@
 
 The authenticated group host can send a turn to `t2_hkgai-v3_fp8_1m_e7` at `https://api1.hkgai.net/v1/chat/completions`. It reads the four software role prompts from the operator's local course archive. Each turn sends only the target role prompt, the question, and authorized group context. Starting the server, creating a group, or reading history and receipts makes no model call. A new question or answer can incur usage. The default maximum is 4096 output tokens per turn. Set `--max-output-tokens` on the server to change it.
 
+This guide uses the fixed course preset. To supply a key, base URL and model from a front end, see the [configurable provider API](midtest-provider-config.md).
+
 ## Credential configuration
 
 | Setting | Value |
@@ -51,7 +53,7 @@ $result.reply.text
 & $py -m macp.workspace.midtest receipts @client --user owner --group $gid
 ```
 
-For a follow-up, use `answer --reply-to` with the stored reply's message ID. For question two use `ask` with a new key and the intended role. After a possible timeout, check the receipts before making another call. Replaying a completed command with the original key returns its stored result. A turn with an unresolved send stays blocked.
+For a follow-up, use `answer --reply-to` with the stored reply's message ID. The provider receives the explicit reply target and original question even when optional older history must be dropped to fit the request. For question two use `ask` with a new key and the intended role. A confirmed connection failure is recorded as `connect_not_sent`: the same key replays that receipt, while a fresh key can submit a new turn after connectivity recovers. A write/read failure without response headers can leave the send unresolved; check receipts and do not automatically resubmit it. A turn with an unresolved send stays blocked.
 
 ## Live verification
 

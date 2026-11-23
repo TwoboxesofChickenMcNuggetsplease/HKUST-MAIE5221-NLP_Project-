@@ -18,6 +18,7 @@ from macp.workspace.midtest_host import PREFIX, MidTestHost
 from macp.workspace.service import APIError, WorkspaceRequestHandler
 
 DEFAULT_STATE = Path(".macp/midtest")
+DEFAULT_COMPATIBLE_STATE = Path(".macp/midtest-openai-compatible")
 DEFAULT_URL = "http://127.0.0.1:8766"
 _INPUT_TEXT = TypeAdapter(Text)
 
@@ -77,10 +78,10 @@ def _parser():
     )
     sub = parser.add_subparsers(dest="command", required=True)
     serve = sub.add_parser("serve", help="Open or create private Mid Test state.")
-    serve.add_argument("--state", type=Path, default=DEFAULT_STATE)
+    serve.add_argument("--state", type=Path, help="Trusted local state directory; defaults by provider mode.")
     serve.add_argument("--port", type=int, default=8766)
-    serve.add_argument("--provider", choices=("fake", "b-mock", "hkgai"), default="fake",
-                       help="Use hkgai for live software-group turns at the course gateway.")
+    serve.add_argument("--provider", choices=("fake", "b-mock", "hkgai", "openai-compatible"), default="fake",
+                       help="Use hkgai for the fixed course gateway or openai-compatible for owner configuration.")
     serve.add_argument("--course-archive", type=Path, help="Local Mid_Test.zip for live role prompts.")
     serve.add_argument("--max-output-tokens", type=int, help="Live output limit per turn (default: 4096).")
 
@@ -128,24 +129,32 @@ def main(argv=None) -> int:
     try:
         if args.command == "serve":
             adapter = None
-            if args.provider != "hkgai" and any(
+            live = args.provider in ("hkgai", "openai-compatible")
+            if not live and any(
                 v is not None for v in (args.course_archive, args.max_output_tokens)
             ):
-                parser.error("Live options require --provider hkgai.")
-            if args.provider == "hkgai":
-                from macp.workspace.midtest_live import live_adapter
+                parser.error("Live options require --provider hkgai or openai-compatible.")
+            if live:
+                from macp.workspace.midtest_live import (
+                    configurable_adapter,
+                    live_adapter,
+                )
 
                 if args.course_archive is None:
-                    parser.error("--provider hkgai requires --course-archive.")
+                    parser.error(f"--provider {args.provider} requires --course-archive.")
                 try:
-                    adapter = live_adapter(args.course_archive, args.max_output_tokens)
+                    if args.provider == "hkgai":
+                        adapter = live_adapter(args.course_archive, args.max_output_tokens)
+                    else:
+                        adapter = configurable_adapter(args.course_archive, args.max_output_tokens)
                 except ValueError as exc:
                     parser.error(str(exc))
             if args.provider == "b-mock":
                 from macp.workspace.midtest_b_bridge import OfflineBGroupAdapter
 
                 adapter = OfflineBGroupAdapter()
-            with MidTestHost(args.state, adapter=adapter) as host, MidTestHTTPServer(host, args.port) as server:
+            state = args.state or (DEFAULT_COMPATIBLE_STATE if args.provider == "openai-compatible" else DEFAULT_STATE)
+            with MidTestHost(state, adapter=adapter) as host, MidTestHTTPServer(host, args.port) as server:
                 print(json.dumps({"api": server.origin, "provider": host.provider, "hkgai": host.hkgai}), flush=True)
                 try:
                     server.serve_forever(poll_interval=0.2)
