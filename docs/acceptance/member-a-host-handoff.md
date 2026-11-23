@@ -14,16 +14,28 @@ This is a local file transfer, not a push. Use a clean checkout for reproduction
 
 ## Recorded local verification (2026-11-23)
 
-All four trials below ran sequentially from host source `b19d50b34f3b453d787bc97d5cc27d14d31075cc`, repetition 0, on the existing local Docker image `sha256:2e46f2e0f1e74d8bf85b1dbb11b55ba00a0656556f8ed736ca281eccd98583f5`. The model was `fake`, all requests had empty `included_notes`, and every independent root check was `accepted`. This is a host acceptance result, not a comparison of live models or a human delivery approval.
+All four trials below ran sequentially from host source `4a2a66e896271c4169297a609deeb76e56f8ee20`, repetition 0, on the existing local Docker image `sha256:2e46f2e0f1e74d8bf85b1dbb11b55ba00a0656556f8ed736ca281eccd98583f5`. The model was `fake`, all requests had empty `included_notes`, and every independent root check was `accepted`. This is a host acceptance result, not a comparison of live models or a human delivery approval.
 
 | Fixture | Mode | Raw tasks | Physical requests | Retained run ID |
 | --- | --- | ---: | ---: | --- |
-| `inclusive-sum` | `single` | 1 | 5 | `run_4b27139e5eeb4a96b79270f5f7ac5939` |
-| `inclusive-sum` | `coder_reviewer` | 3 | 7 | `run_e788a4e4bb3c40f0bac6340c493f9411` |
-| `display-name` | `single` | 1 | 5 | `run_b5277707e76d4f73908904427a68a43d` |
-| `display-name` | `coder_reviewer` | 3 | 7 | `run_7df0f76647e248cbb4bccbc755abfabd` |
+| `inclusive-sum` | `single` | 1 | 5 | `run_44cbedf5464c435f8dcde99a7c98af10` |
+| `inclusive-sum` | `coder_reviewer` | 3 | 7 | `run_6917ed6e0fce4ccebaf9b85caa9eb065` |
+| `display-name` | `single` | 1 | 5 | `run_1200716fa41940979cdfb362f966100f` |
+| `display-name` | `coder_reviewer` | 3 | 7 | `run_060e5ad6b3744879a62c426f7dd4d27a` |
 
-D's validated four-trial `report.json` SHA-256 is `16412008859aebf37246c1cc861fc620d40c024dc80b2659a892369c7da6a40e`; the common configuration fingerprint is `100ce97db48516a49e4d74f17552b9e36a4a49a8f5beea09120fbee7d3ea6fcf`. A fresh reproduction generates new run IDs and report bytes. Compare the frozen configuration and outcomes, not a new file's SHA to the previous report. HKGAI and DeepSeek: `not_run`.
+D's validated four-trial `report.json` SHA-256 is `51349c1636159ce2b970a419216cd1a0670794b63cc2449e23be3cd81719d9cb`; the common configuration fingerprint is `7c2603ece9af4e70cdbf6e11c2b860c77ef7c4333ce10afa904ff5ff3cfb89d5`. An earlier four-run batch from `b19d50b` predates the cold-start CLI fix; it was retained separately, not mixed into this repetition. A fresh reproduction generates new run IDs and report bytes. Compare the frozen configuration and outcomes, not a new file's SHA to the previous report. HKGAI and DeepSeek: `not_run`.
+
+To check the transferred evidence without starting Docker or a model, put `d-evidence.zip` beside the current shell, then run these commands from the repository root. The archive includes four sealed run directories, `report.json` and three redacted JUnit files (`midtest.xml`, `notes.xml`, `accounting.xml`). It contains no state databases or credential files.
+
+```powershell
+New-Item -ItemType Directory -Path .macp -Force | Out-Null
+$ev = Join-Path .macp ('d-evidence-' + [guid]::NewGuid().ToString('N'))
+Expand-Archive -LiteralPath .\d-evidence.zip -DestinationPath $ev
+$record = Get-Content -Raw -LiteralPath "$ev/report.json" | ConvertFrom-Json
+$runs = @($record.trials | ForEach-Object { Join-Path $ev $_.trial_id })
+python -m macp.workspace.pilot_evidence --matrix --output "$ev/rechecked.json" @runs
+if ($LASTEXITCODE -ne 0 -or (Get-FileHash "$ev/rechecked.json").Hash -ne '51349c1636159ce2b970a419216cd1a0670794b63cc2449e23be3cd81719d9cb') { throw 'Handoff evidence did not verify.' }
+```
 
 ## Mid Test: software group, first question and follow-up
 
