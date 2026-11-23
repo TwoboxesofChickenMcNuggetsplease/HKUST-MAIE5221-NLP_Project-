@@ -167,3 +167,109 @@ acceptance of RFT-06/07/08. Real Docker, Chrome, DeepSeek/HKGAI, and GitHub CI
 were not run for these local changes.
 
 [pr22-follow-up]: https://github.com/TwoboxesofChickenMcNuggetsplease/HKUST-MAIE5221-NLP_Project-/pull/22#issuecomment-7082777647
+
+## RFT-08 host readback handoff (2026-11-23)
+
+This follow-up is based on `B` at `7a10a97`. At PR #24 head `e1df252`,
+the Coder observer in `bridge.py` still records null note version/hash and the
+Reviewer in `review_pipeline.py` does not pass a note reader. The offline
+receipt below is not a claim-API run or an RFT-08 host pass.
+
+### Host wiring for A
+
+- Use `TeammateNotes` on a host-owned path outside all worker workspaces.
+  Authorize an edit against the current human membership and the source that
+  confirms the exact edit or withdrawal. Authorize a read against the current
+  admitted binding and its `(workspace_id, teammate_id)` scope, not a scope
+  selected by model text. Keep the database reads and callbacks outside write
+  transactions and on the appropriate owner thread.
+- **Coder:** After the host resolves the final note-free `WorkspaceProjection`
+  (including any rework inputs) and the actual turn validator, use:
+
+  ```python
+  prepared = project_confirmed_notes(
+      projection, notes=note_reader,
+      action_context_budget=action_context_budget(validator),
+  )
+  ```
+
+  Send `prepared.projection` to the Action without rebuilding it. Persist
+  `note_receipt_fields(turn.request_record, notes=prepared.notes,
+  included_notes=prepared.included_notes)` in that turn's `TurnReceipt`.
+  Both helpers are in `macp.workspace.note_projection`; the budget helper
+  is in `macp.workspace.turn_context`. Do not read the store again to build
+  the receipt. A read failure is not an empty note snapshot.
+- **Reviewer:** Pass a `NoteSnapshotReader` as `notes=` on
+  `WorkspaceTurnRunner`. Use the host's owner-thread proxy if the reader's
+  ACL callback accesses the workspace or runtime store. The runner already
+  shares the same projection and receipt helpers.
+
+The hash/version identify the full scoped snapshot; `included_notes` identifies
+only the entries in the attempted request. An empty list is an observed request
+with no note entries; `null` is no observed request or legacy evidence. A
+non-null snapshot hash alone does not prove that a note reached a request.
+
+### Reproduce B's offline readback
+
+From the repository root in the Python 3.11 test environment:
+
+```cmd
+python -m pytest -q -s tests/macp/integration/test_workspace_note_readback.py tests/macp/unit/test_teammate_notes.py
+```
+
+The integration test reopens the SQLite store, starts a fresh Coder session for
+the same stable teammate, and checks the actual `FakeProvider` prompt against
+the receipt. It also checks that a withdrawal changes the next projection but
+not the earlier receipt. The tests use synthetic identities and fake ACLs; no
+fixture tool is dispatched. Redacted output for the fresh session:
+
+```json
+{
+  "run_id": "run_00000000000040008000000000000014",
+  "notes_version": 1,
+  "notes_sha256": "f5bdbf31dacd341d54b37b4eb0acab31a4c918a95274c1204e58b0ab2be65058",
+  "included_notes": [{"note_id": "rft08_demo_note", "version": 1}]
+}
+```
+
+Windows/Python 3.11.15: the readback and note suite passed 13 tests. The
+expanded Week 3 regression selection (also correction, handoff and retry)
+passed 53 tests. The full offline suite passed 2,211 tests, with 17 skipped,
+47 deselected and four JUnit property warnings (563.04 seconds, exit 0).
+Raw local logs and JUnit results are in
+`.macp/week-03-member-b/rft08-host-readback-20261123/`. Ruff, English and
+distribution checks passed; the B baseline verifier checked 503 original
+files with the recorded sync and verified the unchanged frozen v1 files.
+No live provider or real Docker was used.
+
+A disposable replay of PR #24 with the B adapter copied in passed 19 tests
+(3 deselected) across the review pipeline, workspace control API, and note
+readback checks. A negative control used the actual claim/start service with
+fake model and tool boundaries. In `run_0a5866829b2948d19319285db737db03`, both
+the Coder and Reviewer recorded an observed request with `notes_version: null`,
+`notes_sha256: null`, and `included_notes: []`. This confirms the host wiring
+remains absent; the negative control is not note acceptance. See `pr24.log` and
+`pr24.xml` in the same local evidence directory.
+
+### D's host acceptance after A wires it
+
+1. Use A's authenticated control to confirm one short synthetic note for the
+   chosen stable teammate. Record the expected note ID/version and scoped
+   snapshot hash locally. Restart the host with the same note database, then
+   claim a new work item in the same workspace for the same teammate. Confirm
+   the admitted execution session is new and at least one model attempt was
+   observed.
+2. Compare the request's note envelope (inspect with the offline fake, without
+   retaining the body in shared evidence) with the corresponding persisted
+   `TurnReceipt`: `coder_receipts(work_item_id, attempt_id)` or
+   `review_turn_for(attempt_id)` in the PR #24 host store. Check the exact
+   version, hash, and included `(note_id, version)`; do not substitute the
+   current store version or a status-only receipt. Share the host `run_id`
+   and just the three note fields shown above.
+3. Check that another teammate cannot receive the note. After an authenticated
+   withdrawal, repeat with a new session for the original teammate: the new
+   snapshot changes and the withdrawn entry is absent, while the prior receipt
+   stays unchanged.
+
+The host command and host receipt remain pending until A connects the authorized
+note store. This follow-up does not change RFT-12 run modes, fixtures, or budgets.

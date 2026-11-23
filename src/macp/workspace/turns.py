@@ -27,7 +27,8 @@ from macp.workspace.corrections import (
     current_revision,
     project_turn_inputs,
 )
-from macp.workspace.notes import MAX_ACTIVE_NOTES, NoteReference, TeammateNotes
+from macp.workspace.note_projection import NoteSnapshotReader, note_receipt_fields
+from macp.workspace.notes import MAX_ACTIVE_NOTES, NoteReference
 from macp.workspace.review import (
     ReviewDecisionValidator,
     ReviewEvidence,
@@ -141,7 +142,7 @@ class WorkspaceTurnRunner:
         provider: FakeProvider,
         *,
         host: WorkspaceTurnHost,
-        notes: TeammateNotes | None = None,
+        notes: NoteSnapshotReader | None = None,
         review: ReviewEvidence | None = None,
         rework: RevisionPair | None = None,
         history: tuple[TurnReceipt, ...] = (),
@@ -352,16 +353,12 @@ class WorkspaceTurnRunner:
                 turn_index=turn_index,
                 input_revision=inputs.input_revision,
                 corrections=inputs.corrections if attempted else (),
-                notes_version=inputs.notes.version
-                if inputs.notes is not None
-                else None,
-                notes_sha256=inputs.notes.content_hash
-                if inputs.notes is not None
-                else None,
                 error_code=error_code,
                 model_request=requested,
                 retry=retry,
-                included_notes=inputs.included_notes if attempted else None,
+                **note_receipt_fields(
+                    requested, notes=inputs.notes, included_notes=inputs.included_notes
+                ),
             )
             self._remember(receipt)
         return WorkspaceTurn(inputs, receipt, decision)
