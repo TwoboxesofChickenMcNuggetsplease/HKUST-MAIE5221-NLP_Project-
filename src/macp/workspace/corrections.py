@@ -32,7 +32,7 @@ class ThreadInputs(ContractModel):
 
     revision: NonNegativeInt
     messages: tuple[ThreadMessageRef, ...] = Field(default=(), max_length=128)
-    corrections: tuple[ThreadMessageRef, ...] = Field(default=(), max_length=128)
+    corrections: tuple[ThreadMessageRef, ...] = Field(default=(), max_length=8)
     observation_ids: tuple[OperationId, ...] = Field(default=(), max_length=128)
 
 
@@ -225,7 +225,6 @@ def project_turn_inputs(
         if review is not None
         else inputs.observation_ids,
         objective_fields=objective_fields,
-        required_messages=frozenset(pending),
     )
     acknowledged = tuple(
         message for message in projection.messages if message.source in pending

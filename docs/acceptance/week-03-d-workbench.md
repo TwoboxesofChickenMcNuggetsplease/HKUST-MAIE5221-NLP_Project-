@@ -1,5 +1,27 @@
 # Week 3 workbench on A PR 24
 
+## Current D integration with A `c3660de`
+
+The Coder and Reviewer follow the [eight-correction window in A's API](week-03-member-a-api.md#deliver-exactly-what-was-checked).
+Once the first Coder acknowledged eight corrections, the host admitted the ninth.
+D's regression captured all seven replacement model calls. Each received the
+latest eight bodies in order (input revisions 3 through 10). Both roles recorded
+those eight hashes. The authorized thread retained the original nine bodies.
+The earlier nine-body prompt result below belongs to commit `17b88b5`.
+
+The export counts a legacy zero-attempt usage row as zero when a matching turn
+receipt survives. An outstanding PR 24 finding concerns older databases that
+lost the receipt before the host stopped. An ambiguous provider-error row can
+still count as one observed request. The D export uses A's implementation.
+
+Local verification passed 79 offline integration and unit cases, eight Docker
+cases, and six workbench cases (four Chrome scenarios and two rendering
+checks). The Docker selection included the eight-message prompt inspection and
+the equal-budget fixture checks. The Chrome scenarios covered clarification and
+resume, replacement of a Coder-Reviewer pair, and both human review decisions.
+JUnit reports are in `.macp/d-update-c3660de/` in the primary checkout.
+The `browser/` subdirectory holds the four screenshots and their JSON receipts.
+
 ## November 23 follow-up on B's note adapter
 
 The D integration at `0c29c91` contains A `e1df252`, B `bdafe63`,

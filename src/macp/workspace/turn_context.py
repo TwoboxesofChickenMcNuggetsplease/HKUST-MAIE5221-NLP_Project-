@@ -76,7 +76,6 @@ def project_turn_context(
     messages: tuple[ThreadMessageRef, ...],
     observation_ids: tuple[OperationId, ...],
     objective_fields: dict[str, object],
-    required_messages: frozenset[ThreadMessageRef] = frozenset(),
 ) -> WorkspaceProjection:
     """Authorize every reference, then apply the v1 byte cap to the complete view.
 
@@ -157,12 +156,7 @@ def project_turn_context(
     except Exception:  # noqa: BLE001 - keep host resolver details out of turn errors.
         raise TurnFailure("context_resolution_unavailable") from None
 
-    # Only optional history may fall outside the preview. A new worker can
-    # inherit more than eight corrections already observed by its predecessor.
-    selected = [
-        entry for index, entry in enumerate(resolved)
-        if index >= len(resolved) - 8 or entry[0] in required_messages
-    ]
+    selected = resolved[-8:]
     objective = encode_turn_data(
         {
             **objective_fields,

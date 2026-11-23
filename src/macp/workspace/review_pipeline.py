@@ -134,15 +134,20 @@ def _evidence(bridge, execution, receipt):
     pair = _pair(
         bridge, current.work_item_id, execution, receipt, (candidate.artifact_id,)
     )
-    # Assignment at the current revision is not evidence that a brand-new
-    # Reviewer has consumed any of the human messages since the original claim.
+    # A fresh Reviewer gets the same bounded correction window as the Coder.
+    # Older input may roll off only if it was already acknowledged on this item.
+    cursor = bridge.workspace.bounded_input_cursor(
+        current.work_item_id,
+        after_revision=execution.input_revision,
+        input_revision=current.input_revision,
+    )
     reader = pair.reviewer
     pair = pair.model_copy(
         update={
             "reviewer": reader.model_copy(
                 update={
                     "source": reader.source.model_copy(
-                        update={"input_revision": execution.input_revision}
+                        update={"input_revision": cursor}
                     )
                 }
             )
@@ -212,9 +217,9 @@ class _ReviewHost:
         member = ws.member(
             self.execution.workspace_id, ws.command(self.execution.command_id).actor_id
         )
-        if self.evidence.input_revision - after_revision > 128:
-            raise RuntimeBlocked("context_input_limit_exceeded")
-        corrections = ws.revision_inputs(member, self.execution.work_item_id, after_revision)
+        corrections = ws.revision_inputs(
+            member, self.execution.work_item_id, after_revision
+        )
         refs = []
         for revision, source in corrections:
             ref = ThreadMessageRef(
