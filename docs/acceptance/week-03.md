@@ -1,11 +1,16 @@
 # Week 3 Member D Report and Release Checklist
 
+The [November 23 workbench verification on A PR 24](week-03-d-workbench.md)
+records the real Docker review and rework paths, Chrome decisions against the
+authenticated status API and the outstanding single-agent comparison. The
+sections below preserve earlier checkpoints with their original baselines.
+
 The browser and CLI comparisons now cover a retained successful repair,
 deadline failure, cancellation and event backfill after reconnect. See the
 [browser evidence and replay instructions](workspace-view-handoff.md).
 The v1.3 single-agent versus fixed Coder-Reviewer pilot still has zero paired
-trials. B's Reviewer/rework and A's revision and human review commands remain
-dependencies for final acceptance.
+trials. The next comparison requires a single-agent host and both pilot
+fixtures under matching limits.
 
 The post-merge regression used A's merged source and the current B/C/D
 integration snapshot. It passed 2,067 default tests with 16 skips and 43

@@ -1,0 +1,158 @@
+# Week 3 workbench on A PR 24
+
+D integrated the task view with A's authenticated workspace at `e1df252`.
+The workbench, tests and workflow are in local integration commit `8446492`.
+The browser reads the task, status and permitted evidence from the same host as
+the CLI. Separate buttons submit a clarification, request a resume, or accept
+or reject the reviewed delivery. Human review pins the displayed item and input
+revisions, input hash, candidate and snapshot hashes, and both sets of check
+operation IDs. The status and export APIs supply the persisted decision receipt.
+
+## Run the page
+
+Use the development environment in the README, Chrome and a previously built
+Linux sandbox image. On the machine that owns a retained workspace, set
+`$state` to that workspace directory and use its original image and review mode.
+
+```powershell
+python -m macp.workspace.views --state $state --image $image --review-mode request_changes --port 8765
+```
+
+Open `http://127.0.0.1:8765/` and sign in with the member's local credential.
+Select **View evidence**. A reader with artifact access sees the reviewed
+candidate, the advisory model outcome and the independent root check.
+On eligible work, **Submit clarification** records an input revision.
+**Request resume** asks the host to resume under its current authority checks.
+Pending or unresolved cleanup is displayed on the selected task. After review,
+**Accept delivery** and **Reject delivery** submit separate human decisions.
+[A's API and eligibility rules](week-03-member-a-api.md)
+
+To create disposable acceptance state, choose a new path under an existing
+local trusted directory. The following commands use the checked-in fixture and
+a scripted model. The scripts retain a member token file in the local state.
+
+```powershell
+$image = (docker image inspect --format '{{.Id}}' macp-sandbox:week2).Trim()
+$state = Join-Path $env:TEMP ('d-workbench-' + [guid]::NewGuid().ToString('N'))
+python -m macp.workspace demo --provider fake --fixture inclusive-sum --review-mode request_changes --image $image --retain-state $state
+```
+
+## Observed fixture runs
+
+All three CLI runs used the same real Docker image
+`sha256:f72aa41caef0d837e98cd95092d8ab23bfcb0fa80bb7c414d2c7f1905d514449`.
+A read-only transaction matched each model request to a reservation on its
+original root ledger, each recorded tool to a completed operation, and the
+final Coder and root operations to the same candidate. Each run reached
+`succeeded` with human acceptance false. Token consumption and cost were
+unavailable for every request. All times are seconds.
+
+| CLI review mode | Work item and Run | Model / tool calls | Calls / tokens allowed | Model / tool time | Submission to root verification |
+| --- | --- | --- | --- | --- | ---: |
+| `off` | `workitem_9adcfa9adf3f4033945c0a518897de26`, `run_6de58f216372409ca1f16f6669837d97` | 6 / 4 | 6 / 8,192 | 0.333 / 3.227 | 6.654665 |
+| `accept` | `workitem_e8f572d440b54c22ba511aeb48facc31`, `run_00aec6eaf0c044a8b6678d82f8550045` | 7 / 4 | 7 / 65,536 | 0.476 / 5.235 | 9.641654 |
+| `request_changes` | `workitem_cddeaff396744931a978630b457dffab`, `run_94c3966215494a7ea0bd70ce25865c67` | 14 / 7 | 14 / 65,536 | 0.948 / 6.276 | 14.704702 |
+
+In the rework run both Coder attempts used six requests each and both
+Reviewers used one each. All four children belonged to the original root.
+The root performed the independent check with zero model requests.
+The final snapshot hash was
+`ad885a02d9bf58dfa6d3297e57e25effd54859af015a986044cad00e0e9d4543`.
+All three observed Reviewer receipts recorded input revision 1, an empty
+included-note list, and null note version and hash. These receipts do not
+establish a versioned note snapshot across both pilot arms.
+
+## Browser evidence
+
+The following decisions came from Playwright operating Chrome on fresh,
+disposable D workspaces. Before submitting each decision the test compared
+the visible hashes, Reviewer request and Coder/root operation references to
+the CLI status of the same Run. A second member could read the shared work
+item and had no private candidate hash or acceptance button. Reopening the
+workspace returned the same human decision receipt.
+
+| Run | Interaction | Persisted result |
+| --- | --- | --- |
+| `run_b8e8c1aa8d2046148f7352ca6cda4f4a` | Reject a directly reviewed candidate | Execution `succeeded`, delivery `in_review`, accepted false. Receipt `deliveryreview_c28c75c8175d4089af57702311d9ce68`. |
+| `run_cf633655139c46d88597bf9b1ab7b6bc` | Accept the candidate reviewed after one rework | Execution `succeeded`, delivery `done`, accepted true. Receipt `deliveryreview_96d2481e470744c9abd1e5e4a797413e`. |
+| `run_8886e92401d54570bb112b8f45de2d61` | Submit clarification and explicitly resume | Acknowledged revision changed from 0 to 2 on the same Run. |
+| `run_ae6ace9b99554c1c93ff297fe509c1d6` | Clarify after a durable Coder result, then explicitly resume | No target before resume. One fresh pair produced a target for input 2 on the same Run and deadline, with human acceptance false. Observed requests increased from 6 to 13 under the original cap of 14. |
+
+The initial Chrome suite passed nine cases and failed one incorrect assumption
+that revision 1 had already been acknowledged. The API returned 0. The page
+now offers a human-wait resume after a new clarification. The corrected case
+verified acknowledgement of revision 2 after the explicit resume.
+A later browser run completed the UI assertions but failed to delete the
+Windows test database after forcibly terminating its host. The browser helper
+now shuts down the real HTTP server and waits for its SQLite owner to close.
+An additional recovery test stops the fixture host between durable coding and
+review. The interrupted start leaves the reported request total unknown, even
+after a successful resume. The test verifies the observed counts separately.
+The final suite passed all 11 cases in 137.24 seconds, including seven
+Chrome scenarios and four rendering checks. On the retained Week 2 path
+both member views and the CLI matched all 22 recorded field comparisons.
+
+Local evidence lives under `.macp/pr24-d-evidence` in D's main checkout.
+`ledger-comparison.json` contains the per-attempt request and operation
+readbacks. The `workbench-final` directory contains the final JUnit,
+redacted captures and receipts. Earlier attempts are kept separately.
+The Linux workflow requires a non-empty screenshot and JSON receipt for
+each of the four new interactions. It has been configured locally.
+Reproduce the new Chrome cases from this branch with Playwright and Chrome:
+
+```powershell
+$env:MACP_WORKBENCH_E2E = '1'
+$env:MACP_SANDBOX_IMAGE = $image
+$env:MACP_BROWSER_EVIDENCE = (New-Item -ItemType Directory -Force .macp/week3-workbench).FullName
+python -m pytest -q -m 'not live' tests/macp/e2e/test_week3_workbench.py --junitxml="$env:MACP_BROWSER_EVIDENCE/junit.xml"
+```
+
+## Regression and freeze checks
+
+The integrated Docker suite passed 51 cases. Windows skipped one host symlink
+case, which passed inside the same pinned Linux image on a separate run with
+networking disabled. An earlier full selection passed 50, skipped one and
+timed out waiting for the cancellation test's in-container marker. The
+unchanged cancellation test passed alone and in the final full selection.
+The first offline run passed 2,279 cases and failed one packaging check when
+Git declined to inspect the independent worktree on this filesystem. The
+recheck used a process-local `safe.directory` for this exact checkout. It
+passed 2,280 tests with 17 skips and 54 deselections in 773.43 seconds across
+`tests/macp` and `tests/team_integration`. The final browser run also covers
+the opt-in fresh-pair case added after the offline selection was collected.
+Ruff passed, the upstream ledger matched 538 records, and the English check
+covered 701 text files.
+
+The README installation in a new Python 3.11.7 environment resolved the
+editable project to this checkout from an external working directory. With
+Python isolated mode, the installed demo reached `waiting_for_human` after
+one scripted model request and zero tool requests.
+
+Before D's changes, A's Week 3 verifier checked all 676 entry files and
+matched the 62 frozen v1 files in Git and on disk. After integration B's
+503-file verifier passed. A's author-specific check flagged three D-owned
+Week 2/3 files: the workbench, its browser test helper and D's Week 3 report.
+The A checker and its manifest retain their original hashes.
+
+## Release gate readback
+
+| Gate | Scope of the evidence on this integration |
+| --- | --- |
+| RFT-01 | The historical Week 1 freeze is covered by the baseline checks above. The three D-owned Week 2/3 paths are explicit integration changes. |
+| RFT-02 through RFT-05 | The existing identity, shared-thread and atomic-claim gates retain their [Week 2 evidence](week-02-d-verification.md). Both rendered roles also passed the 22 field checks on D's own retained Docker Run. |
+| RFT-06 | Direct review and one bounded rework executed with real Docker checks, distinct stage identities and one root ledger per Run. The browser and CLI agreed on the final candidate. |
+| RFT-07 | Chrome submitted a revisioned clarification and resumed the same Run. Candidate-bound acceptance and rejection each produced their own durable receipt. A's [supersession evidence](week-03-member-a-review.md) covers refusal of an obsolete candidate. |
+| RFT-08 | B's [confirmed-note tests](week-03-member-b.md) cover reopening, isolation and withdrawal. D's integrated review runs exercised empty included-note lists. End-to-end consumption of a non-empty, versioned note in this fixture remains unverified. |
+| RFT-09 | A's [recovery evidence](week-03-member-a.md) and the integrated offline selection exercise process exits and racing receipt consumers. The browser also read each human decision again after reopening the same workspace. |
+| RFT-10 | The public running-container cancellation case passed. The suite checks acknowledged cleanup and a fenced queued Reviewer. Windows host filesystem coverage is reported separately above. |
+| RFT-11 | Real Chrome sessions and CLI confirmed the shared thread/board, private evidence, current target and persisted human decisions. Read-only replay matched 22 fields. |
+| RFT-12 | Zero matched pairs. Reviewed fixture receipts and measurements are available; the single-agent entry point and second fixture are outstanding. |
+
+## Remaining comparative pilot
+
+PR 24 supplies the fixed Coder-Reviewer path for `inclusive-sum`. Its
+`off` mode still admits both a root and a Coder. The CLI accepts only
+`inclusive-sum`. RFT-12 therefore has zero matched pairs. A's remaining
+handoff is a single-agent entry point and `display-name` support for both
+arms with the same configurable root limits and checks. Live model trials
+remain deferred. [Pilot input contract](pipeline-report-contract.md)
