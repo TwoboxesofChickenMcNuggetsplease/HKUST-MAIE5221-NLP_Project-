@@ -9,6 +9,7 @@ import pytest
 from test_fixture_host import BoundaryDouble
 
 from macp.evaluation.pilot import PilotConfig, PilotTrial
+from macp.evaluation.pipeline import EMPTY_NOTES_HASH
 from macp.runtime.evidence import CheckOrigin
 from macp.workspace.fixture_host import (
     PILOT_BUDGET,
@@ -19,6 +20,7 @@ from macp.workspace.pilot_capture import capture
 from macp.workspace.pilot_evidence import (
     _config,
     _usage_complete,
+    assemble_matrix,
     assemble_report,
     export_trial,
     freeze_conditions,
@@ -122,3 +124,35 @@ def test_rework_keeps_both_reviewed_snapshots_and_the_actual_input_of_round_one(
         assert actual["snapshot"]["content_hash"] == first["candidate_snapshot"]["content_hash"]
         assert last_review["report"]["evidence"]["snapshot"] == second["candidate_snapshot"]
         assert second["candidate_snapshot"]["content_hash"] != first["candidate_snapshot"]["content_hash"]
+
+
+def test_complete_host_matrix_keeps_failed_cells_and_refuses_partial_pairs(tmp_path, week02_no_network):
+    directories = []
+    for fixture in ("inclusive-sum", "display-name"):
+        for mode in ("single", "coder_reviewer"):
+            state = tmp_path / f"{fixture}-{mode}"
+            state.mkdir()
+            # Deliberate failed checks keep every synthetic run terminal and exportable.
+            with _FixtureWorkspaceService(
+                state / "db", state / "scratch", BoundaryDouble(code=1),
+                CheckOrigin(backend="test_double"), fixture_id=fixture, pilot_mode=mode,
+            ) as host:
+                member = host.setup.members[0]
+                item, _ = _start(host, host.setup.tokens[member.user_id])
+                directories.append(export_trial(host, member, item, state / "pilot"))
+    # An honest complete pair can be used on its own, but is not the requested matrix.
+    assert len(assemble_report(directories[:2]).trials) == 2
+    with pytest.raises(ValueError, match="four-cell"):
+        assemble_matrix(directories[:2])
+    matrix = assemble_matrix(directories)
+    assert len({t.run.run_id for t in matrix.trials}) == 4
+    assert all(t.outcome != "accepted" for t in matrix.trials)
+    assert {t.config_hash for t in matrix.trials} == {matrix.config.fingerprint()}
+    assert matrix.config.pipeline.notes_hash == EMPTY_NOTES_HASH
+    for folder in directories:
+        raw = json.loads((folder / "raw.json").read_bytes())
+        assert all(turn["included_notes"] == [] for turn in raw["turns"])
+        if raw["mode"] == "single":
+            (session,), (task,) = raw["sessions"], raw["tasks"]
+            assert session["profile_id"] == "coder_v1" and session["parent_agent_id"] is None
+            assert task["task_id"] == raw["run"]["root_task_id"] and task["parent_task_id"] is None

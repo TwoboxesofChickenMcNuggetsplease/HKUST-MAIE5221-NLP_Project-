@@ -681,6 +681,7 @@ class RuntimeController:
         authorize: Callable[[], bool],
         provider: FakeProvider | None = None,
         observe: Callable[[WorkerTurn, bool], None] | None = None,
+        project_request: Callable[[WorkspaceProjection, DecisionValidator], WorkspaceProjection] | None = None,
         superseded: Callable[[], bool] = lambda: False,
         correction_serial: int | None = None,
         known_resume: bool = False,
@@ -732,8 +733,6 @@ class RuntimeController:
             raise RuntimeBlocked("fake_transcript_already_pinned")
         if worker is None and response is None and provider is None:
             raise RuntimeBlocked("fake_transcript_required")
-        identity = self.reserve_turn(receipt, index, correction_serial=correction_serial, observed_requests=observed_requests)
-        actual_projection = projection
         calls: Queue[tuple[Callable[[], bool], Future]] = Queue()
 
         def on_owner(action: Callable[[], bool]) -> bool:
@@ -804,6 +803,17 @@ class RuntimeController:
                 ),
                 visible_reference_ids=refs,
             )
+        else:
+            validator = self._validators[binding.session.session_id]
+            validator.context = replace(validator.context, known_reference_ids=refs)
+            validator.visible_reference_ids = refs
+        # Host-only projection at the actual request boundary, with this turn's
+        # exact advertised schemas/refs. A failed projection spends no model slot.
+        if project_request is not None:
+            projection = project_request(projection, validator)
+        actual_projection = projection
+        identity = self.reserve_turn(receipt, index, correction_serial=correction_serial, observed_requests=observed_requests)
+        if worker is None:
             responses = (
                 [response] if isinstance(response, (str, Exception)) else response
             )
@@ -817,9 +827,6 @@ class RuntimeController:
             # The worker's original assignment stays immutable; live authorization
             # above checks current durable revisions, leases, grants and limits.
             projection = projection.model_copy(update={"binding": worker.binding})
-            validator = self._validators[binding.session.session_id]
-            validator.context = replace(validator.context, known_reference_ids=refs)
-            validator.visible_reference_ids = refs
         self._model_active = True
         self._model_run_id = receipt.run_id
         self.max_observed_model_concurrency = max(

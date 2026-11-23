@@ -18,19 +18,23 @@ from dataclasses import replace
 from http import HTTPStatus
 from pathlib import Path
 
-from macp.contracts.domain import AclEntry, ArtifactRef, BudgetRequest, derive_operation_id
+from macp.contracts.domain import (
+    AclEntry,
+    ArtifactRef,
+    BudgetRequest,
+    derive_operation_id,
+)
 from macp.runtime.coder_proposals import CoderProposalHooks, read_patch
 from macp.runtime.dispatch import ToolDispatchBlocked, ToolRuntimeConfig
 from macp.runtime.evidence import CandidateEvidence, CheckOrigin, EvidenceRuntimeConfig
 from macp.runtime.fixture_catalog import fixture_spec, scripted_fixture
-from macp.runtime.fixture_port import FIXTURE_ARGUMENT_MODELS as FIXTURE_ARGUMENT_MODELS
+from macp.runtime.fixture_vault import VaultPlan, VaultScope
 from macp.runtime.pilot_fixture_patch import prepare_fixture_patch
 from macp.runtime.pilot_fixture_port import (
     FixtureExecutorPort,
     fixture_argument_models,
     fixture_request_allowed,
 )
-from macp.runtime.fixture_vault import VaultPlan, VaultScope
 from macp.runtime.pilot_fixture_vault import FixtureVault
 from macp.runtime.publication import ExportEvidence, ExportRuntimeConfig
 from macp.sandbox.docker import DockerAvailability
@@ -39,6 +43,7 @@ from macp.workspace.models import ClaimWorkItem, SubmitWorkItem
 from macp.workspace.service import MAX_REQUEST_BYTES, APIError, WorkspaceService
 
 FIXTURE_ID = "inclusive-sum"
+FIXTURE_ARGUMENT_MODELS = fixture_argument_models(FIXTURE_ID)  # Original single-fixture API.
 FIXTURE_OBJECTIVE = "Repair inclusive_sum so that it includes every input number."
 FIXTURE_CRITERIA = ("Provide captured checks for the requested repair.",)
 DEFAULT_IMAGE = "macp-sandbox:week2"
@@ -300,6 +305,7 @@ class _FixtureWorkspaceService(WorkspaceService):
         )
         super().__init__(
             database,
+            frozen_empty_notes=pilot_mode is not None,
             workflow=(_workflow(version) if fixture_id == FIXTURE_ID and pilot_mode is None
                       else _workflow(version, fixture_id, pilot_mode)),
             tools=ToolRuntimeConfig(
@@ -674,12 +680,30 @@ class _FixtureWorkspaceService(WorkspaceService):
             reviewed_base_sha256=self.vault.reviewed_base_sha256(VaultScope.from_binding(binding), candidate.base_snapshot),
         )
         graph = self.bridge.controller.load(self.bridge.controller._receipt_for(binding))
-        return self._review_acl(graph, patch)
+        return self._review_acl(binding.source.work_item_id, graph, patch, decision.args.text)
 
-    @staticmethod
-    def _review_acl(graph, patch):
+    def _can_share_patch(self, work_item_id, graph, text):
+        from macp.workspace.host_notes import attempt_has_private_notes
+
+        if not attempt_has_private_notes(self.workspace, work_item_id, graph.attempt.attempt_id):
+            return True
+        # A vault-valid diff can still encode a Coder's private inputs in code or a
+        # comment. Only the authenticated, public fixture bytes for *this* round
+        # may cross identities. Never compare with, redact, or reveal a note body.
+        script = scripted_fixture(self.fixture_id)
+        if graph.round_index == 0:
+            expected = script.turns[3]["args"]["text"]
+        elif graph.round_index == 1:
+            expected = script.reviewed_rework_patch if self.pilot_mode else script.rework_patch
+        else:
+            return False
+        return isinstance(text, str) and text.encode("utf-8") == expected.encode("utf-8")
+
+    def _review_acl(self, work_item_id, graph, patch, text):
         if graph.reviewer_agent_id is None:
             return patch
+        if not self._can_share_patch(work_item_id, graph, text):
+            raise ValueError("private_coder_patch_not_shareable")
         return patch.model_copy(update={"acl": (*patch.acl,
             AclEntry(principal_id=graph.reviewer_agent_id, rights=("read",)))})
 
@@ -697,7 +721,7 @@ class _FixtureWorkspaceService(WorkspaceService):
             base_files=base, candidate_files=files, source_artifact=source, fixture_id=self.fixture_id,
             reviewed_base_sha256=self.vault.reviewed_base_sha256(VaultScope.from_binding(binding), candidate.base_snapshot),
         )
-        return patch == self._review_acl(graph, expected) and candidate.artifact_refs == (
+        return patch == self._review_acl(binding.source.work_item_id, graph, expected, proposal.args.text) and candidate.artifact_refs == (
             ArtifactRef(artifact_id=patch.artifact_id, content_hash=patch.content_hash),
         )
 

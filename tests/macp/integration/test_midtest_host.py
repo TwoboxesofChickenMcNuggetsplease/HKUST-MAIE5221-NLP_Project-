@@ -78,17 +78,34 @@ def serving(state):
         process.stderr.close()
 
 
-def test_cli_questions_membership_and_artifact_survive_actual_process_restart(tmp_path, capsys):
+def test_cli_questions_membership_and_artifact_survive_actual_process_restart(
+    tmp_path, capsys, record_property
+):
     state = tmp_path / "midtest"
 
     def cli(url, cmd, *args, user="owner", status=0):
-        assert main([cmd, "--url", url, "--state", str(state), "--user", user, *args]) == status
+        assert (
+            main([cmd, "--url", url, "--state", str(state), "--user", user, *args])
+            == status
+        )
         reply = json.loads(capsys.readouterr().out)
         return reply["error"] if status else reply["data"]
 
     with serving(state) as url:
-        created = cli(url, "create-group", "--name", "Software", "--invite", "member", "--key", "group-one")
-        assert tuple(created["roles"]) == ROLES and len(set(created["roles"].values())) == 4
+        created = cli(
+            url,
+            "create-group",
+            "--name",
+            "Software",
+            "--invite",
+            "member",
+            "--key",
+            "group-one",
+        )
+        assert (
+            tuple(created["roles"]) == ROLES
+            and len(set(created["roles"].values())) == 4
+        )
         group = created["group_id"]
         assert (
             cli(
@@ -106,7 +123,16 @@ def test_cli_questions_membership_and_artifact_survive_actual_process_restart(tm
             )
             == "first_question_requires_lead"
         )
-        args = ("--group", group, "--role", "lead", "--text", "Specify the release checks.", "--key", "q1")
+        args = (
+            "--group",
+            group,
+            "--role",
+            "lead",
+            "--text",
+            "Specify the release checks.",
+            "--key",
+            "q1",
+        )
         first = cli(url, "ask", *args)
         assert cli(url, "ask", *args) == first
         assert first["provider"] == first["reply"]["provider"] == "fake"
@@ -114,11 +140,24 @@ def test_cli_questions_membership_and_artifact_survive_actual_process_restart(tm
         assert first["reply"]["author_id"] == created["roles"]["lead"]
         assert first["reply"]["reply_to"] == first["input"]["message_id"]
         aid = first["artifacts"][0]["artifact_id"]
-        assert cli(url, "history", "--group", group, user="outsider", status=1) == "group_scope_denied"
         assert (
-            cli(url, "artifact", "--group", group, "--artifact-id", aid, user="outsider", status=1)
+            cli(url, "history", "--group", group, user="outsider", status=1)
             == "group_scope_denied"
         )
+        assert (
+            cli(
+                url,
+                "artifact",
+                "--group",
+                group,
+                "--artifact-id",
+                aid,
+                user="outsider",
+                status=1,
+            )
+            == "group_scope_denied"
+        )
+
         assert (
             cli(
                 url,
@@ -167,7 +206,10 @@ def test_cli_questions_membership_and_artifact_survive_actual_process_restart(tm
                 },
             )
             denied = conn.getresponse()
-            assert denied.status == 403 and json.loads(denied.read())["error"] == "csrf_header_required"
+            assert (
+                denied.status == 403
+                and json.loads(denied.read())["error"] == "csrf_header_required"
+            )
         finally:
             conn.close()
 
@@ -204,7 +246,8 @@ def test_cli_questions_membership_and_artifact_survive_actual_process_restart(tm
             user="member",
         )
         assert (
-            second["input"]["question_number"] == 2 and second["reply"]["role_id"] == created["roles"]["qa"]
+            second["input"]["question_number"] == 2
+            and second["reply"]["role_id"] == created["roles"]["qa"]
         )
         history = cli(url, "history", "--group", group, user="member")["messages"]
         assert [m["sequence"] for m in history] == [1, 2, 3, 4, 5, 6]
@@ -221,18 +264,56 @@ def test_cli_questions_membership_and_artifact_survive_actual_process_restart(tm
             and history[1]["artifacts"] == first["artifacts"]
         )
         assert (
-            cli(url, "history", "--group", group, "--after", "2", "--limit", "2")["messages"] == history[2:4]
+            cli(url, "history", "--group", group, "--after", "2", "--limit", "2")[
+                "messages"
+            ]
+            == history[2:4]
         )
-        artifact = cli(url, "artifact", "--group", group, "--artifact-id", aid, user="member")
+        artifact = cli(
+            url, "artifact", "--group", group, "--artifact-id", aid, user="member"
+        )
         assert (
             artifact["message_id"] == first["reply"]["message_id"]
             and artifact["text"] == "Specify the release checks."
         )
-        assert artifact["sha256"] == hashlib.sha256(artifact["text"].encode()).hexdigest()
+        assert (
+            artifact["sha256"] == hashlib.sha256(artifact["text"].encode()).hexdigest()
+        )
         assert artifact["hkgai"] == "not_run" and artifact["provider"] == "fake"
         assert (
-            cli(url, "artifact", "--group", group, "--artifact-id", aid, user="outsider", status=1)
+            cli(
+                url,
+                "artifact",
+                "--group",
+                group,
+                "--artifact-id",
+                aid,
+                user="outsider",
+                status=1,
+            )
             == "group_scope_denied"
+        )
+        # D can retain this post-restart receipt without the operator's state,
+        # credentials, conversation bodies, or artifact content.
+        record_property(
+            "midtest_receipt",
+            json.dumps(
+                {
+                    "provider": first["provider"],
+                    "hkgai": first["reply"]["hkgai"],
+                    "group_id": group,
+                    "roles": created["roles"],
+                    "question_one": first["input"]["question_id"],
+                    "lead_reply": history[1]["message_id"],
+                    "followup_reply_to": follow["input"]["reply_to"],
+                    "question_two_role": second["reply"]["role"],
+                    "reopened_sequences": [m["sequence"] for m in history],
+                    "member_readback": True,
+                    "artifact_sha256": artifact["sha256"],
+                    "outsider_error": "group_scope_denied",
+                },
+                separators=(",", ":"),
+            ),
         )
 
 
@@ -260,14 +341,20 @@ def api(host):
     return call
 
 
-def test_adapter_only_receives_authorized_scoped_ordered_input(tmp_path, week02_no_network):
+def test_adapter_only_receives_authorized_scoped_ordered_input(
+    tmp_path, week02_no_network
+):
     spy = RecordingAdapter()
     with MidTestHost(tmp_path / "midtest", adapter=spy) as host:
         call = api(host)
         one = call(
-            "owner", "groups", body={"name": "First", "members": ["member"], "idempotency_key": "first"}
+            "owner",
+            "groups",
+            body={"name": "First", "members": ["member"], "idempotency_key": "first"},
         )
-        two = call("outsider", "groups", body={"name": "Private", "idempotency_key": "private"})
+        two = call(
+            "outsider", "groups", body={"name": "Private", "idempotency_key": "private"}
+        )
         q = {
             "group_id": one["group_id"],
             "role": "lead",
@@ -275,7 +362,9 @@ def test_adapter_only_receives_authorized_scoped_ordered_input(tmp_path, week02_
             "idempotency_key": "q1",
         }
         private = call(
-            "outsider", "questions", body={**q, "group_id": two["group_id"], "text": "Other group only"}
+            "outsider",
+            "questions",
+            body={**q, "group_id": two["group_id"], "text": "Other group only"},
         )
         for user, payload, status in (
             ("unknown", q, 401),
@@ -290,7 +379,11 @@ def test_adapter_only_receives_authorized_scoped_ordered_input(tmp_path, week02_
         first = call("owner", "questions", body=q)
         assert first["provider"] == "injected" and first["hkgai"] == "not_verified"
         with pytest.raises(APIError) as changed:
-            call("owner", "questions", body={**q, "text": "A different question with the same key"})
+            call(
+                "owner",
+                "questions",
+                body={**q, "text": "A different question with the same key"},
+            )
         assert changed.value.status == 409
         answer = {
             "group_id": one["group_id"],
@@ -312,12 +405,18 @@ def test_adapter_only_receives_authorized_scoped_ordered_input(tmp_path, week02_
         call(
             "member",
             "answers",
-            body={**answer, "reply_to": first["reply"]["message_id"], "text": "Safe criterion"},
+            body={
+                **answer,
+                "reply_to": first["reply"]["message_id"],
+                "text": "Safe criterion",
+            },
         )
         assert len(spy.calls) == 3
         turn = spy.calls[-1]
         assert turn.group_id == one["group_id"] and turn.role_id == one["roles"]["lead"]
-        assert [m.sequence for m in turn.history] == [1, 2, 3] and turn.history[-1] == turn.message
+        assert [m.sequence for m in turn.history] == [1, 2, 3] and turn.history[
+            -1
+        ] == turn.message
         assert not any(
             t in turn.model_dump_json()
             for t in (
@@ -336,17 +435,29 @@ def test_reply_to_old_clarification_pins_original_question_and_target_in_bounded
     spy = RecordingAdapter()
     with MidTestHost(tmp_path / "midtest", adapter=spy) as host:
         call = api(host)
-        group = call("owner", "groups", body={"name": "Stable", "idempotency_key": "g"})["group_id"]
+        group = call(
+            "owner", "groups", body={"name": "Stable", "idempotency_key": "g"}
+        )["group_id"]
         initial = call(
             "owner",
             "questions",
-            body={"group_id": group, "role": "lead", "text": "Original question", "idempotency_key": "q1"},
+            body={
+                "group_id": group,
+                "role": "lead",
+                "text": "Original question",
+                "idempotency_key": "q1",
+            },
         )
         for i in range(2, 14):
             call(
                 "owner",
                 "questions",
-                body={"group_id": group, "role": "dev", "text": f"Question {i}", "idempotency_key": f"q{i}"},
+                body={
+                    "group_id": group,
+                    "role": "dev",
+                    "text": f"Question {i}",
+                    "idempotency_key": f"q{i}",
+                },
             )
         call(
             "owner",
@@ -367,7 +478,9 @@ def test_reply_to_old_clarification_pins_original_question_and_target_in_bounded
         ]
 
 
-def test_unobserved_adapter_reply_survives_reopen_without_a_second_dispatch(tmp_path, week02_no_network):
+def test_unobserved_adapter_reply_survives_reopen_without_a_second_dispatch(
+    tmp_path, week02_no_network
+):
     class Uncertain(RecordingAdapter):
         def reply(self, turn):
             self.calls.append(turn)
@@ -376,8 +489,15 @@ def test_unobserved_adapter_reply_survives_reopen_without_a_second_dispatch(tmp_
     state, adapter = tmp_path / "midtest", Uncertain()
     with MidTestHost(state, adapter=adapter) as host:
         call = api(host)
-        group = call("owner", "groups", body={"name": "Software", "idempotency_key": "g"})["group_id"]
-        cmd = {"group_id": group, "role": "lead", "text": "Question", "idempotency_key": "once"}
+        group = call(
+            "owner", "groups", body={"name": "Software", "idempotency_key": "g"}
+        )["group_id"]
+        cmd = {
+            "group_id": group,
+            "role": "lead",
+            "text": "Question",
+            "idempotency_key": "once",
+        }
         with pytest.raises(APIError) as failed:
             call("owner", "questions", body=cmd)
         assert failed.value.status == 503
@@ -388,4 +508,6 @@ def test_unobserved_adapter_reply_survives_reopen_without_a_second_dispatch(tmp_
                 call("owner", "questions", body=new)
             assert blocked.value.status == 409
         assert len(adapter.calls) == 1
-        assert [m["kind"] for m in call("owner", "history", group_id=group)["messages"]] == ["question"]
+        assert [
+            m["kind"] for m in call("owner", "history", group_id=group)["messages"]
+        ] == ["question"]

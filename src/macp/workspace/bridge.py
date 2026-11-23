@@ -27,7 +27,7 @@ from macp.workspace.context_adapter import (
     WorkspaceProjection,
     project_workspace_context,
 )
-from macp.workspace.corrections import ThreadInputs, project_turn_inputs
+from macp.workspace.corrections import ThreadInputs, _project_notes, project_turn_inputs
 from macp.workspace.driver import (
     CoderStepContext,
     CoderWorkflowConfig,
@@ -43,6 +43,7 @@ from macp.workspace.teammates import (
     TeammateProfile,
     WorkspaceAssignment,
 )
+from macp.workspace.turn_context import action_context_budget
 from macp.workspace.turns import TurnReceipt
 
 
@@ -86,6 +87,7 @@ class WorkspaceBridge:
         ):
             raise ValueError("A configured workflow requires its declared injected tools and policies.")
         self.workflow = workflow
+        self.note_host = None  # Set only by a normal authenticated workspace; frozen pilots leave it unset.
         self.root_final_records = None  # Optional trusted, read-only owner receipt resolver.
         self.controller = RuntimeController(
             runtime, tools=tools, evidence=evidence, exports=exports, proposals=proposals
@@ -503,6 +505,21 @@ class WorkspaceBridge:
         def authorized():
             return self._workspace_authorized(execution, receipt, input_revision=revision)
 
+        snapshot = None
+        sent_notes = ()
+
+        def project_request(current, validator):
+            nonlocal snapshot, sent_notes
+            snapshot = self.note_host.snapshot_for_turn(
+                current.binding,
+                authorize=lambda b: b == binding and authorized()
+                and self.controller.authorized(receipt, runnable=True),
+            )
+            context, sent_notes = _project_notes(
+                current.context, snapshot, action_context_budget(validator)
+            )
+            return current.model_copy(update={"context": context})
+
         def superseded():
             item = self.workspace.work_item(work_item_id)
             return item.input_revision > revision and self._workspace_authorized(
@@ -521,9 +538,10 @@ class WorkspaceBridge:
             self.workspace.remember_coder_receipt(
                 work_item_id, TurnReceipt(
                     identity=turn.identity, turn_index=len(history), input_revision=revision,
-                    corrections=messages, notes_version=None, notes_sha256=None,
+                    corrections=messages, notes_version=snapshot.version if snapshot else None,
+                    notes_sha256=snapshot.content_hash if snapshot else None,
                     error_code=turn.error_code, model_request=record, retry=None,
-                    included_notes=() if observed else None,
+                    included_notes=sent_notes if observed else None,
                 ), effect_turn=turn.turn_index, superseded=stale and observed, answer_by=due,
                 decision_sha256=canonical_arguments_hash(
                     decision.args if decision.kind == "call_tool" else decision
@@ -544,6 +562,7 @@ class WorkspaceBridge:
                 projection,
                 response,
                 authorize=authorized, observe=observe, superseded=superseded, provider=provider,
+                project_request=project_request if self.note_host is not None else None,
                 known_resume=known_resume, correction_serial=correction_serial, observed_requests=len(history),
             )
             if (
@@ -1359,4 +1378,20 @@ class _ContextHost:
     def resolve_observation(self, binding, operation_id):
         if not self.authorize_context(binding):
             return None
-        return self.observations.get(operation_id)
+        observed = self.observations.get(operation_id)
+        if observed is None:
+            return None
+        from macp.workspace.host_notes import attempt_has_private_notes
+
+        op = self.bridge.runtime.get_operation(operation_id)
+        if attempt_has_private_notes(
+            self.bridge.workspace, binding.source.work_item_id, binding.attempt.attempt_id,
+            through_effect=op.identity.turn_index if op is not None else None,
+        ):
+            # A tool may echo earlier private model input. A withdrawal/edit
+            # applies to the whole next prompt, including derived observations.
+            return observed.model_copy(update={
+                "safe_summary": "Tool observation recorded; private details are not shared.",
+                "error_code": None, "stdout": None, "stderr": None, "artifact_ids": (),
+            })
+        return observed

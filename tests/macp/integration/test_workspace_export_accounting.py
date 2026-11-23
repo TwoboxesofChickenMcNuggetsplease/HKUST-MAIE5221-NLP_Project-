@@ -1,5 +1,6 @@
 """Workspace reports use durable request evidence across start recovery."""
 
+import json
 import sqlite3
 from contextlib import closing
 from datetime import UTC, datetime, timedelta
@@ -16,6 +17,21 @@ from tests.macp.integration import test_workspace_service as api
 
 def _report(host, token, work_item_id):
     return host.request(token, "GET", f"/v1/export?work_item_id={work_item_id}")["data"]
+
+
+def _evidence(record_property, case, metrics):
+    # Safe to transfer: the actual exported values, never a prompt, token, or database.
+    record_property(
+        "legacy_request_count",
+        json.dumps(
+            {
+                "case": case,
+                "observed_model_requests": metrics["observed_model_requests"],
+                "reported_model_requests": metrics["reported_model_requests"],
+            },
+            separators=(",", ":"),
+        ),
+    )
 
 
 def _record_legacy_usage(host, record):
@@ -42,7 +58,9 @@ def _record_legacy_usage(host, record):
         )
 
 
-def test_export_counts_durable_requests_by_run_after_restart(tmp_path, monkeypatch):
+def test_export_counts_durable_requests_by_run_after_restart(
+    tmp_path, monkeypatch, record_property
+):
     database = tmp_path / "model-accounting.sqlite3"
     with WorkspaceService(database) as host:
         item, _, admission = api.claim_item(host)
@@ -124,6 +142,10 @@ def test_export_counts_durable_requests_by_run_after_restart(tmp_path, monkeypat
         assert completed["metrics"]["observed_model_requests"] == 1
         assert completed["metrics"]["reported_model_requests"] == 1
         assert _report(host, peer, item_id)["metrics"] is None
+        _evidence(
+            record_property, "successful_usage_no_turn_receipt", recovered["metrics"]
+        )
+        _evidence(record_property, "usage_and_receipts_one_send", completed["metrics"])
 
 
 def test_export_does_not_count_a_turn_that_failed_before_dispatch(
@@ -149,7 +171,7 @@ def test_export_does_not_count_a_turn_that_failed_before_dispatch(
 
 @pytest.mark.parametrize("attempts", [0, 1], ids=["before-send", "after-send"])
 def test_export_distinguishes_legacy_zero_attempt_usage_after_restart(
-    tmp_path, monkeypatch, attempts
+    tmp_path, monkeypatch, attempts, record_property
 ):
     generate = FakeProvider.async_generate
 
@@ -186,6 +208,9 @@ def test_export_distinguishes_legacy_zero_attempt_usage_after_restart(
         metrics = _report(host, owner, item_id)["metrics"]
         assert metrics["observed_model_requests"] == attempts
         assert metrics["reported_model_requests"] is None
+        _evidence(
+            record_property, f"legacy_error_with_{attempts}_attempt_receipt", metrics
+        )
         with closing(sqlite3.connect(database)) as db:
             assert db.execute(
                 "SELECT request_id, request_attempt_index, "
@@ -197,7 +222,7 @@ def test_export_distinguishes_legacy_zero_attempt_usage_after_restart(
 
 @pytest.mark.parametrize("attempts", [0, 1], ids=["before-send", "after-send"])
 def test_interruption_before_any_turn_receipt_cannot_disambiguate_legacy_errors(
-    tmp_path, monkeypatch, attempts
+    tmp_path, monkeypatch, attempts, record_property
 ):
     database = tmp_path / "ambiguous.sqlite3"
     generate = FakeProvider.async_generate
@@ -262,13 +287,18 @@ def test_interruption_before_any_turn_receipt_cannot_disambiguate_legacy_errors(
         assert report["metrics"]["observed_model_requests"] is None
         assert report["metrics"]["reported_model_requests"] is None
         assert "- observed_model_requests: `unknown`" in report["markdown"]
+        _evidence(
+            record_property,
+            f"legacy_error_no_receipt_actual_sends_{attempts}",
+            report["metrics"],
+        )
 
 
 @pytest.mark.parametrize(
     "measured", [False, True], ids=["ambiguous-last-send", "measured-last-send"]
 )
 def test_mixed_run_counts_only_when_every_request_is_resolved(
-    tmp_path, week02_no_network, monkeypatch, measured
+    tmp_path, week02_no_network, monkeypatch, measured, record_property
 ):
     from test_fixture_host import BoundaryDouble, submit
 
@@ -348,6 +378,11 @@ def test_mixed_run_counts_only_when_every_request_is_resolved(
         assert report["metrics"]["observed_model_requests"] == (7 if measured else None)
         assert report["metrics"]["reported_model_requests"] is None
         assert len(sandbox.calls) == 1
+        _evidence(
+            record_property,
+            f"six_confirmed_plus_{'measured' if measured else 'ambiguous'}",
+            report["metrics"],
+        )
 
 
 @pytest.mark.parametrize(

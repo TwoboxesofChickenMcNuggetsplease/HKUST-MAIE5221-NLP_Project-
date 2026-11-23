@@ -138,6 +138,9 @@ def freeze_conditions(origin: CheckOrigin) -> FrozenConditions:
                     "runtime/engine.py",
                     "runtime/review_stages.py",
                     "workspace/turn_context.py",
+                    "workspace/service.py",
+                    "workspace/store.py",
+                    "workspace/host_notes.py",
                     "workspace/single_root.py",
                     "workspace/bridge.py",
                     "workspace/review_pipeline.py",
@@ -644,15 +647,36 @@ def assemble_report(run_dirs: Sequence[Path]) -> PilotReport:
     return PilotReport(config=config, trials=tuple(trials))
 
 
+def assemble_matrix(run_dirs: Sequence[Path]) -> PilotReport:
+    """Require both frozen fixture pairs in one repetition, including real failures."""
+    report = assemble_report(run_dirs)
+    expected = {(fixture, mode) for fixture in FIXTURE_IDS for mode in ("single", "coder_reviewer")}
+    if (
+        report.config.pipeline is None
+        or len(report.trials) != len(expected)
+        or {(t.fixture_id, t.mode) for t in report.trials} != expected
+        or len({t.repetition for t in report.trials}) != 1
+    ):
+        raise ValueError("Expected both fixture/mode pairs from one four-cell repetition.")
+    return report
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--matrix", action="store_true", help="Require the complete two-fixture, two-mode repetition.")
+    parser.add_argument("--output", type=Path, help="Write UTF-8 JSON to a new file (default: stdout).")
     parser.add_argument("run_dirs", type=Path, nargs="+")
     args = parser.parse_args()
     try:
-        report = assemble_report(args.run_dirs)
+        report = (assemble_matrix if args.matrix else assemble_report)(args.run_dirs)
+        payload = report.model_dump_json(indent=2)
+        if args.output is not None:
+            with args.output.open("x", encoding="utf-8") as stream:
+                stream.write(payload + "\n")
+        else:
+            print(payload)
     except (OSError, ValueError) as exc:
         parser.exit(2, f"Cannot assemble pilot evidence: {exc}\n")
-    print(report.model_dump_json(indent=2))
     return 0
 
 

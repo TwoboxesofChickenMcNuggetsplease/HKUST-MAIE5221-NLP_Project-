@@ -5,6 +5,9 @@ The local host is the only writer. The new commands reuse the authenticated
 policy are unchanged. Normal posts and all reads are model-free. The original
 Coder-only service is still the default.
 
+For the independent Mid Test host, authenticated private-note endpoints and the
+four-command pilot reproduction, see [Member A host handoff](member-a-host-handoff.md).
+
 | Action | Authenticated endpoint | Semantics |
 | --- | --- | --- |
 | Inspect | `GET /v1/status?work_item_id=…` | Visible work item, current root state, input hash and acknowledgement, ACL-filtered candidate/checks and advisory review, current human-review target and last decision. Unknown or inaccessible evidence is absent. |
@@ -45,8 +48,10 @@ filename under an existing non-linked directory; errors never replace an
 existing report. A non-claimant's authorized summary omits root accounting.
 Budget caps are distinct from actual usage. The report counts persisted model
 request attempts once for the bound Run, even after a restart leaves a start or
-resume receipt uncertain. A legacy usage row is excluded when its matching Coder
-or Reviewer receipt records zero attempts. The report also counts recorded tool
+resume receipt uncertain. A legacy error row with a matching zero-attempt receipt
+does not prove a send. Without a receipt or independent dispatch evidence such a
+row leaves the exact count unknown; a durable successful response still counts
+once. An unresolved model-request hold also leaves the total unknown. The report separately counts recorded tool
 dispatches. These counts do not prove every external effect completed. Pending
 or uncertain dispatches keep the total request count unknown; missing token or
 cost measurements stay `null` (Markdown: `unknown`).

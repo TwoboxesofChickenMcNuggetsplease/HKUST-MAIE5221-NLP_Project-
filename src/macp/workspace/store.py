@@ -1139,18 +1139,17 @@ class WorkspaceStore(ReviewControlMixin, ResumeStoreMixin, StageStoreMixin):
         The caller supplies its own durable event/outbox references because v1
         has no public generic event reader. Arbitrary historical scans are deferred.
         """
-        digest = canonical_hash(
-            {
-                "payload": payload,
-                "outcome": execution_outcome,
-                "waiting_reason": waiting_reason,
-                "cleanup_status": cleanup_status,
-                **({"root_stage_complete": True} if root_stage_complete else {}),
-                **({"source_input_revision": source_input_revision} if source_input_revision is not None else {}),
-                **({"stage": stage} if stage is not None else {}),
-                **({"delivery_state": delivery_state} if delivery_state is not None else {}),
-            }
-        )
+        from macp.workspace.host_notes import public_note_event
+
+        fingerprint = {
+            "outcome": execution_outcome,
+            "waiting_reason": waiting_reason,
+            "cleanup_status": cleanup_status,
+            **({"root_stage_complete": True} if root_stage_complete else {}),
+            **({"source_input_revision": source_input_revision} if source_input_revision is not None else {}),
+            **({"stage": stage} if stage is not None else {}),
+            **({"delivery_state": delivery_state} if delivery_state is not None else {}),
+        }
         with self._write():
             existing = self.bindings(binding.work_item_id)
             if existing != (binding,) or not self.authorize_input(
@@ -1160,12 +1159,21 @@ class WorkspaceStore(ReviewControlMixin, ResumeStoreMixin, StageStoreMixin):
                 raise WorkspaceAuthorizationError(
                     "Projection is cancelled or outside current authority."
                 )
+            raw = payload
+            payload = public_note_event(self, binding.work_item_id, kind, raw, source_id=event_id)
+            digest = canonical_hash({**fingerprint, "payload": payload})
             row = self._connection.execute(
                 "SELECT data FROM collab_projection_receipts WHERE binding_id=? AND source_id=? AND kind=?",
                 (binding.binding_id, event_id, kind),
             ).fetchone()
             if row is not None:
-                if ProjectionReceipt.model_validate_json(row[0]).payload_hash != digest:
+                stored = ProjectionReceipt.model_validate_json(row[0]).payload_hash
+                # Older versions hashed and persisted the exact raw owner-only
+                # message. Recognize its immutable replay; the shared reader
+                # masks that old row without changing events, receipts or cursors.
+                if stored != digest and not (
+                    raw is not payload and stored == canonical_hash({**fingerprint, "payload": raw})
+                ):
                     raise WorkspaceConflictError(
                         "A source event cannot change its projection."
                     )
@@ -1262,6 +1270,8 @@ class WorkspaceStore(ReviewControlMixin, ResumeStoreMixin, StageStoreMixin):
     def list_events(
         self, member: Member, workspace_id: str, after: int = 0, limit: int = 100
     ) -> dict:
+        from macp.workspace.host_notes import public_note_event
+
         self._bounds(after, limit)
         self._workspace_access(member, workspace_id)
         rows = self._connection.execute(
@@ -1278,7 +1288,8 @@ class WorkspaceStore(ReviewControlMixin, ResumeStoreMixin, StageStoreMixin):
                     # A fresh event for an old private task does not grant its
                     # input history to a member who joined the thread later.
                     continue
-            visible.append(event)
+            payload = public_note_event(self, event.work_item_id, event.kind, event.payload)
+            visible.append(event if payload is event.payload else event.model_copy(update={"payload": payload}))
         events = tuple(visible)
         return {
             "schema_version": "collab/1",
