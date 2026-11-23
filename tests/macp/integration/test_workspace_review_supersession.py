@@ -41,6 +41,67 @@ def stop(*_, **__):
     raise RuntimeError("Simulated host stop before the next external effect.")
 
 
+@pytest.mark.parametrize("real_docker", [False, pytest.param(True, marks=pytest.mark.sandbox)])
+def test_fresh_pair_observes_nine_corrections_across_two_admitted_batches(
+    tmp_path, monkeypatch, record_property, real_docker,
+):
+    service = (
+        fixture_host.open_fixture_service(
+            tmp_path / "db", tmp_path / "execution",
+            image=os.environ.get("MACP_SANDBOX_IMAGE", fixture_host.DEFAULT_IMAGE), review_mode="accept",
+        )
+        if real_docker else host(tmp_path, BoundaryDouble())
+    )
+    with service:
+        token = next(iter(service.setup.tokens.values()))
+        post, start, binding = submit(service, token, model_budget=15)
+        work_id = start["work_item_id"]
+        workspace = service.workspace
+        bodies = tuple(f"Preserve requirement {i}." for i in range(1, 10))
+
+        def add(index):
+            return post(
+                "clarifications", work_item_id=work_id,
+                expected_revision=workspace.work_item(work_id).revision,
+                idempotency_key=f"clarify-{index}", body=bodies[index],
+            )
+
+        for index in range(8):
+            add(index)
+        with pytest.raises(APIError) as blocked:
+            add(8)
+        assert blocked.value.status == 409
+        start["expected_revision"] = workspace.work_item(work_id).revision
+        with monkeypatch.context() as hook:
+            hook.setattr(review_pipeline, "_review", stop)
+            interrupted = post("start", **start)["command"]
+        assert interrupted["model_requests"] == 6
+        assert workspace.work_item(work_id).acknowledged_input_revision == 9
+        add(8)
+        resumed = post(
+            "resume", work_item_id=work_id, expected_revision=workspace.work_item(work_id).revision,
+            idempotency_key="resume-with-all-nine",
+        )["command"]
+        assert (resumed["state"], resumed["model_requests"]) == ("applied", 7), resumed
+        coder, reviewer = workspace.stage_bindings(work_id)[-2:]
+        turns = workspace.coder_receipts(work_id, coder.attempt_id)[0], workspace.review_turn_for(reviewer.attempt_id)
+        for turn in turns:
+            assert [m.source.input_revision for m in turn.corrections] == list(range(2, 11))
+            assert all(m.included and not m.truncated for m in turn.corrections)
+            ack = workspace._get("input_receipts", turn.identity.request_id, InputAcknowledgement)
+            assert ack.message_hashes == tuple(hashlib.sha256(b.encode()).hexdigest() for b in bodies)
+            assert ack.projected_message_hashes == tuple(m.message_sha256 for m in turn.corrections)
+        assert workspace.work_item(work_id).acknowledged_input_revision == 10
+        record_property("work_item_id", work_id)
+        record_property("run_id", binding["run_id"])
+        if real_docker:
+            target = service.bridge.delivery_target(service.setup.members[0], work_id)
+            assert target and target.input_revision == 10
+            assert set(target.root_check_operation_ids).isdisjoint(target.coder_check_operation_ids)
+            record_property("candidate_sha256", target.candidate_sha256)
+            record_property("root_check_operation_ids", ",".join(target.root_check_operation_ids))
+
+
 @pytest.mark.parametrize(
     ("stopped_at", "cap", "previously_spent"),
     [("_review", 14, 6), ("_acknowledge", 15, 7)],

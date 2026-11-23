@@ -412,9 +412,9 @@ class WorkspaceBridge:
     def _worker_projection(self, binding: TeammateBinding) -> WorkspaceProjection:
         host = _ContextHost(self, binding)
         if binding.source.input_revision > host.source.input_revision or self.controller.fixed_review:
-            previous = self.workspace.coder_receipts(binding.source.work_item_id, binding.attempt.attempt_id)
-            cursor = max((r.input_revision for r in previous if r.model_request and r.model_request.request_attempts),
-                         default=host.source.input_revision)
+            # The Action pins its assignment across turns at a given revision.
+            # Advance the acknowledgement cursor separately in _run_bound_turn.
+            cursor = host.source.input_revision
             original = binding.model_copy(update={"source": binding.source.model_copy(
                 update={"input_revision": host.source.input_revision})})
             projected = project_turn_inputs(original, host=host, after_revision=cursor).projection
@@ -427,6 +427,9 @@ class WorkspaceBridge:
                     projected.binding, host=host, messages=selected.messages,
                     observation_ids=selected.observation_ids,
                     objective_fields={"review_feedback_for_revision": {"findings": tuple(feedback)}},
+                    required_messages=frozenset(
+                        ref for ref in selected.corrections if ref.input_revision > cursor
+                    ),
                 )
             return projected
         return project_workspace_context(
@@ -1294,11 +1297,11 @@ class _ContextHost:
         revision = self.current_input_revision(binding)
         if revision is None or not self.authorize_context(binding):
             return None
-        # Bound retained context independently of lifetime history. All pending
-        # corrections must fit; project_turn_inputs rejects gaps/truncation.
-        rows = self.bridge.workspace.revision_inputs(
-            self.owner, binding.source.work_item_id, max(self.source.input_revision, revision - 8)
-        )
+        # Keep the preview and every correction required by this assignment.
+        first = max(self.source.input_revision, min(after_revision, revision - 8))
+        if revision - first + 1 > 128:  # One slot belongs to the original message.
+            raise RuntimeBlocked("context_input_limit_exceeded")
+        rows = self.bridge.workspace.revision_inputs(self.owner, binding.source.work_item_id, first)
         corrections = tuple(self._seal(msg, rev) for rev, msg in rows)
         return ThreadInputs(revision=revision, messages=(self.source, *corrections),
                             corrections=corrections, observation_ids=tuple(self.observations))

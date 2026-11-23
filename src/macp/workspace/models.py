@@ -332,8 +332,8 @@ class InputAcknowledgement(WorkspaceRecord):
     request_id: RequestId
     after_revision: PositiveRevision
     input_revision: PositiveRevision
-    message_hashes: tuple[Sha256, ...] = Field(max_length=8)
-    projected_message_hashes: tuple[Sha256, ...] = Field(default=(), max_length=8)
+    message_hashes: tuple[Sha256, ...] = Field(max_length=128)
+    projected_message_hashes: tuple[Sha256, ...] = Field(default=(), max_length=128)
 
 
 class DeliveryTarget(WorkspaceRecord):

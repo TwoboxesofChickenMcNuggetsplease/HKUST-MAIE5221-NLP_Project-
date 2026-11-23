@@ -212,10 +212,10 @@ class _ReviewHost:
         member = ws.member(
             self.execution.workspace_id, ws.command(self.execution.command_id).actor_id
         )
-        corrections = ws.revision_inputs(member, self.execution.work_item_id, 1)
+        if self.evidence.input_revision - after_revision > 128:
+            raise RuntimeBlocked("context_input_limit_exceeded")
+        corrections = ws.revision_inputs(member, self.execution.work_item_id, after_revision)
         refs = []
-        if len(corrections) > 8:
-            raise RuntimeBlocked("bounded_review_inputs_exceeded")
         for revision, source in corrections:
             ref = ThreadMessageRef(
                 workspace_message_id=source.message_id,
