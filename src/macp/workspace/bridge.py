@@ -36,7 +36,7 @@ from macp.workspace.driver import (
     WorkflowStepUnavailable,
 )
 from macp.workspace.models import ExecutionBinding, Member, WorkspaceCommand, utc_now
-from macp.workspace.review_control import body_digest
+from macp.workspace.review_control import MAX_PENDING_CLARIFICATIONS, body_digest
 from macp.workspace.store import WorkspaceAuthorizationError, WorkspaceStore
 from macp.workspace.teammates import (
     TeammateBinding,
@@ -252,11 +252,12 @@ class WorkspaceBridge:
         if not self._reconciled:
             return 0
         expired = 0
-        for command in self.workspace.all_commands():
-            if not self.workspace.bindings(command.work_item_id):
-                continue
+        for binding in self.workspace.deadline_candidates(utc_now()):
+            command = self.workspace.command(binding.command_id)
+            if command is None or command.work_item_id != binding.work_item_id:
+                raise RuntimeBlocked("bound_intake_unavailable")
             receipt = self._receipt(command)
-            if receipt is None:
+            if receipt is None or receipt.run_id != binding.run_id:
                 raise RuntimeBlocked("bound_intake_unavailable")
             if self.controller.sweep_deadline(receipt):
                 expired += 1
@@ -414,6 +415,25 @@ class WorkspaceBridge:
         projection = self._worker_projection(binding)
         return self._run_bound_turn(binding, projection, response, provider=provider)
 
+    def _coder_input_cursor(
+        self,
+        work_item_id: str,
+        initial_revision: int,
+        input_revision: int,
+        history: tuple[TurnReceipt, ...],
+    ) -> int:
+        after_revision = max(
+            (
+                turn.input_revision
+                for turn in history
+                if turn.model_request and turn.model_request.request_attempts
+            ),
+            default=initial_revision,
+        )
+        return self.workspace.bounded_input_cursor(
+            work_item_id, after_revision=after_revision, input_revision=input_revision
+        )
+
     def _worker_projection(self, binding: TeammateBinding) -> WorkspaceProjection:
         host = _ContextHost(self, binding)
         if self.controller.single_root:
@@ -424,8 +444,12 @@ class WorkspaceBridge:
             return project_single(binding, host=host, source=host.source, observation_ids=tuple(host.observations))
         if binding.source.input_revision > host.source.input_revision or self.controller.fixed_review:
             previous = self.workspace.coder_receipts(binding.source.work_item_id, binding.attempt.attempt_id)
-            cursor = max((r.input_revision for r in previous if r.model_request and r.model_request.request_attempts),
-                         default=host.source.input_revision)
+            cursor = self._coder_input_cursor(
+                binding.source.work_item_id,
+                host.source.input_revision,
+                binding.source.input_revision,
+                previous,
+            )
             original = binding.model_copy(update={"source": binding.source.model_copy(
                 update={"input_revision": host.source.input_revision})})
             projected = project_turn_inputs(original, host=host, after_revision=cursor).projection
@@ -465,8 +489,9 @@ class WorkspaceBridge:
             raise RuntimeBlocked("intake_receipt_unavailable")
         revision = projection.binding.source.input_revision
         history = self.workspace.coder_receipts(work_item_id, binding.attempt.attempt_id)
-        cursor = max((r.input_revision for r in history if r.model_request and r.model_request.request_attempts),
-                     default=execution.input_revision)
+        cursor = self._coder_input_cursor(
+            work_item_id, execution.input_revision, revision, history
+        )
         messages = tuple(m for m in projection.messages if m.source.input_revision > cursor)
         if (tuple(m.source.input_revision for m in messages) != tuple(range(cursor + 1, revision + 1))
                 or any(not m.included or m.truncated for m in messages)):
@@ -1308,7 +1333,9 @@ class _ContextHost:
         # Bound retained context independently of lifetime history. All pending
         # corrections must fit; project_turn_inputs rejects gaps/truncation.
         rows = self.bridge.workspace.revision_inputs(
-            self.owner, binding.source.work_item_id, max(self.source.input_revision, revision - 8)
+            self.owner,
+            binding.source.work_item_id,
+            max(self.source.input_revision, revision - MAX_PENDING_CLARIFICATIONS),
         )
         corrections = tuple(self._seal(msg, rev) for rev, msg in rows)
         return ThreadInputs(revision=revision, messages=(self.source, *corrections),

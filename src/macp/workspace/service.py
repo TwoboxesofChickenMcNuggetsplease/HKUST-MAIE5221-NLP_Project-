@@ -17,6 +17,7 @@ from collections.abc import Mapping
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from time import monotonic
 from typing import Any
 from urllib.parse import parse_qs, urlsplit
 
@@ -55,6 +56,8 @@ from macp.workspace.store import (
 API_VERSION = "workspace-api/1"
 MAX_REQUEST_BYTES = 65536
 CSRF_HEADER_VALUE = "workspace-v1"
+_OWNER_POLL_INTERVAL = 0.025
+_DEADLINE_SWEEP_INTERVAL = 0.5
 
 
 class _WindowsTokenSecurity:
@@ -528,7 +531,8 @@ class WorkspaceService:
                     if self.bridge.workflow is None:
                         turn = external_call(lambda: self.bridge.dispatch_fake(command.work_item_id))
                         state = "applied"
-                        model_requests = int(turn.request_record is not None)
+                        record = turn.request_record
+                        model_requests = record.request_attempts if record is not None else 0
                         decision_kind = None if turn.decision is None else turn.decision.kind
                         error_code = turn.error_code
                     else:
@@ -637,6 +641,7 @@ class WorkspaceHTTPServer(ThreadingHTTPServer):
         super().__init__(address, WorkspaceRequestHandler)
         self._owners = OwnerQueue()
         self._clients = threading.BoundedSemaphore(32)
+        self._next_deadline_sweep = monotonic()
         self.service.bridge.on_owner = self._owners.call
         self.authority = f"127.0.0.1:{self.server_port}"
         self.origin = f"http://{self.authority}"
@@ -691,12 +696,14 @@ class WorkspaceHTTPServer(ThreadingHTTPServer):
     def serve_forever(self, poll_interval: float = 0.5) -> None:
         # A parsed request can arrive just after socket acceptance; service the
         # owner queue promptly even without a second incoming connection.
-        super().serve_forever(poll_interval=min(poll_interval, 0.025))
+        super().serve_forever(poll_interval=min(poll_interval, _OWNER_POLL_INTERVAL))
 
     def service_actions(self) -> None:
         """Owner-thread, model-free deadline maintenance, independent of reads."""
         self._owners.poll()
-        self.service.bridge.maintain_deadlines()
+        if monotonic() >= self._next_deadline_sweep:
+            self.service.bridge.maintain_deadlines()
+            self._next_deadline_sweep = monotonic() + _DEADLINE_SWEEP_INTERVAL
 
 
 class WorkspaceRequestHandler(BaseHTTPRequestHandler):

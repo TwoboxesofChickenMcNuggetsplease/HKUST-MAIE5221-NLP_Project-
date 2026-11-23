@@ -861,7 +861,7 @@ class RuntimeController:
         record = outcome.request_record
         with self.store.transaction() as tx:
             reservation = tx.get_reservation(identity.budget_reservation_id)
-            if record is not None:
+            if record is not None and record.request_attempts > 0:
                 tx.record_usage(
                     Usage(
                         usage_id=stable_id("usage", identity.request_id),

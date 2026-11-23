@@ -43,10 +43,13 @@ python -m macp.workspace export $itemId --user-id $userId --format json
 `export` defaults to Markdown on stdout. `--output` requires a new local
 filename under an existing non-linked directory; errors never replace an
 existing report. A non-claimant's authorized summary omits root accounting.
-Budget caps are distinct from actual usage. The report gives observed model
-requests and recorded tool dispatches, not claims that every external effect
-completed. Pending/uncertain dispatches keep the total request count unknown;
-missing token/cost measurements stay `null` (Markdown: `unknown`).
+Budget caps are distinct from actual usage. The report counts persisted model
+request attempts once for the bound Run, even after a restart leaves a start or
+resume receipt uncertain. A legacy usage row is excluded when its matching Coder
+or Reviewer receipt records zero attempts. The report also counts recorded tool
+dispatches. These counts do not prove every external effect completed. Pending
+or uncertain dispatches keep the total request count unknown; missing token or
+cost measurements stay `null` (Markdown: `unknown`).
 
 ## Deliver exactly what was checked
 
@@ -78,8 +81,10 @@ cannot be silently counted as already consumed. Historical Week 2 claims
 without an observed input receipt are not retroactively marked acknowledged.
 
 After posting a clarification, read `status` again: the post returns its stable
-message receipt, not permission to run another worker. Use the current
-`item.waiting_reason` to choose the next action:
+message receipt, not permission to run another worker. Coder and Reviewer retain
+at most eight corrections in their prompts. An older correction can leave that
+window only after the host records its acknowledgement; the thread keeps the
+complete history. Use the current `item.waiting_reason` to choose the next action:
 
 | Status after a correction | What the claimant can do |
 | --- | --- |

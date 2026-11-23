@@ -43,6 +43,7 @@ CONTROL_SCHEMA = (
 )
 
 TERMINAL_ROOT = frozenset(("succeeded", "failed", "cancelled"))
+MAX_PENDING_CLARIFICATIONS = 8
 RootState = Callable[[Member, str], str | None]
 TargetResolver = Callable[[Member, str], DeliveryTarget | None]
 
@@ -117,7 +118,10 @@ class ReviewControlMixin:
                     "use a linked new item after the root has stopped."
                 )
             # A required message may not be dropped from B's bounded prompt.
-            if item.input_revision - max(1, item.acknowledged_input_revision) >= 8:
+            if (
+                item.input_revision - max(1, item.acknowledged_input_revision)
+                >= MAX_PENDING_CLARIFICATIONS
+            ):
                 raise WorkspaceConflictError(
                     "Await a worker receipt before adding further input."
                 )
@@ -158,6 +162,20 @@ class ReviewControlMixin:
             self._update("work_items", item.work_item_id, updated)
             self._remember(current, request, digest, updated)
             return updated
+
+    def bounded_input_cursor(
+        self, work_item_id: str, *, after_revision: int, input_revision: int
+    ) -> int:
+        """Move the cursor past old history only if the host already observed it."""
+        from macp.workspace.store import WorkspaceConflictError
+
+        window_start = input_revision - MAX_PENDING_CLARIFICATIONS
+        if after_revision >= window_start:
+            return after_revision
+        item = self.work_item(work_item_id)
+        if item is None or window_start > item.acknowledged_input_revision:
+            raise WorkspaceConflictError("The prompt cannot omit unseen corrections.")
+        return window_start
 
     def revision_inputs(
         self, member: Member, work_item_id: str, after_revision: int
@@ -472,7 +490,7 @@ class ReviewControlMixin:
         return review if review is not None and review.target == target else None
 
     def observed_request_metrics(self, member: Member, work_item_id: str) -> dict:
-        """Count reported dispatches, never estimate missing usage from a reserved budget."""
+        """Count durable attempts independently of start/resume command completion."""
         from macp.workspace.resume_control import ResumeCommand
         from macp.workspace.store import WorkspaceAuthorizationError
 
@@ -481,9 +499,33 @@ class ReviewControlMixin:
             raise WorkspaceAuthorizationError(
                 "Run accounting is available only to its claimant."
             )
+        has_resume = self.has_resume_schema()
+        receipt_tables = []
+        if has_resume:
+            receipt_tables.append("collab_coder_turn_inputs")
+        if self._has_stage_schema():
+            receipt_tables.append("collab_review_turn_receipts")
+
+        # Older writers could leave a usage row even when the adapter never
+        # sent a request. Only a matching zero-attempt receipt disqualifies it;
+        # usage can commit before the turn receipt, and sent requests can fail.
+        query = """SELECT COUNT(*) FROM usage
+                   JOIN collab_bindings USING (run_id)
+                   WHERE collab_bindings.work_item_id = ?"""
+        for table in receipt_tables:
+            query += f""" AND NOT EXISTS (
+                SELECT 1 FROM {table} AS receipt
+                WHERE receipt.request_id = usage.request_id
+                  AND receipt.attempt_id = usage.attempt_id
+                  AND json_extract(receipt.data, '$.identity.run_id') = usage.run_id
+                  AND json_extract(receipt.data, '$.model_request.request_attempts') = 0
+            )"""
+        observed = self._connection.execute(query, (work_item_id,)).fetchone()[0]
+
+        # Command totals are separate; adding them would count the same requests twice.
         start = self.start_for_item(work_item_id)
         commands = [] if start is None else [start]
-        if self.has_resume_schema():
+        if has_resume:
             commands.extend(
                 ResumeCommand.model_validate_json(row[0])
                 for row in self._connection.execute(
@@ -493,9 +535,7 @@ class ReviewControlMixin:
             )
         counts = [command.model_requests for command in commands]
         return {
-            "observed_model_requests": sum(
-                value for value in counts if value is not None
-            ),
+            "observed_model_requests": observed,
             "reported_model_requests": sum(counts)
             if all(
                 command.state == "applied" and command.model_requests is not None
