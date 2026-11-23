@@ -7,6 +7,7 @@ import os
 import pytest
 from test_fixture_host import BoundaryDouble, submit
 
+from macp.adapters.fake import FakeProvider
 from macp.contracts.domain import derive_operation_id
 from macp.runtime import review_stages as stages
 from macp.runtime.engine import stable_id
@@ -78,11 +79,23 @@ def test_fresh_pair_observes_nine_corrections_across_two_admitted_batches(
         assert interrupted["model_requests"] == 6
         assert workspace.work_item(work_id).acknowledged_input_revision == 9
         add(8)
-        resumed = post(
-            "resume", work_item_id=work_id, expected_revision=workspace.work_item(work_id).revision,
-            idempotency_key="resume-with-all-nine",
-        )["command"]
+        generate = FakeProvider.single_generate_async
+        prompt_inputs = []
+
+        async def capture_inputs(provider, messages, **kwargs):
+            assignment = json.loads(messages[-1]["content"])["context"]["assignment"]
+            objective = json.loads(assignment["objective"])
+            prompt_inputs.append(tuple(msg["body"] for msg in objective["thread_messages"]))
+            return await generate(provider, messages, **kwargs)
+
+        with monkeypatch.context() as hook:
+            hook.setattr(FakeProvider, "single_generate_async", capture_inputs)
+            resumed = post(
+                "resume", work_item_id=work_id, expected_revision=workspace.work_item(work_id).revision,
+                idempotency_key="resume-with-all-nine",
+            )["command"]
         assert (resumed["state"], resumed["model_requests"]) == ("applied", 7), resumed
+        assert prompt_inputs == [bodies] * 7
         coder, reviewer = workspace.stage_bindings(work_id)[-2:]
         turns = workspace.coder_receipts(work_id, coder.attempt_id)[0], workspace.review_turn_for(reviewer.attempt_id)
         for turn in turns:
