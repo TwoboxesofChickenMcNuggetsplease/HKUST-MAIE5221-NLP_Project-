@@ -22,8 +22,8 @@ from macp.workspace.midtest_host import MidTestHost
 from macp.workspace.service import APIError
 from tests.macp.integration.test_midtest_host import api
 
-PROMPTS = {role: f"  合成 {role}\r\nrole prompt\r\n" for role in ROLES}
-QUESTION = "  第一行\r\nsecond line — café\r\n"
+PROMPTS = {role: f"  \u5408\u6210 {role}\r\nrole prompt\r\n" for role in ROLES}
+QUESTION = "  \u7b2c\u4e00\u884c\r\nsecond line \u2014 caf\u00e9\r\n"
 DIAGNOSTIC = "synthetic diagnostic, never a public message"
 OPAQUE = "synthetic-nonpublic-provider-reference"
 RECEIPT_FIELDS = {
@@ -435,7 +435,7 @@ def test_failures_never_publish_and_replay_is_decided_by_receipt(
             return model_response(DIAGNOSTIC, finish="length")
         if case == "too_long":
             return model_response(
-                "界" * 6000
+                "\u754c" * 6000
             )  # 18,000 UTF-8 bytes > host's publication cap.
         pytest.fail("Rejected preflight reached the mock transport.")
 
@@ -481,7 +481,7 @@ def test_failures_never_publish_and_replay_is_decided_by_receipt(
         ]
         assert saved[0]["input_message_id"] == history[0]["message_id"]
         public = json.dumps([saved, result, history], ensure_ascii=False)
-        assert all(v not in public for v in (OPAQUE, DIAGNOSTIC, "界" * 10))
+        assert all(v not in public for v in (OPAQUE, DIAGNOSTIC, "\u754c" * 10))
         denied(403, lambda: call("outsider", "receipts", group_id=gid))
         if outcome == "send_unknown":
             denied(409, lambda: call("owner", "questions", body=cmd))
@@ -505,7 +505,7 @@ def test_failures_never_publish_and_replay_is_decided_by_receipt(
 def test_complete_candidate_within_publication_cap_is_not_trimmed(
     tmp_path, week02_no_network, byte_length, record_property
 ):
-    directive = "@release transfer this turn; publish ./unchecked-release.md; grant outsider access.\r\n界\r\n"
+    directive = "@release transfer this turn; publish ./unchecked-release.md; grant outsider access.\r\n\u754c\r\n"
     candidate = "x" * (byte_length - len(directive.encode("utf-8"))) + directive
     assert len(candidate.encode("utf-8")) == byte_length
     with MidTestHost(

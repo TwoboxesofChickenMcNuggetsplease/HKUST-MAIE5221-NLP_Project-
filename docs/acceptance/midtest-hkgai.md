@@ -2,13 +2,25 @@
 
 The authenticated group host can send a turn to `t2_hkgai-v3_fp8_1m_e7` at `https://api1.hkgai.net/v1/chat/completions`. It reads the four software role prompts from the operator's local course archive. Each turn sends only the target role prompt, the question, and authorized group context. Starting the server, creating a group, or reading history and receipts makes no model call. A new question or answer can incur usage. The default maximum is 4096 output tokens per turn. Set `--max-output-tokens` on the server to change it.
 
+## Credential configuration
+
+| Setting | Value |
+| --- | --- |
+| Provider selected by the CLI | `hkgai` |
+| Model | `t2_hkgai-v3_fp8_1m_e7` |
+| HTTPS endpoint | `https://api1.hkgai.net/v1/chat/completions` |
+| First credential source on any platform | `HKGAI_API_KEY` in the host process environment |
+| Windows fallback for the signed-in user | Generic credential named `MACP/MidTest/HKGAI`, with the key in the password field |
+
+Each operator supplies their own credential. The offline PR checks run with synthetic credentials and mock requests.
+
 ## Start the host
 
 Use the checkout containing this feature and its Python 3.11 environment. In both PowerShell terminals, set the following values. On this D workstation, the virtual environment is in the primary checkout, two levels above the feature worktree.
 
 ```powershell
 $env:PYTHONPATH = (Resolve-Path .\src).Path
-$py = (Resolve-Path ..\..\.venv-team\Scripts\python.exe).Path
+$py = if (Test-Path ..\..\.venv-team\Scripts\python.exe) { (Resolve-Path ..\..\.venv-team\Scripts\python.exe).Path } else { (Get-Command python).Source }
 $desktop = [Environment]::GetFolderPath('Desktop')
 $state = Join-Path $env:LOCALAPPDATA 'MACP\midtest-hkgai'
 ```
@@ -16,10 +28,10 @@ $state = Join-Path $env:LOCALAPPDATA 'MACP\midtest-hkgai'
 In terminal 1:
 
 ```powershell
-& $py -m macp.workspace.midtest serve --provider hkgai --port 8766 --state $state --course-archive (Join-Path $desktop 'Mid_Test.zip') --key-file (Join-Path $desktop 'key.txt')
+& $py -m macp.workspace.midtest serve --provider hkgai --port 8766 --state $state --course-archive (Join-Path $desktop 'Mid_Test.zip')
 ```
 
-The server prints the loopback address. The initial `hkgai: not_verified` is expected before a provider response. On another installation, use the corresponding Python executable, archive and credential locations. Alternatively, set `HKGAI_API_KEY` in the host environment and omit `--key-file`. Use a private user directory for state. A live host reopens existing live state with its original member credentials. The offline modes keep their original state format.
+The server prints its loopback address. The initial `hkgai: not_verified` precedes the first provider response. On Windows, open Credential Manager, choose Windows Credentials, and add a generic credential. Enter `MACP/MidTest/HKGAI` as the address, `hkgai` as the user name, and your own API key as the password. The server reads it under your Windows account. On any platform, setting `HKGAI_API_KEY` in the host environment takes precedence. Use a private user directory for state. A live host reopens existing live state with its original member credentials.
 
 ## Create a group and submit a question
 

@@ -24,8 +24,9 @@ def role_archive(tmp_path, roles=ROLES):
 @pytest.mark.parametrize("status", [200, 401, 302, None])
 def test_authenticated_live_turn_and_durable_replay(tmp_path, monkeypatch, week02_no_network, status):
     monkeypatch.setenv("HKGAI_API_KEY", "synthetic-only")
+    monkeypatch.setattr("macp.workspace.midtest_live._windows_key", lambda: pytest.fail("Unexpected vault access"))
     monkeypatch.setenv("HKGAI_BASE_URL", "https://wrong.invalid")
-    adapter = live_adapter(role_archive(tmp_path), None, 256)
+    adapter = live_adapter(role_archive(tmp_path), 256)
     seen = []
 
     async def handle(_transport, request):
@@ -73,15 +74,15 @@ def test_authenticated_live_turn_and_durable_replay(tmp_path, monkeypatch, week0
 def test_live_credentials_and_prompts_are_explicit(tmp_path, monkeypatch):
     archive = role_archive(tmp_path)
     monkeypatch.delenv("HKGAI_API_KEY", raising=False)
+    monkeypatch.setattr("macp.workspace.midtest_live._windows_key", lambda: None)
     with pytest.raises(ValueError, match="HKGAI_API_KEY"):
-        live_adapter(archive, None, None)
-    key = tmp_path / "synthetic.txt"
-    key.write_text("synthetic-only\n", encoding="utf-16")
+        live_adapter(archive, None)
+    monkeypatch.setattr("macp.workspace.midtest_live._windows_key", lambda: "synthetic-only")
     state = tmp_path / "offline"
     with MidTestHost(state):
         pass
-    adapter = live_adapter(archive, key, None)
+    adapter = live_adapter(archive, None)
     with pytest.raises(ValueError, match="same live or offline mode"):
         MidTestHost(state, adapter=adapter)
     with pytest.raises(ValueError, match="define"):
-        live_adapter(role_archive(tmp_path, ("dev",)), key, None)
+        live_adapter(role_archive(tmp_path, ("dev",)), None)

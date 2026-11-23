@@ -82,7 +82,6 @@ def _parser():
     serve.add_argument("--provider", choices=("fake", "b-mock", "hkgai"), default="fake",
                        help="Use hkgai for live software-group turns at the course gateway.")
     serve.add_argument("--course-archive", type=Path, help="Local Mid_Test.zip for live role prompts.")
-    serve.add_argument("--key-file", type=Path, help="Local HKGAI key file (default: HKGAI_API_KEY).")
     serve.add_argument("--max-output-tokens", type=int, help="Live output limit per turn (default: 4096).")
 
     for name in ("create-group", "ask", "answer", "group", "history", "artifact", "receipts"):
@@ -130,7 +129,7 @@ def main(argv=None) -> int:
         if args.command == "serve":
             adapter = None
             if args.provider != "hkgai" and any(
-                v is not None for v in (args.course_archive, args.key_file, args.max_output_tokens)
+                v is not None for v in (args.course_archive, args.max_output_tokens)
             ):
                 parser.error("Live options require --provider hkgai.")
             if args.provider == "hkgai":
@@ -139,7 +138,7 @@ def main(argv=None) -> int:
                 if args.course_archive is None:
                     parser.error("--provider hkgai requires --course-archive.")
                 try:
-                    adapter = live_adapter(args.course_archive, args.key_file, args.max_output_tokens)
+                    adapter = live_adapter(args.course_archive, args.max_output_tokens)
                 except ValueError as exc:
                     parser.error(str(exc))
             if args.provider == "b-mock":

@@ -41,19 +41,42 @@ def _software_prompts(archive: Path) -> dict[str, str]:
     return prompts
 
 
-def live_adapter(archive: Path, key_file: Path | None, limit: int | None) -> LiveBGroupAdapter:
-    if key_file is None:
-        key = os.environ.get("HKGAI_API_KEY", "")
-    else:
-        try:
-            with key_file.open("rb") as stream:
-                raw = stream.read(8257)
-            if len(raw) > 8256:
-                raise ValueError("Expected one API key in the key file.")
-            encoding = "utf-16" if raw.startswith((b"\xff\xfe", b"\xfe\xff")) else "utf-8-sig"
-            key = raw.decode(encoding).strip()
-        except (OSError, UnicodeError) as exc:
-            raise ValueError("Cannot read the local HKGAI key file.") from exc
+def _windows_key() -> str | None:
+    if os.name != "nt":
+        return None
+    import ctypes
+    from ctypes import wintypes
+
+    # The leading fields of CREDENTIALW through CredentialBlob are all that we read.
+    class Credential(ctypes.Structure):
+        _fields_ = [
+            ("flags", wintypes.DWORD), ("kind", wintypes.DWORD),
+            ("target", wintypes.LPWSTR), ("comment", wintypes.LPWSTR),
+            ("modified", wintypes.FILETIME), ("size", wintypes.DWORD),
+            ("blob", ctypes.c_void_p),
+        ]
+
+    api = ctypes.WinDLL("advapi32", use_last_error=True)
+    result = ctypes.POINTER(Credential)()
+    api.CredReadW.argtypes = [wintypes.LPCWSTR, wintypes.DWORD, wintypes.DWORD, ctypes.POINTER(type(result))]
+    api.CredReadW.restype = wintypes.BOOL
+    api.CredFree.argtypes = [ctypes.c_void_p]
+    api.CredFree.restype = None
+    if not api.CredReadW("MACP/MidTest/HKGAI", 1, 0, ctypes.byref(result)):
+        if ctypes.get_last_error() in (1168, 1312):  # No entry or no user logon session.
+            return None
+        raise ValueError("Cannot open the HKGAI entry in Windows Credential Manager.")
+    try:
+        record = result.contents
+        return ctypes.string_at(record.blob, record.size).decode("utf-16-le")
+    except UnicodeError:
+        raise ValueError("The HKGAI credential must be a text password.") from None
+    finally:
+        api.CredFree(result)
+
+
+def live_adapter(archive: Path, limit: int | None) -> LiveBGroupAdapter:
+    key = os.environ.get("HKGAI_API_KEY") or _windows_key()
     if not key:
-        raise ValueError("Set HKGAI_API_KEY or supply --key-file.")
+        raise ValueError("Set HKGAI_API_KEY or save MACP/MidTest/HKGAI in Windows Credential Manager.")
     return LiveBGroupAdapter(_software_prompts(archive), key, DEFAULT_OUTPUT_TOKENS if limit is None else limit)
