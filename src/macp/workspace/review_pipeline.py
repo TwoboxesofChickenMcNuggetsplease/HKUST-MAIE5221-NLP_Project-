@@ -370,6 +370,8 @@ def _review(service, execution, receipt, evidence, refresh, started_count):
             "claimed_outcome": "partial" if changes else "completed",
             "remaining_issues": [
                 "Add a short comment explaining that the last element is included."
+                if service.fixture_id == "inclusive-sum" else
+                "Add a short comment explaining that capitalization is preserved."
             ]
             if changes
             else [],

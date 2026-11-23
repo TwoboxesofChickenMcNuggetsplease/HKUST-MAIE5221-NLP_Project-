@@ -74,7 +74,7 @@ def _recorded(bridge, work_id, graph):
                 or hold.kind != "model_request"
                 or hold.request_id != request
                 or hold.root_ledger_id != graph.run.root_ledger_id
-                or hold.parent_reservation_id != graph.allocation.reservation_id
+                or hold.parent_reservation_id != (None if graph.single_root else graph.allocation.reservation_id)
                 or hold.attempt_id != attempt.attempt_id
                 or hold.state != "uncertain"
             ):

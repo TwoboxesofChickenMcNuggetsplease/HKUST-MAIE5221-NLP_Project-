@@ -210,6 +210,14 @@ class ToolDispatcher:
         authorize: Callable[[], bool],
     ) -> bool:
         now = datetime.now(UTC)
+        root_jobs = graph.root_attempt.active_job_ids
+        if root_jobs:
+            # A single worker may inspect its own already issued job, never a
+            # different job or a second submit while the root owns a live slot.
+            operation = self.controller.store.get_operation(request.identity.operation_id)
+            if not (graph.single_root and operation and operation.fence == request.fence
+                    and operation.job_id and root_jobs == (operation.job_id,)):
+                return False
         return (
             authorize() is True
             and self.controller.authorized(graph.intake)
@@ -223,7 +231,6 @@ class ToolDispatcher:
             and graph.root_attempt.state == "running"
             and graph.root_attempt.lease_owner == self.controller.execution_host(graph.run.run_id)
             and graph.root_attempt.lease_expires_at > now
-            and not graph.root_attempt.active_job_ids
             and request.deadline_at <= graph.run.wall_deadline_at
             and request.deadline_at > now
             and self.config.permits(request, graph.grant)

@@ -74,6 +74,7 @@ from macp.workspace.teammates import TeammateBinding
 
 if TYPE_CHECKING:
     from macp.runtime.coder_proposals import CoderProposalHooks
+    from macp.runtime.fixture_final import RootFinalRecord
     from macp.workspace.turns import TurnReceipt
 
 
@@ -101,10 +102,15 @@ class RuntimeAdmission:
     session: AgentSession
     grant: Grant
     attempt: Attempt
-    allocation: BudgetReservation
+    allocation: BudgetReservation | None
     reviewer_task_id: str | None = None
     reviewer_agent_id: str | None = None
     round_index: int = 0
+
+    @property
+    def single_root(self) -> bool:
+        """The worker aliases the admitted root; there is no child or child hold."""
+        return self.task.task_id == self.root_task.task_id
 
     @property
     def handoff_target(self) -> tuple[str, str]:
@@ -174,6 +180,7 @@ class RuntimeController:
         self._model_run_id: str | None = None
         self.max_observed_model_concurrency = 0
         self.fixed_review = False  # Enabled only by the fingerprinted fixture composition.
+        self.single_root = False
         self.review_planned_calls = 14
 
     def execution_host(self, run_id: str) -> str:
@@ -193,6 +200,8 @@ class RuntimeController:
             values["exports"] = self.exports.fingerprint()
         if self.proposals is not None:
             values["proposals"] = self.proposals.fingerprint()
+        if self.single_root:
+            values["topology"] = "single_root_v1"
         return canonical_arguments_hash(values)
 
     def admission_fingerprint(self, inputs: AdmissionInput) -> str:
@@ -206,6 +215,8 @@ class RuntimeController:
             values["export_runtime"] = self.exports.fingerprint()
         if self.proposals is not None:
             values["proposal_runtime"] = self.proposals.fingerprint()
+        if self.single_root:
+            values["topology"] = "single_root_v1"
         return canonical_arguments_hash(values)
 
     def _policy_unchanged(self, receipt: IntakeReceipt) -> bool:
@@ -214,12 +225,16 @@ class RuntimeController:
         )
 
     def admit(self, inputs: AdmissionInput) -> RuntimeAdmission:
-        """Admit the same root once, then atomically add its one Coder child.
+        """Admit the same root once and create only the selected execution graph.
 
         The root intake and child graph are separate recoverable transactions.
         No dispatch occurs here. IDs, budgets and wall deadlines are fixed by the
         workspace command, so a crash cannot mint another root or reset budget.
         """
+        if self.single_root and (
+            self.fixed_review or (inputs.profile_id, inputs.profile_version) != ("coder_v1", "coder_v1")
+        ):
+            raise RuntimeBlocked("single_root_requires_only_coder")
         if (
             inputs.deadline_at.tzinfo is None
             or inputs.deadline_at.utcoffset().total_seconds() != 0
@@ -301,15 +316,15 @@ class RuntimeController:
             project_id=run.project_id,
             run_id=run_id,
             **root_scope.model_dump(),
-            delegable_subset=root_scope,
+            delegable_subset=ScopeRequest() if self.single_root else root_scope,
             expires_at=inputs.deadline_at,
             policy_version=run.policy_version,
         )
         root_session = AgentSession(
             session_id=root_session_id,
             agent_id=root_agent_id,
-            profile_id="coordinator_v1",
-            profile_version="coordinator_v1",
+            profile_id=inputs.profile_id if self.single_root else "coordinator_v1",
+            profile_version=inputs.profile_version if self.single_root else "coordinator_v1",
             run_id=run_id,
             parent_agent_id=None,
             depth=0,
@@ -343,6 +358,18 @@ class RuntimeController:
         )
         if (receipt.run_id, receipt.root_task_id) != (run_id, root_task_id):
             raise RuntimeBlocked("intake_identity_conflict")
+        root_attempt = Attempt(
+            attempt_id=stable_id("attempt", key + ":root"),
+            task_id=root_task_id,
+            session_id=root_session_id,
+            generation=0,
+        )
+        if self.single_root:
+            with self.store.transaction() as tx:
+                if tx.get_attempt(root_attempt.attempt_id) is None:
+                    tx.put_attempt(root_attempt, self.fence(root_attempt))
+            self.register(receipt)
+            return self.load(receipt)
         child_task_id = stable_id("task", child_key)
         with self.store.transaction() as tx:
             if tx.get_task(child_task_id) is None:
@@ -379,12 +406,6 @@ class RuntimeController:
                     acceptance_criteria=inputs.acceptance_criteria,
                     assignee=child_session.session_id,
                     grant_id=child_grant.grant_id,
-                )
-                root_attempt = Attempt(
-                    attempt_id=stable_id("attempt", key + ":root"),
-                    task_id=root_task_id,
-                    session_id=root_session_id,
-                    generation=0,
                 )
                 child_attempt = Attempt(
                     attempt_id=stable_id("attempt", child_key),
@@ -433,6 +454,21 @@ class RuntimeController:
         with self.store.transaction() as tx:
             run = tx.get_run(receipt.run_id)
             root = tx.get_task(receipt.root_task_id)
+            if self.single_root:
+                if run is None or root is None or self.fixed_review:
+                    raise RuntimeBlocked("single_root_graph_unavailable")
+                session = tx.get_session(root.assignee)
+                grant = tx.get_grant(root.grant_id)
+                attempt = tx.get_attempt(stable_id("attempt", key + ":root"))
+                if (session is None or grant is None or attempt is None
+                    or session.profile_id != "coder_v1" or session.depth != 0
+                    or root.parent_task_id is not None or root.task_id != run.root_task_id
+                    or session.parent_agent_id is not None or grant.parent_grant_id is not None
+                    or grant.delegable_subset != ScopeRequest()
+                    or tx.get_task(stable_id("task", key + ":coder")) is not None):
+                    raise RuntimeBlocked("single_root_bindings_unavailable")
+                return RuntimeAdmission(receipt, run, root, session, grant, attempt,
+                                        root, session, grant, attempt, None)
             child_key = key + ":coder"
             round_index = 0
             if not initial and self.fixed_review and tx.get_task(stable_id("task", key + ":rework_coder")) is not None:
@@ -508,7 +544,7 @@ class RuntimeController:
             return False
 
     def start(self, receipt: IntakeReceipt) -> RuntimeAdmission:
-        """Make one direct child runnable; a waiting root owns no model slot."""
+        """Lease the coding worker; only a distinct coordinator waits for a child."""
         if not self.authorized(receipt):
             raise RuntimeBlocked("runtime_authority_denied")
         graph = self.load(receipt)
@@ -524,7 +560,7 @@ class RuntimeController:
             return graph
         if (
             graph.task.state == "queued"
-            and graph.root_task.state == "waiting_for_children"
+            and (graph.single_root or graph.root_task.state == "waiting_for_children")
             and graph.attempt.state == "running"
             and graph.attempt.lease_owner == self.execution_host(receipt.run_id)
             and graph.attempt.lease_expires_at > datetime.now(UTC)
@@ -542,10 +578,10 @@ class RuntimeController:
         if graph.task.state != "queued" or graph.root_task.state != "queued":
             raise RuntimeBlocked("runtime_not_startable")
         with self.store.transaction() as tx:
-            for task, session, attempt in (
-                (graph.root_task, graph.root_session, graph.root_attempt),
-                (graph.task, graph.session, graph.attempt),
-            ):
+            members = [(graph.task, graph.session, graph.attempt)]
+            if not graph.single_root:
+                members.insert(0, (graph.root_task, graph.root_session, graph.root_attempt))
+            for task, session, attempt in members:
                 tx.put_attempt(
                     attempt.model_copy(
                         update={
@@ -564,14 +600,15 @@ class RuntimeController:
                     task.revision,
                     self.fence(attempt),
                 )
-            tx.put_task(
-                graph.root_task.model_copy(
-                    update={"state": "waiting_for_children", "revision": graph.root_task.revision + 2}
-                ),
-                graph.root_task.revision + 1,
-                self.fence(graph.root_attempt),
-            )
-            tx.put_session(graph.root_session.model_copy(update={"state": "waiting"}))
+            if not graph.single_root:
+                tx.put_task(
+                    graph.root_task.model_copy(
+                        update={"state": "waiting_for_children", "revision": graph.root_task.revision + 2}
+                    ),
+                    graph.root_task.revision + 1,
+                    self.fence(graph.root_attempt),
+                )
+                tx.put_session(graph.root_session.model_copy(update={"state": "waiting"}))
         return self.load(receipt)
 
     def reserve_turn(
@@ -589,7 +626,7 @@ class RuntimeController:
         if turn_index != expected:
             raise RuntimeBlocked("turn_index_mismatch")
         tokens_per_request = max(1, graph.run.budget.max_tokens // graph.run.budget.max_model_calls)
-        allocation = graph.allocation.reserved_maximum
+        allocation = graph.run.budget if graph.single_root else graph.allocation.reserved_maximum
         # A superseded response consumes its reservation without producing a v1
         # effect slot. Include observed requests even when the slot did not advance.
         # The frozen ledger independently enforces this limit on the actual write.
@@ -609,7 +646,7 @@ class RuntimeController:
             tx.put_reservation(
                 BudgetReservation(
                     reservation_id=reservation_id,
-                    parent_reservation_id=graph.allocation.reservation_id,
+                    parent_reservation_id=None if graph.single_root else graph.allocation.reservation_id,
                     root_ledger_id=graph.run.root_ledger_id,
                     run_id=graph.run.run_id,
                     task_id=graph.task.task_id,
@@ -891,7 +928,7 @@ class RuntimeController:
             )
         if decision.kind == "submit_handoff":
             return (
-                self.proposals is not None
+                not graph.single_root and self.proposals is not None
                 and (decision.args.target_task_id, decision.args.target_agent_id) == graph.handoff_target
                 and len(decision.args.artifact_ids) == len(decision.args.check_operation_ids) == 1
             )
@@ -1168,6 +1205,22 @@ class RuntimeController:
             self.wake_parent(receipt)
         return observed
 
+    def single_final_records(self, receipt: IntakeReceipt) -> tuple[RootFinalRecord, ...]:
+        """Reuse the single root's immutable check, never dispatch on read/replay."""
+        from macp.runtime.single_final import single_final_record
+
+        graph = self.load(receipt)
+        if not graph.single_root or graph.run.state not in {"succeeded", "failed"}:
+            return ()
+        stages, handoffs = self.committed_stage_records(receipt), self.committed_handoffs(receipt)
+        if len(stages) != 1 or len(handoffs) != 1 or len(stages[0].required_check_ids) != 1:
+            return ()
+        operation = self.store.get_operation(stages[0].required_check_ids[0])
+        record = single_final_record(graph, stages[0], handoffs[0], operation)
+        return (record,) if record is not None and (
+            (record.root_final_validation == "accepted") == (graph.run.state == "succeeded")
+        ) else ()
+
     def sweep_deadline(self, receipt: IntakeReceipt) -> bool:
         """Fail expired work only when the external requests and jobs have stopped."""
         try:
@@ -1414,7 +1467,7 @@ class RuntimeController:
         *,
         authorize: Callable[[], bool],
     ) -> None:
-        """Atomically seal coding evidence; root validation stays outstanding."""
+        """Seal coding evidence. A distinct coordinator still needs its own check."""
         verifier = EvidenceVerifier(self, self.evidence)
         binding = self._live_binding(graph, outcome.binding)
         identity, fence = operation.identity, operation.fence
@@ -1455,6 +1508,24 @@ class RuntimeController:
                 "revision": graph.task.revision + 1,
             }
         )
+        final = None
+        if graph.single_root:
+            from macp.runtime.pilot_fixture_docker import LocalFixtureDocker
+            from macp.runtime.pilot_fixture_port import FixtureExecutorPort
+            from macp.runtime.single_final import single_final_record
+
+            if len(stage.required_check_ids) == 1:
+                final = single_final_record(
+                    graph, stage, prepared.handoff, self.store.get_operation(stage.required_check_ids[0])
+                )
+            if final is not None and final.check_origin.backend == "docker" and (
+                self.proposals is None or self.exports is None or self.tools is None
+                or type(self.tools.executor) is not FixtureExecutorPort
+                or type(self.tools.executor.sandbox) is not LocalFixtureDocker
+                or self.tools.executor.sandbox.image != final.check_origin.image_id
+            ):
+                raise EvidenceBlocked("single_root_unverified_docker_origin")
+            accepted = final is not None and final.root_final_validation == "accepted"
         completed = validating.model_copy(
             update={
                 "state": "succeeded" if accepted else "failed",
@@ -1500,7 +1571,8 @@ class RuntimeController:
                 {
                     "verdict": stage.verdict,
                     "reason_code": stage.reason_code,
-                    "root_final_validation": "pending",
+                    "root_final_validation": final.root_final_validation if final is not None else
+                        "inconclusive" if graph.single_root else "pending",
                     "delivery_accepted": False,
                     "isolation_acceptance": "not_established",
                 },
@@ -1550,7 +1622,10 @@ class RuntimeController:
                             exit_code=None,
                             timed_out=None,
                             duration_ms=None,
-                            safe_summary="Coding-stage publication committed; root validation pending.",
+                            safe_summary=(
+                                "Root candidate check evaluated." if graph.single_root
+                                else "Coding-stage publication committed; root validation pending."
+                            ),
                         ),
                     }
                 )
@@ -1575,7 +1650,10 @@ class RuntimeController:
                         payload=message,
                     )
                 )
-            for destination in (graph.root_session.agent_id, graph.run.owner_id):
+            recipients = (graph.run.owner_id,) if graph.single_root else (
+                graph.root_session.agent_id, graph.run.owner_id
+            )
+            for destination in recipients:
                 tx.enqueue(
                     OutboxItem(
                         dispatch_id=stable_id(
@@ -1590,6 +1668,8 @@ class RuntimeController:
                         payload=prepared.handoff,
                     )
                 )
+            if graph.single_root:
+                tx.put_run(graph.run.model_copy(update={"state": completed.state}))
         self.wake_parent(receipt)
 
     def fail_child(
@@ -1643,6 +1723,8 @@ class RuntimeController:
                 self.fence(graph.attempt),
             )
             tx.put_session(graph.session.model_copy(update={"state": "ended"}))
+            if graph.single_root:
+                tx.put_run(graph.run.model_copy(update={"state": "failed"}))
             if graph.attempt.last_durable_turn is not None:
                 operation_id = derive_operation_id(
                     graph.attempt.attempt_id, graph.attempt.last_durable_turn, 0
@@ -1674,7 +1756,8 @@ class RuntimeController:
                         run_id=graph.run.run_id,
                         channel_id=graph.grant.permitted_channels[0],
                         sender_id=graph.session.agent_id,
-                        recipient_ids=(graph.root_session.agent_id, graph.run.owner_id),
+                        recipient_ids=(graph.run.owner_id,) if graph.single_root else
+                            (graph.root_session.agent_id, graph.run.owner_id),
                         sender_kind="agent",
                         type="status",
                         correlation_id=None,
@@ -1715,6 +1798,12 @@ class RuntimeController:
             or graph.attempt.state != "ended"
         ):
             raise RuntimeBlocked("child_completion_not_durable")
+        if graph.single_root:
+            # Failures in the worker or tool dispatcher may precede a handoff.
+            if graph.task.state == "failed" and graph.run.state == "active":
+                with self.store.transaction() as tx:
+                    tx.put_run(graph.run.model_copy(update={"state": "failed"}))
+            return self.load(receipt)
         if (
             graph.root_task.state == "waiting_for_children"
             and graph.run.state == "active"
@@ -1814,7 +1903,8 @@ class RuntimeController:
     def _model_outcome_unknown(self, graph, members) -> bool:
         """A host restart clears the live flag, not a durable request admission."""
         for task, session, _grant, attempt in members:
-            if task.parent_task_id is None:  # This host's coordinator never calls a model.
+            if task.parent_task_id is None and not graph.single_root:
+                # Only a distinct coordinator is guaranteed not to call a model.
                 continue
             # A committed effect proves that its model invocation already returned.
             # Only the next effect slot can still contain an unobserved request.
@@ -1850,7 +1940,7 @@ class RuntimeController:
         key = self._key(receipt.project_id, receipt.owner_id, receipt.client_request_id)
         with self.store.transaction() as tx:
             child = tx.get_task(stable_id("task", key + ":coder"))
-            if child is None:
+            if child is None and tx.get_attempt(stable_id("attempt", key + ":root")) is None:
                 # A crash immediately after root intake cannot have dispatched.
                 # No attempt exists, so v1's task-fence API cannot advance that
                 # queued root. Cancelling the Run and revoking its grant is the

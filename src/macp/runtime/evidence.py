@@ -361,12 +361,12 @@ class EvidenceVerifier:
             or graph.root_attempt.state != "running"
             or graph.root_attempt.lease_owner != self.controller.execution_host(graph.run.run_id)
             or graph.root_attempt.lease_expires_at <= now
-            or graph.root_task.state != "waiting_for_children"
+            or not graph.single_root and graph.root_task.state != "waiting_for_children"
             or graph.task.current_generation != graph.attempt.generation
             or graph.root_task.current_generation != graph.root_attempt.generation
             or graph.session.state != "active"
-            or graph.root_session.state != "waiting"
-            or graph.root_attempt.active_job_ids
+            or not graph.single_root and graph.root_session.state != "waiting"
+            or not graph.single_root and graph.root_attempt.active_job_ids
             or not self._true(authorize)
             or not self._true(self.config.authorize_current, binding, candidate)
         ):
@@ -385,6 +385,21 @@ class EvidenceVerifier:
         from macp.runtime.coder_proposals import read_handoff, read_patch
 
         publication = read_patch(self.controller.store, graph, tx=tx)
+        if graph.single_root:
+            # No transfer to self. The worker reports its own committed patch;
+            # the host validates exactly the same artifact and captured checks.
+            if publication is not None:
+                patch, _ = publication
+                if (
+                    report.args.artifact_ids == (patch.artifact_id,)
+                    and candidate.artifact_refs == (
+                        ArtifactRef(artifact_id=patch.artifact_id, content_hash=patch.content_hash),
+                    )
+                    and patch.base_revision == candidate.base_snapshot
+                    and report.args.check_operation_ids == candidate.required_check_ids
+                ):
+                    return report
+            raise EvidenceBlocked("single_root_report_requires_checked_patch")
         submit = read_handoff(self.controller.store, graph, tx=tx)
         if publication is None or submit is None:
             raise EvidenceBlocked("publication_requires_patch_and_handoff_intent")

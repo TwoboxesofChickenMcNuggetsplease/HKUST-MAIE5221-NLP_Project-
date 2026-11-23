@@ -264,9 +264,9 @@ class ExportVerifier:
             or graph.run.state != "active"
             or graph.run.wall_deadline_at <= now
             or graph.task.state != "waiting_for_tool"
-            or graph.root_task.state != "waiting_for_children"
+            or not graph.single_root and graph.root_task.state != "waiting_for_children"
             or graph.session.state != "active"
-            or graph.root_session.state != "waiting"
+            or not graph.single_root and graph.root_session.state != "waiting"
             or graph.attempt.state != "running"
             or graph.root_attempt.state != "running"
             or graph.attempt.lease_owner != self.controller.execution_host(graph.run.run_id)
@@ -282,7 +282,7 @@ class ExportVerifier:
             or request.deadline_at <= now
             or request.deadline_at > graph.run.wall_deadline_at
             or request.fence != self.controller.fence(graph.attempt)
-            or graph.root_attempt.active_job_ids
+            or not graph.single_root and graph.root_attempt.active_job_ids
             or set(graph.attempt.active_job_ids) - {observed.job_id}
             or not graph.grant.permitted_channels
             or graph.grant.permitted_channels[0]
@@ -326,9 +326,9 @@ class ExportVerifier:
         ):
             raise ExportBlocked("export_execute_intent_mismatch")
         required_acl = {
-            binding.grant.subject_id: frozenset({"read", "share"}),
             binding.run.owner_id: frozenset({"read"}),
             graph.root_session.agent_id: frozenset({"read"}),
+            binding.grant.subject_id: frozenset({"read", "share"}),
         }
         for value in evidence.artifacts:
             artifact = value.artifact

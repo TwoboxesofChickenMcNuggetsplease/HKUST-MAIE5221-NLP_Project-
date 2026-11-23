@@ -14,7 +14,6 @@ sandbox isolation suite. No model calls, budget resets, or host checks occur.
 from __future__ import annotations
 
 import hashlib
-import json
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
@@ -61,24 +60,19 @@ from macp.contracts.ports import (
 from macp.runtime.coder_proposals import read_handoff, read_patch
 from macp.runtime.engine import stable_id
 from macp.runtime.evidence import CheckOrigin, CodingStageRecord, EvidenceBlocked
-from macp.runtime.fixture_patch import patch_bytes
+from macp.runtime.fixture_catalog import fixture_spec, scripted_fixture
 from macp.runtime.fixture_port import (
-    FIXTURE_CHECK_ARGV,
     FIXTURE_MAX_CODE_BYTES,
     FIXTURE_MAX_WORKSPACE_BYTES,
-    FixtureCheckArgs,
-    FixtureWriteArgs,
+)
+from macp.runtime.fixture_vault import FixtureVault, VaultScope
+from macp.runtime.host_wait import external_call
+from macp.runtime.pilot_fixture_patch import patch_bytes
+from macp.runtime.pilot_fixture_port import (
+    fixture_argument_models,
     fixture_request_allowed,
 )
-from macp.runtime.fixture_vault import (
-    CALCULATOR_PATH,
-    INITIAL_SHA256,
-    PUBLIC_TEST_PATH,
-    PUBLIC_TEST_SHA256,
-    FixtureVault,
-    VaultScope,
-)
-from macp.runtime.host_wait import external_call
+from macp.runtime.pilot_fixture_vault import FixtureVault as PilotVault
 from macp.runtime.publication import ExportEvidence
 from macp.sandbox.docker import SandboxRequest, SandboxRunResult
 from macp.sandbox.policy import SandboxLimits
@@ -120,16 +114,11 @@ class _RootStop:
             return True
 
 
-def _report_summary():
+def _report_summary(fixture_id: str) -> str:
     # v1 exposes the terminal operation's canonical argument hash, not a turn
     # reader. Reconstruct this fixed report from B's pinned fixture and the
     # independently resolved references. Never read the candidate's code here.
-    path = Path(__file__).resolve().parents[3] / "tests/data/workspace/coder_inclusive_sum.json"
-    with path.open("rb") as source:
-        raw = source.read(32 * 1024 + 1)
-    if hashlib.sha256(raw).hexdigest() != "6848d1159c1702505c001fd3bcd9c206e08982c24d6125de55b3718c5ea42c03":
-        raise FixtureFinalBlocked("root_final_transcript_pin_mismatch")
-    return json.loads(raw)["turns"][5]["args"]["summary"]
+    return scripted_fixture(fixture_id).turns[5]["args"]["summary"]
 
 
 class RootFinalRecord(ContractModel):
@@ -199,17 +188,19 @@ class FixtureFinalVerifier:
 
     def __init__(self, controller: RuntimeController, vault: FixtureVault, sandbox, *, check_origin: CheckOrigin):
         from macp.runtime.local_fixture_docker import LocalFixtureDocker
+        from macp.runtime.pilot_fixture_docker import LocalFixtureDocker as PilotDocker
 
         check_origin = CheckOrigin.model_validate(check_origin)
         if (
-            type(sandbox) is not LocalFixtureDocker
+            type(sandbox) not in {LocalFixtureDocker, PilotDocker}
             or check_origin.backend != "docker"
             or sandbox.image != check_origin.image_id
         ):
             raise ValueError("Root verification requires the pinned local-Docker adapter.")
         self.controller, self.vault, self.sandbox = controller, vault, sandbox
         self.check_origin = check_origin
-        self._report_summary = _report_summary()
+        self.spec = getattr(vault, "spec", fixture_spec())
+        self._report_summary = _report_summary(self.spec.fixture_id)
         self._tool_fingerprint = None if controller.tools is None else controller.tools.fingerprint()
 
     @classmethod
@@ -221,7 +212,8 @@ class FixtureFinalVerifier:
         value = object.__new__(cls)
         value.controller, value.vault, value.sandbox = controller, vault, sandbox
         value.check_origin = origin
-        value._report_summary = _report_summary()
+        value.spec = getattr(vault, "spec", fixture_spec())
+        value._report_summary = _report_summary(value.spec.fixture_id)
         value._tool_fingerprint = None if controller.tools is None else controller.tools.fingerprint()
         return value
 
@@ -236,7 +228,7 @@ class FixtureFinalVerifier:
         graph = self.controller.load(receipt)
         stages = self.controller.committed_stage_records(receipt)
         if (
-            len(stages) != 1 or stages[0].fixture_id != "inclusive-sum"
+            len(stages) != 1 or stages[0].fixture_id != self.spec.fixture_id
             or stages[0].verdict != "accepted" or len(stages[0].artifact_refs) != 1
             or stages[0].check_origin != self.check_origin
             or graph.task.state != "succeeded" or graph.attempt.state != "ended"
@@ -268,7 +260,7 @@ class FixtureFinalVerifier:
         attempt_id = graph.attempt.attempt_id
         publish_id = derive_operation_id(attempt_id, 3, 0)
         if (
-            handoff is None or handoff.changed_files != (CALCULATOR_PATH,)
+            handoff is None or handoff.changed_files != (self.spec.source_path,)
             or handoff.artifact_refs != stage.artifact_refs or handoff.unresolved_issues
             or patch is None or patch.artifact_id != stable_id("artifact", publish_id + ":patch")
             or patch.content_hash != reference.content_hash
@@ -361,7 +353,7 @@ class FixtureFinalVerifier:
         if (
             len(executions) != 1 or executions[0].state != "delivered"
             or executions[0].payload.tool_name != "fs.write"
-            or type(executions[0].payload.arguments) is not FixtureWriteArgs
+            or type(executions[0].payload.arguments) is not fixture_argument_models(self.spec.fixture_id)["fs.write"]
         ):
             raise FixtureFinalBlocked("root_candidate_write_origin_unavailable")
         resource = executions[0].payload.arguments.resource_id
@@ -374,22 +366,31 @@ class FixtureFinalVerifier:
             raise FixtureFinalBlocked("root_candidate_vault_export_mismatch")
         base = self.vault.read_snapshot(scope, export.input_snapshot)
         files = self.vault.read_snapshot(scope, stage.candidate_snapshot)
+        spec = self.spec
+        source, test = spec.source_path, spec.public_test
+        reviewed = None
+        if graph.round_index == 1 and isinstance(self.vault, PilotVault):
+            reviewed = self.vault.reviewed_base_sha256(scope, export.input_snapshot)
         if (
-            set(files) != {CALCULATOR_PATH, PUBLIC_TEST_PATH} or set(base) != set(files)
+            set(files) != {source, test} or set(base) != set(files)
             or any(type(value) is not bytes for mapping in (files, base) for value in mapping.values())
-            or len(files[CALCULATOR_PATH]) != export.artifacts[0].size_bytes
-            or len(files[CALCULATOR_PATH]) > FIXTURE_MAX_CODE_BYTES
+            or len(files[source]) != export.artifacts[0].size_bytes
+            or len(files[source]) > FIXTURE_MAX_CODE_BYTES
             or sum(map(len, files.values())) != export.workspace_bytes
             or export.workspace_bytes > FIXTURE_MAX_WORKSPACE_BYTES
-            or files[CALCULATOR_PATH] != executions[0].payload.arguments.text.encode("utf-8")
-            or hashlib.sha256(files[CALCULATOR_PATH]).hexdigest() != publication.source.content_hash
-            or hashlib.sha256(base[CALCULATOR_PATH]).hexdigest() != INITIAL_SHA256
-            or files[CALCULATOR_PATH] == base[CALCULATOR_PATH]
-            or hashlib.sha256(files[PUBLIC_TEST_PATH]).hexdigest() != PUBLIC_TEST_SHA256
-            or base[PUBLIC_TEST_PATH] != files[PUBLIC_TEST_PATH]
+            or files[source] != executions[0].payload.arguments.text.encode("utf-8")
+            or hashlib.sha256(files[source]).hexdigest() != publication.source.content_hash
+            or hashlib.sha256(base[source]).hexdigest() != (reviewed or spec.initial_sha256)
+            or files[source] == base[source]
+            or hashlib.sha256(files[test]).hexdigest() != spec.test_sha256
+            or base[test] != files[test]
         ):
             raise FixtureFinalBlocked("root_candidate_bytes_denied")
-        diff = patch_bytes(base, files)
+        diff = (
+            patch_bytes(base, files)
+            if spec.fixture_id == "inclusive-sum" and reviewed is None
+            else patch_bytes(base, files, fixture_id=spec.fixture_id, reviewed_base_sha256=reviewed)
+        )
         if (
             diff != publication.proposal.args.text.encode("utf-8")
             or hashlib.sha256(diff).hexdigest() != publication.patch.content_hash
@@ -436,7 +437,7 @@ class FixtureFinalVerifier:
             or request.identity.operation_id in stage.required_check_ids
             or request.deadline_at > graph.run.wall_deadline_at
             or request.deadline_at > graph.root_attempt.lease_expires_at
-            or not fixture_request_allowed(request, graph.root_grant)
+            or not fixture_request_allowed(request, graph.root_grant, fixture_id=self.spec.fixture_id)
             or self.controller.tools is None
             or self.controller.tools.fingerprint() != self._tool_fingerprint
             or not self.controller.tools.permits(request, graph.root_grant)
@@ -456,9 +457,11 @@ class FixtureFinalVerifier:
 
     def _request(self, graph, stage, resource):
         config = self.controller.tools
-        if config is None or config.argument_models.get("python.exec") is not FixtureCheckArgs:
+        spec = self.spec
+        check_args = fixture_argument_models(spec.fixture_id)["python.exec"]
+        if config is None or config.argument_models.get("python.exec") is not check_args:
             raise FixtureFinalBlocked("root_final_registered_tool_unavailable")
-        arguments = FixtureCheckArgs(resource_id=resource, argv=FIXTURE_CHECK_ARGV, timeout_seconds=30)
+        arguments = check_args(resource_id=resource, argv=spec.check_argv, timeout_seconds=30)
         identity = OperationIdentity(
             operation_id=derive_operation_id(graph.root_attempt.attempt_id, 0, 0),
             attempt_id=graph.root_attempt.attempt_id, turn_index=0, command_index=0,
@@ -498,7 +501,7 @@ class FixtureFinalVerifier:
             run_policy_version=graph.run.policy_version, known_profile_ids=frozenset(),
             known_reference_ids=frozenset(graph.root_grant.readable_resources),
             known_capabilities=frozenset({"python.exec"}),
-            tool_argument_models={"python.exec": FixtureCheckArgs},
+            tool_argument_models={"python.exec": fixture_argument_models(self.spec.fixture_id)["python.exec"]},
             tool_reference_validators={"python.exec": lambda args, known: args.resource_id in known},
             authorize=None,
         )
@@ -723,7 +726,7 @@ class FixtureFinalVerifier:
             raise FixtureFinalBlocked("root_final_deadline_expired")
         try:
             sandbox_request = SandboxRequest(
-                command=FIXTURE_CHECK_ARGV, files=files,
+                command=self.spec.check_argv, files=files,
                 limits=SandboxLimits(
                     timeout_seconds=min(request.timeout_seconds, remaining),
                     workspace_mb=request.max_workspace_bytes // (1024 * 1024),
@@ -793,7 +796,7 @@ class FixtureFinalVerifier:
                 != (graph.run.run_id, graph.root_task.task_id, graph.root_attempt.attempt_id, graph.root_attempt.generation)
                 or stage is None or stage.handoff_id != record.handoff_id
                 or len(stage.artifact_refs) != 1 or stage.verdict != "accepted"
-                or stage.fixture_id != "inclusive-sum" or stage.check_origin != record.check_origin
+                or stage.fixture_id != self.spec.fixture_id or stage.check_origin != record.check_origin
                 or stage.candidate_snapshot != record.candidate_snapshot
                 or stage.artifact_refs != record.artifact_refs
                 or stage.source_claim_revision != record.source_claim_revision
@@ -805,7 +808,7 @@ class FixtureFinalVerifier:
                 or executions[0].payload.session_id != graph.root_session.session_id
                 or executions[0].payload.grant_id != graph.root_grant.grant_id
                 or executions[0].payload.tool_name != "python.exec"
-                or type(executions[0].payload.arguments) is not FixtureCheckArgs
+                or type(executions[0].payload.arguments) is not fixture_argument_models(self.spec.fixture_id)["python.exec"]
                 or operation.identity.operation_id in stage.required_check_ids
             ):
                 continue

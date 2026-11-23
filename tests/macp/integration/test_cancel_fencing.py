@@ -9,7 +9,7 @@ import sqlite3
 import subprocess
 import threading
 import time
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import FIRST_COMPLETED, Future, ThreadPoolExecutor, wait
 from contextlib import contextmanager
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
@@ -113,14 +113,15 @@ class LateBoundary(InertSandbox):
         super().__init__()
         self.target = 2 if root else 1
         self.cleanup = cleanup
-        self.entered, self.release = threading.Event(), threading.Event()
+        self.entered: Future[None] = Future()
+        self.release = threading.Event()
         self.saw_stop = False
 
     def run(self, request, *, cancellation=None):
         observed = super().run(request, cancellation=cancellation)
         if len(self.calls) != self.target:
             return observed
-        self.entered.set()
+        self.entered.set_result(None)
         assert self.release.wait(8)
         self.saw_stop = cancellation is not None and cancellation.is_cancelled()
         return replace(observed, cleanup_ok=self.cleanup)
@@ -138,7 +139,13 @@ def test_http_cancel_fences_late_results_and_rechecks_unknown_cleanup_on_restart
         start = control(host, work, "fencing-start")
         started = clients.submit(http, host, "/v1/start", start)
         try:
-            assert sandbox.entered.wait(7), started.result() if started.done() else "No in-flight check"
+            # Fixture setup precedes cancellation; leave room within the 45s HTTP timeout for cleanup.
+            done, _ = wait((sandbox.entered, started), timeout=30, return_when=FIRST_COMPLETED)
+            if started in done:
+                pytest.fail(f"/v1/start finished before cancellation: {started.result()!r}")
+            assert sandbox.entered in done, (
+                f"/v1/start still pending after 30s: reached {len(sandbox.calls)}/{sandbox.target} sandbox checks"
+            )
             cancel = control(host, work, "fencing-stop")
             assert_pending(http(host, "/v1/cancel", cancel))
             assert not started.done()

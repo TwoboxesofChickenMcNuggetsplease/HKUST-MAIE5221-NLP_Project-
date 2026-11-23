@@ -376,7 +376,12 @@ class WorkspaceBridge:
         graph = self.controller.load(receipt)
         teammate = self.workspace.teammate(binding.teammate_id)
         item = self.workspace.work_item(work_item_id)
-        return TeammateBinding(
+        binding_type = TeammateBinding
+        if graph.single_root:
+            from macp.workspace.single_root import SingleRootBinding
+
+            binding_type = SingleRootBinding
+        return binding_type(
             source=WorkspaceAssignment(
                 workspace_id=binding.workspace_id,
                 work_item_id=work_item_id,
@@ -411,6 +416,12 @@ class WorkspaceBridge:
 
     def _worker_projection(self, binding: TeammateBinding) -> WorkspaceProjection:
         host = _ContextHost(self, binding)
+        if self.controller.single_root:
+            from macp.workspace.single_root import SingleRootBinding, project_single
+
+            if not isinstance(binding, SingleRootBinding):
+                raise RuntimeBlocked("single_root_worker_binding_required")
+            return project_single(binding, host=host, source=host.source, observation_ids=tuple(host.observations))
         if binding.source.input_revision > host.source.input_revision or self.controller.fixed_review:
             previous = self.workspace.coder_receipts(binding.source.work_item_id, binding.attempt.attempt_id)
             cursor = max((r.input_revision for r in previous if r.model_request and r.model_request.request_attempts),

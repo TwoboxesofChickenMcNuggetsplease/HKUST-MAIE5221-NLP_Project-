@@ -128,9 +128,9 @@ def _patch_valid(graph, artifact, proposal, base, operation_id):
         and EvidenceRef(kind="operation", ref_id=operation_id) in artifact.provenance
         and {entry.principal_id: set(entry.rights) for entry in artifact.acl}
         == {
-            graph.grant.subject_id: {"read", "share"},
             graph.root_session.agent_id: {"read"},
             graph.run.owner_id: {"read"},
+            graph.grant.subject_id: {"read", "share"},
             **({graph.reviewer_agent_id: {"read"}} if graph.reviewer_agent_id is not None else {}),
         }
     )
