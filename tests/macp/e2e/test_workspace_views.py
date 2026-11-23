@@ -6,7 +6,7 @@ import json
 import os
 import subprocess
 import sys
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import Future, ThreadPoolExecutor
 from contextlib import contextmanager
 from datetime import datetime
 from pathlib import Path
@@ -15,7 +15,7 @@ from urllib.parse import urlsplit
 
 import pytest
 
-from macp.workspace.views import render_view
+from macp.workspace.views import open_workbench, render_view, workbench_server
 
 E2E = pytest.mark.skipif(os.getenv("MACP_WORKBENCH_E2E") != "1", reason="Requires the integrated A host and Chrome.")
 
@@ -40,22 +40,27 @@ def test_check_with_unknown_origin_preserves_failed_exit_and_missing_provenance(
 
 
 @contextmanager
-def running_host(state, image=None):
-    command = [sys.executable, "-m", "macp.workspace.views", "--state", str(state), "--port", "0"]
-    if image:
-        command.extend(["--image", image])
-    with subprocess.Popen(command, stdout=subprocess.PIPE, text=True) as host, ThreadPoolExecutor(1) as pool:
+def running_host(state, image=None, *, review_mode="off"):
+    ready = Future()
+
+    def serve():
         try:
-            url = pool.submit(host.stdout.readline).result(timeout=45).strip()
-            assert url.startswith("http://127.0.0.1:")
-            yield url
+            with open_workbench(state, image, review_mode) as service, workbench_server(service) as server:
+                ready.set_result(server)
+                server.serve_forever()
+        except BaseException as exc:
+            if not ready.done():
+                ready.set_exception(exc)
+            raise
+
+    with ThreadPoolExecutor(1) as pool:
+        serving = pool.submit(serve)
+        server = ready.result(timeout=45)
+        try:
+            yield server.origin
         finally:
-            host.terminate()
-            try:
-                host.wait(timeout=8)
-            except subprocess.TimeoutExpired:
-                host.kill()
-                host.wait(timeout=8)
+            server.shutdown()
+            serving.result(timeout=30)
 
 
 def cli(state, url, user, path):

@@ -1,0 +1,39 @@
+name: Week 3 workbench
+
+on: [push, pull_request, workflow_dispatch]
+
+permissions:
+  contents: read
+
+jobs:
+  browser:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      MACP_WORKBENCH_E2E: "1"
+      MACP_BROWSER_EVIDENCE: .macp/week3-workbench
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/setup-sandbox-tests
+      - name: Prepare the workbench
+        run: |
+          python -m pip install --no-deps -e .
+          python -m pip install playwright==1.65.2
+          if ! command -v google-chrome >/dev/null; then python -m playwright install --with-deps chrome; fi
+          docker build --iidfile "$RUNNER_TEMP/workbench.iid" -f sandbox/Dockerfile sandbox
+      - name: Verify decisions, clarifications and resume in Chrome
+        run: |
+          export MACP_SANDBOX_IMAGE="$(cat "$RUNNER_TEMP/workbench.iid")"
+          python -m pytest -q -m 'not live' --junitxml="$MACP_BROWSER_EVIDENCE/junit.xml" tests/macp/e2e/test_week3_workbench.py
+          for result in clarify-resume fresh-pair review-accept review-request_changes; do
+            test -s "$MACP_BROWSER_EVIDENCE/$result.json"
+            test -s "$MACP_BROWSER_EVIDENCE/$result.png"
+          done
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: week3-workbench
+          path: .macp/week3-workbench/
+          include-hidden-files: true
+          if-no-files-found: error
+          retention-days: 14

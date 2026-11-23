@@ -6,8 +6,11 @@ import argparse
 import json
 from html import escape
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 from urllib.parse import urlsplit
+
+if TYPE_CHECKING:
+    from macp.workspace.service import WorkspaceService
 
 VIEW_TYPE = "application/vnd.macp.workbench+json"
 
@@ -77,6 +80,61 @@ def _check(operation: str, observation: dict, origin: dict | None) -> str:
     )
 
 
+def _control_view(status: dict) -> str:
+    """Render only the current reader's status and host-issued delivery target."""
+    item = status["item"]
+    attrs = f'data-work="{_text(item["work_item_id"])}" data-revision="{_text(item["revision"])}"'
+    parts = [_fields([("Acknowledged input revision", status["acknowledged_input_revision"]),
+                      ("Input SHA-256", status["input_sha256"])])]
+    review = status["review"]
+    if review:
+        parts.extend(["<h3>Reviewer assessment</h3>", _fields([
+            ("Advisory outcome", review["claimed_outcome"]), ("Reviewer task", review["reviewer_task_id"]),
+            ("Review request", review["review_request_id"]), ("Reviewed snapshot", review["snapshot_sha256"]),
+        ])])
+    receipt = status["last_delivery_review"]
+    if receipt:
+        parts.append(_fields([("Human decision", receipt["decision"]), ("Decision receipt", receipt["review_id"])]))
+    reason = item["waiting_reason"]
+    if item["cancel_requested"] or item["cleanup_status"] in {"pending", "blocked"}:
+        if item["cleanup_status"] != "acknowledged":
+            parts.append("<p>Wait for confirmed cleanup before starting replacement work.</p>")
+    elif reason == "corrected_workflow_requires_new_item" and status["root_state"] in {"succeeded", "failed", "cancelled"}:
+        parts.append("<p>Create a linked work item for the revised requirements.</p>")
+    elif status["root_state"] in {"active", "paused"} and item["delivery_state"] in {"in_progress", "in_review"}:
+        parts.append(f'<form data-command="clarifications" {attrs}><label>Task clarification'
+                     '<textarea name="body" required maxlength="512"></textarea></label>'
+                     '<button>Submit clarification</button></form>')
+        if reason == "input_superseded_resume_fresh_pair" or (
+            reason == "waiting_for_human" and status["input_revision"] > max(1, status["acknowledged_input_revision"])
+        ):
+            parts.append(f'<button data-command="resume" {attrs}>Request resume</button>')
+        elif reason in {"superseded_tool_requires_reconciliation",
+                        "input_superseded_outcome_unresolved_cancel_then_linked_item"}:
+            parts.append("<p>Request cancellation and wait for confirmed cleanup.</p>")
+        elif reason in {"input_superseded_budget_insufficient_cancel_then_linked_item",
+                        "input_superseded_revision_limit_cancel_then_linked_item"}:
+            parts.append("<p>Cancel this task and confirm cleanup before creating a linked task.</p>")
+    target = status["delivery_target"]
+    if (target and item["delivery_state"] in {"in_progress", "in_review"} and not item["cancel_requested"]
+            and item["cleanup_status"] not in {"pending", "blocked"}):
+        coder = target["coder_check_operation_ids"]
+        root = target["root_check_operation_ids"]
+        payload = {
+            "input_revision": status["input_revision"], "input_sha256": status["input_sha256"],
+            "candidate_sha256": target["candidate_sha256"], "snapshot_sha256": target["snapshot_sha256"],
+            "check_operation_ids": [*coder, *root],
+        }
+        parts.extend(["<h3>Reviewed delivery</h3>", _fields([
+            ("Candidate SHA-256", target["candidate_sha256"]), ("Snapshot SHA-256", target["snapshot_sha256"]),
+            ("Coder checks", ", ".join(coder)), ("Independent root checks", ", ".join(root)),
+        ])])
+        for decision in ("accept", "reject"):
+            parts.append(f'<button data-command="delivery-reviews" data-decision="{decision}" '
+                         f'data-target="{_text(json.dumps(payload))}" {attrs}>{decision.title()} delivery</button>')
+    return "".join(parts)
+
+
 def render_view(path: str, data: Any) -> dict:
     if path == "/v1/bootstrap":
         people = ", ".join(_text(p["display_name"]) for p in data["members"])
@@ -106,6 +164,8 @@ def render_view(path: str, data: Any) -> dict:
             for e in data["events"])}
     if path == "/v1/evidence":
         return {"html": _evidence(data)}
+    if path == "/v1/status":
+        return {"html": _control_view(data)}
     raise ValueError("Unsupported workspace view.")
 
 
@@ -192,6 +252,7 @@ async function refresh(s) {
       const query = '?work_item_id='+encodeURIComponent(selected);
       try {
         selection = (await request(s,'/v1/item'+query)).html;
+        selection += (await request(s,'/v1/status'+query)).html;
         detail = (await request(s,'/v1/evidence'+query)).html;
       } catch (error) {
         if (error.status !== 403) throw error;
@@ -287,6 +348,46 @@ byId('compose').onsubmit = async event => {
   } finally { s.sending = false; }
 };
 byId('logout').onclick = () => signOut();
+async function submitControl(element) {
+  const s = current;
+  if (!s || s.selected !== element.dataset.work || s.submitting) return;
+  const command = element.dataset.command;
+  const body = {work_item_id:s.selected, expected_revision:Number(element.dataset.revision)};
+  if (command === 'clarifications') {
+    body.body = element.elements.body.value;
+    if (!body.body.trim()) return;
+  } else if (command === 'delivery-reviews') {
+    Object.assign(body, JSON.parse(element.dataset.target), {decision:element.dataset.decision});
+    if (!confirm(element.textContent + ' for this candidate?')) return;
+  }
+  const signature = JSON.stringify([command,body]);
+  if (s.control?.signature !== signature) s.control = {signature,key:crypto.randomUUID()};
+  body.idempotency_key = s.control.key;
+  s.submitting = true;
+  try {
+    await request(s,'/v1/'+command,body);
+    if (current !== s) return;
+    s.control = null;
+    if (command === 'clarifications' && element.elements.body.value === body.body) element.reset();
+    await refresh(s);
+  } catch (error) {
+    if (current !== s) return;
+    if (error.status === 401) { signOut('Session expired.'); return; }
+    await refresh(s);
+    if (current === s) byId('status').textContent = error.status === 409
+      ? 'Action unavailable for this revision. Check the current task status.'
+      : error.status === 403 ? 'This action requires additional access.'
+      : 'Action was not confirmed. Retry to check its receipt.';
+  } finally { s.submitting = false; }
+}
+byId('selection').onsubmit = event => {
+  const form = event.target.closest('form[data-command]');
+  if (form) { event.preventDefault(); submitControl(form); }
+};
+byId('selection').onclick = event => {
+  const button = event.target.closest('button[data-command]');
+  if (button) submitControl(button);
+};
 byId('refresh').onclick = () => current && refresh(current);
 setInterval(() => { if (current) refresh(current); }, 3500);
 """
@@ -326,7 +427,7 @@ def workbench_server(service: Any, port: int = 0) -> Any:
             path = urlsplit(self.path).path
             if (status == 200 and self.command == "GET" and self.headers.get("Accept") == VIEW_TYPE
                     and path in {"/v1/bootstrap", "/v1/teammates", "/v1/items", "/v1/item", "/v1/messages",
-                                 "/v1/events", "/v1/evidence"}):
+                                 "/v1/events", "/v1/evidence", "/v1/status"}):
                 payload = {**payload, "data": render_view(path, payload["data"])}
             super()._reply(status, payload)
 
@@ -335,33 +436,44 @@ def workbench_server(service: Any, port: int = 0) -> Any:
     return server
 
 
+def open_workbench(state: Path, image: str | None = None, review_mode: str = "off") -> WorkspaceService:
+    from macp.workspace.service import WorkspaceService, read_member_tokens
+
+    if review_mode != "off" and not image:
+        raise ValueError("--review-mode requires the retained fixture image.")
+    db = state / "workspace.sqlite3"
+    tokens = state / "control/member-tokens.json"
+    if not db.is_file() or not tokens.is_file():
+        raise ValueError("Existing workspace database and member control file required.")
+
+    read_member_tokens(tokens)
+    if image:
+        from macp.workspace.fixture_host import fixture_paths, open_fixture_service
+
+        scratch = state / "scratch"
+        vault = fixture_paths(db, scratch, tokens)
+        if not scratch.is_dir() or not (vault / "fixture-vault.sqlite3").is_file():
+            raise ValueError("Existing fixture state required.")
+        return open_fixture_service(db, scratch, image=image, review_mode=review_mode)
+    if db.with_name(db.name + ".fixture-data").exists():
+        raise ValueError("Supply the pinned --image for this retained fixture.")
+    return WorkspaceService(db)
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description="View an existing local workspace using its member credentials.")
     parser.add_argument("--state", type=Path, required=True, help="Existing retained workspace directory.")
     parser.add_argument("--image", help="Pinned Docker image ID for a retained inclusive-sum fixture.")
+    parser.add_argument("--review-mode", choices=("off", "accept", "request_changes"), default="off",
+                        help="Use the same scripted review mode as the retained fixture.")
     parser.add_argument("--port", type=int, default=8765)
     args = parser.parse_args()
     if not 0 <= args.port <= 65535:
         parser.error("Port must be between 0 and 65535.")
-    db = args.state / "workspace.sqlite3"
-    tokens = args.state / "control/member-tokens.json"
-    if not db.is_file() or not tokens.is_file():
-        parser.error("Existing workspace database and member control file required.")
-    from macp.workspace.service import WorkspaceService, read_member_tokens
-
-    read_member_tokens(tokens)
-    if args.image:
-        from macp.workspace.fixture_host import fixture_paths, open_fixture_service
-
-        scratch = args.state / "scratch"
-        vault = fixture_paths(db, scratch, tokens)
-        if not scratch.is_dir() or not (vault / "fixture-vault.sqlite3").is_file():
-            parser.error("Existing fixture state required.")
-        host = open_fixture_service(db, scratch, image=args.image)
-    else:
-        if db.with_name(db.name + ".fixture-data").exists():
-            parser.error("Supply the pinned --image for this retained fixture.")
-        host = WorkspaceService(db)
+    try:
+        host = open_workbench(args.state, args.image, args.review_mode)
+    except ValueError as exc:
+        parser.error(str(exc))
     with host as service, workbench_server(service, args.port) as server:
         print(server.origin, flush=True)
         try:
