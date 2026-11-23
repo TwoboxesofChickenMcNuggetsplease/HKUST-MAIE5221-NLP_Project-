@@ -19,6 +19,20 @@ python -m macp.workspace.views --state $state --image $image --review-mode reque
 ```
 
 Open `http://127.0.0.1:8765/` and sign in with the member's local credential.
+For a retained demo, use its output to select the member who claimed this item.
+In a second PowerShell window set `$run` to the parsed demo output from the
+same state directory as the running service. On D's verification machine the
+following commands start at the root of the main checkout:
+
+```powershell
+$run = Get-Content -Raw .macp/pr24-d-evidence/request_changes.json | ConvertFrom-Json
+$ownerId = $run.claim.command.actor_id
+$members = Get-Content -Raw (Join-Path $run.retained_state 'control/member-tokens.json') | ConvertFrom-Json
+Set-Clipboard -Value $members.tokens.$ownerId
+```
+
+Paste into **Member token** and click **Open workspace**. A sign-in rejection
+can occur if the service was started with a different state directory.
 Select **View evidence**. A reader with artifact access sees the reviewed
 candidate, the advisory model outcome and the independent root check.
 On eligible work, **Submit clarification** records an input revision.
@@ -61,6 +75,32 @@ The final snapshot hash was
 All three observed Reviewer receipts recorded input revision 1, an empty
 included-note list, and null note version and hash. These receipts do not
 establish a versioned note snapshot across both pilot arms.
+
+### Same limits through the claim API
+
+D submitted three independent `inclusive-sum` work items through the
+authenticated host on the same image with 14 model calls, 8,192 tokens and
+600 seconds allowed per root. Each ledger matched the authorized claim and
+each physical request matched its reservation. All final Coder and root
+checks inspected the same candidate within their Run. All three executions
+succeeded. There were zero submitted human corrections or delivery decisions.
+The fake provider's actual token and cost fields were unknown.
+
+| Review mode | Work item / Run | Model / tool calls | Model / tool seconds | Submission to root check (s) |
+| --- | --- | --- | --- | ---: |
+| `off` | `workitem_f852f6b06c8c46928e4478afa106ca60`, `run_83c03584eea549049f03578e3d172f4a` | 6 / 4 | 0.565 / 16.249 | 25.435810 |
+| `accept` | `workitem_59ba919a3aef465bbac4aa1616db7afd`, `run_de497e78ee77438d8dbda0be6969c53a` | 7 / 4 | 0.690 / 19.740 | 28.218744 |
+| `request_changes` | `workitem_8c133d95bba6454fbca2b00836fad1ec`, `run_bf541908d213406ca96e6c5bd06f1658` | 14 / 7 | 1.842 / 29.707 | 50.625091 |
+
+The default path used a root and a Coder. Direct review added one Reviewer
+request. Rework added six Coder and one Reviewer request after the first
+review. All stages used one ledger per Run. The JUnit properties preserve the
+candidate hash, check IDs, request counts by role, timings and item state.
+With `MACP_SANDBOX_IMAGE` set to the immutable image above, reproduce with:
+
+```text
+python -m pytest -q -m sandbox -o junit_family=legacy tests/team_integration/test_member_a_review_budget.py --junitxml=common-root-budget.xml
+```
 
 ## Browser evidence
 
@@ -130,19 +170,20 @@ one scripted model request and zero tool requests.
 
 Before D's changes, A's Week 3 verifier checked all 676 entry files and
 matched the 62 frozen v1 files in Git and on disk. After integration B's
-503-file verifier passed. A's author-specific check flagged three D-owned
-Week 2/3 files: the workbench, its browser test helper and D's Week 3 report.
+503-file verifier passed. A's author-specific check flagged D's workbench,
+its browser test helper, D's Week 3 report and the pilot contract after D
+updated its list of outstanding prerequisites.
 The A checker and its manifest retain their original hashes.
 
 ## Release gate readback
 
 | Gate | Scope of the evidence on this integration |
 | --- | --- |
-| RFT-01 | The historical Week 1 freeze is covered by the baseline checks above. The three D-owned Week 2/3 paths are explicit integration changes. |
+| RFT-01 | The historical Week 1 freeze is covered by the baseline checks above. The four D-owned Week 2/3 paths are explicit integration changes. |
 | RFT-02 through RFT-05 | The existing identity, shared-thread and atomic-claim gates retain their [Week 2 evidence](week-02-d-verification.md). Both rendered roles also passed the 22 field checks on D's own retained Docker Run. |
 | RFT-06 | Direct review and one bounded rework executed with real Docker checks, distinct stage identities and one root ledger per Run. The browser and CLI agreed on the final candidate. |
 | RFT-07 | Chrome submitted a revisioned clarification and resumed the same Run. Candidate-bound acceptance and rejection each produced their own durable receipt. A's [supersession evidence](week-03-member-a-review.md) covers refusal of an obsolete candidate. |
-| RFT-08 | B's [confirmed-note tests](week-03-member-b.md) cover reopening, isolation and withdrawal. D's integrated review runs exercised empty included-note lists. End-to-end consumption of a non-empty, versioned note in this fixture remains unverified. |
+| RFT-08 | All 36 note, grant and resource-scope tests passed on the integrated checkout. B's worker consumed a confirmed note in a fresh session, and C's broker denied ungranted reads. The PR 24 fixture constructs its Reviewer without a note store and its Coder records no snapshot hash. A non-empty confirmed note through this fixture still requires host wiring. |
 | RFT-09 | A's [recovery evidence](week-03-member-a.md) and the integrated offline selection exercise process exits and racing receipt consumers. The browser also read each human decision again after reopening the same workspace. |
 | RFT-10 | The public running-container cancellation case passed. The suite checks acknowledged cleanup and a fenced queued Reviewer. Windows host filesystem coverage is reported separately above. |
 | RFT-11 | Real Chrome sessions and CLI confirmed the shared thread/board, private evidence, current target and persisted human decisions. Read-only replay matched 22 fields. |
@@ -154,5 +195,13 @@ PR 24 supplies the fixed Coder-Reviewer path for `inclusive-sum`. Its
 `off` mode still admits both a root and a Coder. The CLI accepts only
 `inclusive-sum`. RFT-12 therefore has zero matched pairs. A's remaining
 handoff is a single-agent entry point and `display-name` support for both
-arms with the same configurable root limits and checks. Live model trials
+arms using the same claim limits and trusted checks. The shipped claim API
+already accepts the common limits used above. Live model trials
 remain deferred. [Pilot input contract](pipeline-report-contract.md)
+
+The standalone note and scope receipt is `note-scope-native.xml` beside
+`common-root-budget.xml` in the local evidence directory. To reproduce:
+
+```text
+python -m pytest -q tests/macp/unit/test_teammate_notes.py tests/macp/unit/test_week3_scope.py tests/macp/integration/test_workspace_artifact_scope.py
+```

@@ -112,7 +112,9 @@ A's workspace and the original inclusive-sum Docker repair passed the
 The published D commit `010721e` also passed both CI Chrome cases. D later
 verified all four generic repair controls and the registered text export with
 [C's declared inputs and A's export bridge](week-02.md#d-verification-with-cs-declared-inputs).
-The tested workspace host runs one root-plus-Coder fixture. A single-agent mode and a fixed Coder-Reviewer mode
-over the same fixtures, checks and budget remain prerequisites for paired
-trials. Model-performance measurements require an approved live configuration.
+On A commit `e1df252` D ran the root-plus-Coder, direct review and one-rework
+scenarios for `inclusive-sum` under identical root claim limits. The same-image
+run IDs and measurements are in the [workbench record](week-03-d-workbench.md#same-limits-through-the-claim-api).
+The single-agent entry point and the second fixture in both modes are still
+required for the paired pilot. Model-performance measurements require an approved live configuration.
 [Current release results](week-03.md)

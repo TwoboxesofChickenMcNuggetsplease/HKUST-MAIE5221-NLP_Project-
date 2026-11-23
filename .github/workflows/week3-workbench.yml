@@ -29,6 +29,10 @@ jobs:
             test -s "$MACP_BROWSER_EVIDENCE/$result.json"
             test -s "$MACP_BROWSER_EVIDENCE/$result.png"
           done
+      - name: Verify fixture accounting under equal claim limits
+        run: |
+          export MACP_SANDBOX_IMAGE="$(cat "$RUNNER_TEMP/workbench.iid")"
+          python -m pytest -q -m sandbox -o junit_family=legacy tests/team_integration/test_member_a_review_budget.py --junitxml="$MACP_BROWSER_EVIDENCE/common-root-budget.xml"
       - uses: actions/upload-artifact@v4
         if: always()
         with:
