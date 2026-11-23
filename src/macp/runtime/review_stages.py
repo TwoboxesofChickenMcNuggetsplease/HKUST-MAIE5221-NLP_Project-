@@ -562,7 +562,7 @@ def account(controller, turn, started):
         hold = tx.get_reservation(req.budget_reservation_id)
         if hold is None or hold.state != "reserved":
             raise RuntimeBlocked("review_request_accounting_unavailable")
-        if record is not None:
+        if record is not None and record.request_attempts > 0:
             tx.record_usage(
                 Usage(
                     usage_id=stable_id("usage", req.request_id),

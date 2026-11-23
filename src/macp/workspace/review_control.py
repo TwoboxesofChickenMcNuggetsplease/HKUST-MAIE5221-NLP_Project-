@@ -43,6 +43,7 @@ CONTROL_SCHEMA = (
 )
 
 TERMINAL_ROOT = frozenset(("succeeded", "failed", "cancelled"))
+MAX_PENDING_CLARIFICATIONS = 8
 RootState = Callable[[Member, str], str | None]
 TargetResolver = Callable[[Member, str], DeliveryTarget | None]
 
@@ -117,7 +118,10 @@ class ReviewControlMixin:
                     "use a linked new item after the root has stopped."
                 )
             # A required message may not be dropped from B's bounded prompt.
-            if item.input_revision - max(1, item.acknowledged_input_revision) >= 8:
+            if (
+                item.input_revision - max(1, item.acknowledged_input_revision)
+                >= MAX_PENDING_CLARIFICATIONS
+            ):
                 raise WorkspaceConflictError(
                     "Await a worker receipt before adding further input."
                 )
@@ -158,6 +162,20 @@ class ReviewControlMixin:
             self._update("work_items", item.work_item_id, updated)
             self._remember(current, request, digest, updated)
             return updated
+
+    def bounded_input_cursor(
+        self, work_item_id: str, *, after_revision: int, input_revision: int
+    ) -> int:
+        """Move the cursor past old history only if the host already observed it."""
+        from macp.workspace.store import WorkspaceConflictError
+
+        window_start = input_revision - MAX_PENDING_CLARIFICATIONS
+        if after_revision >= window_start:
+            return after_revision
+        item = self.work_item(work_item_id)
+        if item is None or window_start > item.acknowledged_input_revision:
+            raise WorkspaceConflictError("The prompt cannot omit unseen corrections.")
+        return window_start
 
     def revision_inputs(
         self, member: Member, work_item_id: str, after_revision: int
@@ -472,7 +490,7 @@ class ReviewControlMixin:
         return review if review is not None and review.target == target else None
 
     def observed_request_metrics(self, member: Member, work_item_id: str) -> dict:
-        """Count reported dispatches, never estimate missing usage from a reserved budget."""
+        """Count durable attempts independently of start/resume command completion."""
         from macp.workspace.resume_control import ResumeCommand
         from macp.workspace.store import WorkspaceAuthorizationError
 
@@ -481,6 +499,13 @@ class ReviewControlMixin:
             raise WorkspaceAuthorizationError(
                 "Run accounting is available only to its claimant."
             )
+        # Usage has one row per (request_id, request_attempt_index). Commands
+        # report on those same attempts, so adding their counts would repeat them.
+        observed = self._connection.execute(
+            "SELECT COUNT(*) FROM usage WHERE run_id = ("
+            "SELECT run_id FROM collab_bindings WHERE work_item_id = ?)",
+            (work_item_id,),
+        ).fetchone()[0]
         start = self.start_for_item(work_item_id)
         commands = [] if start is None else [start]
         if self.has_resume_schema():
@@ -493,9 +518,7 @@ class ReviewControlMixin:
             )
         counts = [command.model_requests for command in commands]
         return {
-            "observed_model_requests": sum(
-                value for value in counts if value is not None
-            ),
+            "observed_model_requests": observed,
             "reported_model_requests": sum(counts)
             if all(
                 command.state == "applied" and command.model_requests is not None

@@ -14,7 +14,7 @@ import secrets
 import sqlite3
 import threading
 from contextlib import contextmanager
-from datetime import timedelta
+from datetime import datetime, timedelta
 from pathlib import Path
 from uuid import uuid4
 
@@ -309,6 +309,19 @@ class WorkspaceStore(ReviewControlMixin, ResumeStoreMixin, StageStoreMixin):
                 "SELECT data FROM collab_bindings WHERE work_item_id=?", (work_item_id,)
             )
         )
+
+    def deadline_candidates(self, now: datetime) -> tuple[ExecutionBinding, ...]:
+        """Prefilter due bindings in the shared database without loading run graphs."""
+        self._check()
+        rows = self._connection.execute(
+            """SELECT binding.data FROM collab_bindings AS binding
+               JOIN runs AS run ON run.run_id = binding.run_id
+               WHERE json_extract(run.data, '$.state') = 'active'
+                 AND julianday(json_extract(run.data, '$.wall_deadline_at')) <= julianday(?)""",
+            (now.isoformat(),),
+        )
+        # RuntimeController still checks the exact deadline and all live state.
+        return tuple(ExecutionBinding.model_validate_json(row[0]) for row in rows)
 
     def pending_commands(self) -> tuple[WorkspaceCommand, ...]:
         self._check()

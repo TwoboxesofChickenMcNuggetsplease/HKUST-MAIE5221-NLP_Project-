@@ -188,6 +188,90 @@ def test_human_superseded_coder_reopens_as_one_fresh_pair_only_on_explicit_resum
         assert len(reboot.workspace.resume_commands_for(work_id)) == 1
 
 
+def test_ninth_clarification_reaches_fresh_coder_and_reviewer_after_restart(
+    tmp_path, week02_no_network, monkeypatch
+):
+    sandbox = BoundaryDouble()
+    with host(tmp_path, sandbox) as service:
+        token = next(iter(service.setup.tokens.values()))
+        post, start, _ = submit(service, token, model_budget=14)
+        work_id = start["work_item_id"]
+        for index in range(8):
+            updated = post(
+                "clarifications",
+                work_item_id=work_id,
+                expected_revision=service.workspace.work_item(work_id).revision,
+                idempotency_key=f"before-start-{index}",
+                body=f"Preserve fixture behavior as specified in note {index + 1}.",
+            )
+            assert updated["input_revision"] == index + 2
+        with pytest.raises(APIError, match="revision_or_idempotency_conflict"):
+            clarify(service, post, work_id)
+        start["expected_revision"] = updated["revision"]
+        with monkeypatch.context() as hook:
+            hook.setattr(review_pipeline, "_review", stop)
+            initial = post("start", **start)["command"]
+        assert (initial["state"], initial["model_requests"]) == ("uncertain", 6)
+        item = service.workspace.work_item(work_id)
+        assert item.input_revision == item.acknowledged_input_revision == 9
+        assert clarify(service, post, work_id)["input_revision"] == 10
+        assert service.workspace.work_item(work_id).waiting_reason == FRESH
+
+    with host(tmp_path, sandbox) as reopened:
+        item = reopened.workspace.work_item(work_id)
+        payload = {
+            "work_item_id": work_id,
+            "expected_revision": item.revision,
+            "idempotency_key": "resume-ninth-clarification",
+        }
+        resumed = reopened.request(
+            token, "POST", "/v1/resume", json.dumps(payload).encode()
+        )["data"]["command"]
+        assert (resumed["state"], resumed["model_requests"], resumed["error_code"]) == (
+            "applied",
+            7,
+            None,
+        ), resumed
+        bridge = reopened.bridge
+        engine = bridge.controller
+        receipt = bridge._receipt(reopened.workspace.command_for_item(work_id))
+        graph = engine.load(receipt)
+        (current,) = engine.committed_stage_records(receipt)
+        (final,) = bridge.root_final_records(receipt)
+        recorded = stages.review_record(engine, receipt, 1)
+        assert graph.round_index == 1
+        assert current.source_input_revision == final.source_input_revision == 10
+        assert recorded.report.evidence.snapshot == current.candidate_snapshot
+        assert recorded.report.decision.args.claimed_outcome == "completed"
+        assert len(sandbox.calls) == 3  # Original, rework, and independent root checks.
+
+        owner = reopened.setup.members[0]
+        originals = reopened.workspace.revision_inputs(owner, work_id, 1)
+        assert [revision for revision, _ in originals] == list(range(2, 11))
+        first_coder = reopened.workspace.coder_receipts(
+            work_id, graph.attempt.attempt_id
+        )[0]
+        for turn in (first_coder, recorded.turn):
+            ack = reopened.workspace._get(
+                "input_receipts", turn.identity.request_id, InputAcknowledgement
+            )
+            assert turn.input_revision == ack.input_revision == 10
+            # Only previously observed input can roll off.
+            assert 1 < ack.after_revision <= 9
+            assert tuple(m.source.input_revision for m in turn.corrections) == tuple(
+                range(ack.after_revision + 1, 11)
+            )
+            assert all(m.included and not m.truncated for m in turn.corrections)
+            assert ack.message_hashes == tuple(
+                hashlib.sha256(message.body.encode("utf-8")).hexdigest()
+                for revision, message in originals
+                if revision > ack.after_revision
+            )
+            assert ack.projected_message_hashes == tuple(
+                m.message_sha256 for m in turn.corrections
+            )
+
+
 @pytest.mark.parametrize(
     ("boundary", "cap", "cause"),
     [
