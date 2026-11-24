@@ -864,25 +864,33 @@ samp {
   --role-soft: #eee8fb;
 }
 
-.role-lead {
+.role-lead,
+.role-chief_editor,
+.role-fund_manager {
   --role-color: #2e5bff;
   --role-soft: #e4eaff;
   --role-ink: #173aae;
 }
 
-.role-dev {
+.role-dev,
+.role-reporter,
+.role-research {
   --role-color: #2f7d4f;
   --role-soft: #e3f3e8;
   --role-ink: #1d5233;
 }
 
-.role-qa {
+.role-qa,
+.role-fact_checker,
+.role-risk {
   --role-color: #d98b16;
   --role-soft: #fbefd4;
   --role-ink: #8f5a08;
 }
 
-.role-release {
+.role-release,
+.role-editor,
+.role-marketing {
   --role-color: #7b4fd1;
   --role-soft: #eee8fb;
   --role-ink: #4e2f8c;

@@ -6,6 +6,8 @@ from typing import Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_validator
 
+from macp.workspace.midtest_roles import Role
+
 COURSE_MODEL = "t2_hkgai-v3_fp8_1m_e7"
 ReceiptProvider = Literal["hkgai", "openai-compatible"]
 ModelID = Annotated[str, StringConstraints(pattern=r"^[A-Za-z0-9][A-Za-z0-9._:/@+-]{0,255}$")]
@@ -69,7 +71,7 @@ class BReceipt(_Record):
     transport: Literal["httpx_mock", "https"] = "httpx_mock"
     provider: ReceiptProvider
     model: ModelID
-    target_role: Literal["lead", "dev", "qa", "release"]
+    target_role: Role
     request_id: Annotated[str, Field(pattern=r"^request_[0-9a-f]{32}$")]
     max_output_tokens: Annotated[int, Field(ge=1, le=16384)]
     elapsed_ms: Annotated[float, Field(ge=0, allow_inf_nan=False)]

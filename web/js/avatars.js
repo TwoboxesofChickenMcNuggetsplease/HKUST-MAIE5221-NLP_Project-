@@ -123,12 +123,13 @@ const ACCESSORIES = {
 };
 
 export function avatarSvg(role, size = 36) {
-  const palette = PALETTE[role] || PALETTE.lead;
+  const avatar = ROLES[role]?.avatar || role;
+  const palette = PALETTE[avatar] || PALETTE.lead;
   const parts = [];
   rect(parts, 0, 0, 16, 16, palette.soft);
   baseBody(parts, palette);
   baseHead(parts);
-  ACCESSORIES[role]?.(parts, palette);
+  ACCESSORIES[avatar]?.(parts, palette);
   const label = ROLES[role]?.name || "Role";
   return `<svg viewBox="0 0 16 16" width="${size}" height="${size}" shape-rendering="crispEdges" role="img" aria-label="${label} pixel avatar" focusable="false">${parts.join("")}</svg>`;
 }

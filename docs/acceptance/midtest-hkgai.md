@@ -1,5 +1,7 @@
 # Run the software Mid Test with HKGAI
 
+For all three scenarios and staged deliverable generation, see the [course runner](midtest-course.md).
+
 The authenticated group host can send a turn to `t2_hkgai-v3_fp8_1m_e7` at `https://api1.hkgai.net/v1/chat/completions`. It reads the four software role prompts from the operator's local course archive. Each turn sends only the target role prompt, the question, and authorized group context. Starting the server, creating a group, or reading history and receipts makes no model call. A new question or answer can incur usage. The default maximum is 4096 output tokens per turn. Set `--max-output-tokens` on the server to change it.
 
 This guide uses the fixed course preset. To supply a key, base URL and model from a front end, see the [configurable provider API](midtest-provider-config.md).

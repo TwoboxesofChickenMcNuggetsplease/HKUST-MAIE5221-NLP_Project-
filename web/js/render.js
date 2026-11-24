@@ -1,10 +1,11 @@
 import {
   PRESET,
   ROLES,
-  ROLE_ORDER,
   STATUS_DETAILS,
   STATUS_LABELS,
   findMessage,
+  groupLead,
+  groupRoles,
   isFirstTurn,
   roleName,
   state,
@@ -238,9 +239,10 @@ export function receiptSummary(receipt) {
     Number.isInteger(receipt.usage.completion_tokens)
       ? (receipt.usage.prompt_tokens || 0) + (receipt.usage.completion_tokens || 0)
       : null);
+  const success = receipt.transport === "httpx_mock" ? "Offline mock succeeded" : "Call succeeded";
   return Number.isInteger(total)
-    ? `Call succeeded · ${total} tokens`
-    : "Call succeeded · usage unknown";
+    ? `${success} · ${total} tokens`
+    : `${success} · usage unknown`;
 }
 
 function statusForUi() {
@@ -488,7 +490,7 @@ function timelineEmptyHtml() {
   return `<div class="empty-state">
     <div class="empty-state__art" aria-hidden="true">${pixelTerminalSvg()}</div>
     <h2>No messages yet</h2>
-    <p>Lead gets the first question. After you send it, the workbench waits for the complete model reply before displaying it.</p>
+    <p>${escapeHtml(openingHint())}. The workbench displays the model reply once it is complete.</p>
     <button class="btn btn--primary" type="button" data-action="focus-composer">Write the first question</button>
   </div>`;
 }
@@ -507,12 +509,31 @@ function pixelTerminalSvg() {
   </svg>`;
 }
 
+function openingHint() {
+  const lead = groupLead();
+  if (lead) {
+    return `${roleName(lead)} gets the first question`;
+  }
+  return state.currentGroupId ? "Waiting for group roles" : "Create or open a group to see its roles";
+}
+
 function renderRoles() {
+  const roles = groupRoles();
+  const count = $("role-count");
+  const note = $("role-note");
+  if (count) {
+    count.textContent = String(roles.length);
+  }
+  if (note) {
+    note.textContent = roles.length
+      ? `${openingHint()}. You can pick any role for later questions.`
+      : `${openingHint()}.`;
+  }
   const list = $("role-list");
   if (!list) {
     return;
   }
-  list.innerHTML = ROLE_ORDER.map((roleId) => {
+  list.innerHTML = roles.map((roleId) => {
     const role = ROLES[roleId];
     const current = state.targetRole === roleId ? 'aria-current="true"' : "";
     return `<li>
@@ -629,7 +650,7 @@ function renderHeader() {
   }
   const title = $("chat-title");
   if (title) {
-    title.textContent = state.currentGroup?.name || "Software group";
+    title.textContent = state.currentGroup?.name || "No group selected";
   }
   const sub = $("chat-sub");
   if (sub) {
@@ -637,9 +658,9 @@ function renderHeader() {
       const count = state.messages.filter((message) => !message.localStatus).length;
       sub.textContent = `${count} saved message${count === 1 ? "" : "s"} · #${shortId(
         state.currentGroup.group_id,
-      )} · Lead gets the first question`;
+      )} · ${openingHint()}`;
     } else {
-      sub.textContent = "Lead gets the first question · Replies appear when complete";
+      sub.textContent = openingHint();
     }
   }
 
@@ -667,13 +688,13 @@ function renderHeader() {
 
   const select = $("target-role");
   if (select) {
-    select.innerHTML = ROLE_ORDER.map(
+    select.innerHTML = groupRoles().map(
       (roleId) =>
         `<option value="${roleId}">${escapeHtml(ROLES[roleId].name)} · ${escapeHtml(
           ROLES[roleId].label,
         )}</option>`,
     ).join("");
-    select.value = state.targetRole;
+    select.value = state.targetRole || "";
   }
 }
 
@@ -875,6 +896,9 @@ function receiptCard(receipt) {
     <dl class="receipt-meta">
       <dt>Model used</dt><dd>${escapeHtml(receipt.model || "Unknown")}</dd>
       <dt>Provider</dt><dd>${escapeHtml(receipt.provider || "Unknown")}</dd>
+      <dt>Transport</dt><dd>${escapeHtml(
+        receipt.transport === "httpx_mock" ? "Offline mock" : receipt.transport || "Unknown",
+      )}</dd>
       <dt>HTTP</dt><dd>${Number.isInteger(receipt.http_status) ? escapeHtml(String(receipt.http_status)) : "Unknown"}</dd>
       <dt>Sent</dt><dd>${escapeHtml(sentLabel(receipt))}</dd>
       <dt>Attempts</dt><dd>${Number.isInteger(receipt.request_attempts) ? escapeHtml(String(receipt.request_attempts)) : "Unknown"}</dd>
@@ -930,6 +954,9 @@ function renderReceipts() {
     count.textContent = String(state.receipts.length);
   }
   if (roleFilter) {
+    roleFilter.innerHTML = '<option value="all">All roles</option>' + groupRoles().map(
+      (roleId) => `<option value="${roleId}">${escapeHtml(roleName(roleId))}</option>`,
+    ).join("");
     roleFilter.value = state.receiptFilterRole;
   }
   if (stateFilter) {
@@ -1036,19 +1063,20 @@ export function updateComposerState() {
 
   const blockedByPending = Boolean(state.pending);
   const noGroup = !state.currentGroupId;
+  const groupReady = !noGroup && !state.loading.group && Boolean(groupLead());
   const missingQuestions = state.questionsInterface === "missing";
   const first = isFirstTurn();
   const replying = Boolean(state.replyTo);
 
   if (select) {
     select.disabled =
-      state.sending || blockedByPending || first || noGroup || replying;
+      state.sending || blockedByPending || first || !groupReady || replying;
   }
   input.disabled = state.sending;
   send.disabled =
     state.sending ||
     blockedByPending ||
-    noGroup ||
+    !groupReady ||
     missingQuestions ||
     !input.value.trim();
 
@@ -1064,7 +1092,7 @@ export function updateComposerState() {
     if (replying) {
       hint.textContent = `This follow-up goes to ${roleName(state.replyTo.role)}`;
     } else if (first) {
-      hint.textContent = "Lead gets the first question";
+      hint.textContent = openingHint();
     } else if (state.sending) {
       hint.textContent = "Waiting for the complete model reply";
     } else if (blockedByPending) {

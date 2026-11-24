@@ -480,7 +480,7 @@ function configErrorMessage(error) {
   const map = {
     invalid_request: "One or more fields are invalid. Check the HTTPS URL, model name, and output limit.",
     provider_origin_denied:
-      "The backend has not approved this HTTPS gateway. Ask an administrator to add it with --allow-provider-origin and try again.",
+      "The backend has not approved this HTTPS gateway. Use an approved HKGAI or DeepSeek API URL.",
     scope_denied: "Owner access is required to read or change model settings.",
     provider_configuration_disabled:
       "This backend mode does not allow model settings to be changed from the workbench.",

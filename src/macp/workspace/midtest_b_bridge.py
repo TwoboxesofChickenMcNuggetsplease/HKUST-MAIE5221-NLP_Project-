@@ -19,7 +19,6 @@ from macp.workspace.midtest_b_adapter import (
 )
 from macp.workspace.midtest_contract import (
     MAX_REPLY_BYTES,
-    ROLES,
     AdapterReply,
     AuthorizedTurn,
     BReceipt,
@@ -28,8 +27,9 @@ from macp.workspace.midtest_provider import (
     ProviderConfig,
     provider_endpoint,
 )
+from macp.workspace.midtest_roles import ALL_ROLES
 
-SYNTHETIC_PROMPTS = MappingProxyType({role: f"Synthetic offline {role} role prompt." for role in ROLES})
+SYNTHETIC_PROMPTS = MappingProxyType({role: f"Synthetic offline {role} role prompt." for role in ALL_ROLES})
 _SYNTHETIC_SETTINGS = MappingProxyType({
     "HKGAI_BASE_URL": "https://midtest.invalid/v1/",
     "HKGAI_API_KEY": "offline-placeholder-not-a-credential",
@@ -115,8 +115,15 @@ class OfflineBGroupAdapter(_BGroupAdapter):
 class LiveBGroupAdapter(_BGroupAdapter):
     transport = "https"
 
-    def __init__(self, prompts: Mapping[str, str], key: str, max_output_tokens: int) -> None:
-        self._adapter = LiveSoftwareGroupClient(prompts, key, max_output_tokens)
+    def __init__(
+        self,
+        prompts: Mapping[str, str],
+        key: str,
+        max_output_tokens: int,
+        *,
+        enable_thinking: bool | None = None,
+    ) -> None:
+        self._adapter = LiveSoftwareGroupClient(prompts, key, max_output_tokens, enable_thinking=enable_thinking)
 
 
 class ConfigurableLiveBGroupAdapter(_BGroupAdapter):

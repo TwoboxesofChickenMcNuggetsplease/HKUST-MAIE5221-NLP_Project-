@@ -1,7 +1,7 @@
-import { ROLE_ORDER, createIdempotencyKey } from "./state.js";
+import { createIdempotencyKey, isCourseRole } from "./state.js";
 
 /**
- * Same-origin adapter for the real Mid Test host (develop @ 807a8cd).
+ * Same-origin adapter for the real Mid Test course host.
  *
  * Provider configuration: /v1/midtest/provider-config
  * Groups: create /v1/midtest/groups, read /v1/midtest/group?group_id=...
@@ -165,7 +165,7 @@ function asString(value) {
 
 export function normalizeRole(value) {
   const raw = typeof value === "string" ? value.trim().toLowerCase() : "";
-  if (ROLE_ORDER.includes(raw)) {
+  if (isCourseRole(raw)) {
     return raw;
   }
   if (raw === "user" || raw === "human" || raw === "requester" || raw === "instructor") {
@@ -270,13 +270,13 @@ export function normalizeReceipt(raw, meta = {}) {
     return null;
   }
   const usage = raw.usage && typeof raw.usage === "object" ? raw.usage : {};
+  const role = pick(raw, ["target_role", "role"]);
   return {
     request_id: asString(pick(raw, ["request_id", "receipt_id", "id"])) || "",
-    target_role: ROLE_ORDER.includes(pick(raw, ["target_role", "role"]))
-      ? pick(raw, ["target_role", "role"])
-      : null,
+    target_role: isCourseRole(role) ? role : null,
     model: asString(pick(raw, ["model", "requested_model", "actual_model"])),
     provider: asString(raw.provider),
+    transport: asString(raw.transport),
     outcome: asString(pick(raw, ["outcome", "result"])) || null,
     http_status: asInt(pick(raw, ["http_status", "status_code"])),
     request_sent:
@@ -311,6 +311,7 @@ export function normalizeArtifact(raw, index = 0) {
     return null;
   }
   const text = asString(pick(raw, ["text", "content", "text_content"]));
+  const role = pick(raw, ["producer_role", "role"]);
   return {
     artifact_id:
       asString(pick(raw, ["artifact_id", "id"])) || `artifact_remote_${index + 1}`,
@@ -321,9 +322,7 @@ export function normalizeArtifact(raw, index = 0) {
       asString(pick(raw, ["kind", "type", "media_type", "content_type"])) || "Text",
     size_bytes: asInt(pick(raw, ["size_bytes", "size"])),
     sha256: asString(pick(raw, ["sha256", "content_hash", "digest"])),
-    producer_role: ROLE_ORDER.includes(pick(raw, ["producer_role", "role"]))
-      ? pick(raw, ["producer_role", "role"])
-      : null,
+    producer_role: isCourseRole(role) ? role : null,
     message_id: asString(pick(raw, ["message_id"])),
     created_at: asString(pick(raw, ["created_at", "timestamp"])),
     content_preview: text && text.length <= 200_000 ? text : null,
@@ -337,9 +336,9 @@ export function normalizeMessage(raw, index = 0) {
   }
   const kind = asString(raw.kind) || "role_reply";
   const human = kind === "question" || kind === "answer";
-  const targetRole = ROLE_ORDER.includes(raw.role)
+  const targetRole = isCourseRole(raw.role)
     ? raw.role
-    : ROLE_ORDER.includes(raw.target_role)
+    : isCourseRole(raw.target_role)
       ? raw.target_role
       : null;
   const text = pick(raw, ["text", "content", "body"]);
@@ -564,17 +563,21 @@ function normalizeTurn(payload) {
   const reply = replyRaw && typeof replyRaw === "object"
     ? normalizeMessage(replyRaw, 1)
     : null;
-  const receipt = data.receipt ? normalizeReceipt(data.receipt) : reply?.receipt || null;
+  const receipt = data.receipt
+    ? normalizeReceipt(data.receipt, {
+        input_message_id: input?.message_id,
+        sequence: input?.sequence,
+        observation: "recorded",
+      })
+    : reply?.receipt || null;
   const artifacts = asArray(data.artifacts)
     .map((item, index) => normalizeArtifact(item, index))
     .filter(Boolean);
-  // The host publishes a turn's artifacts on the input message (for example
-  // the question brief), not on the role reply. Attach them where they belong.
-  const artifactOwner = input || reply;
-  if (artifactOwner && artifacts.length) {
-    artifactOwner.artifacts = artifacts;
+  // The host stores the artifact refs on the published reply in history.
+  if (reply && artifacts.length) {
+    reply.artifacts = artifacts;
     for (const artifact of artifacts) {
-      artifact.message_id = artifact.message_id || artifactOwner.message_id;
+      artifact.message_id = artifact.message_id || reply.message_id;
     }
   }
   return { input, reply, receipt, artifacts, raw: data };

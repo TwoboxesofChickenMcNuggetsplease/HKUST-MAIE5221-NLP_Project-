@@ -1,3 +1,7 @@
+function courseRole(id, name, label, avatar) {
+  return Object.freeze({ id, name, label, avatar });
+}
+
 export const ROLES = Object.freeze({
   lead: Object.freeze({
     id: "lead",
@@ -39,9 +43,28 @@ export const ROLES = Object.freeze({
     soft: "#eee8fb",
     ink: "#4e2f8c",
   }),
+  chief_editor: courseRole("chief_editor", "Chief Editor", "Editorial Direction", "lead"),
+  reporter: courseRole("reporter", "Reporter", "Reporting and Research", "dev"),
+  fact_checker: courseRole("fact_checker", "Fact Checker", "Evidence Verification", "qa"),
+  editor: courseRole("editor", "Editor", "Editing and Publishing", "release"),
+  fund_manager: courseRole("fund_manager", "Fund Manager", "Portfolio Strategy", "lead"),
+  research: courseRole("research", "Research", "Investment Research", "dev"),
+  risk: courseRole("risk", "Risk", "Risk Management", "qa"),
+  marketing: courseRole("marketing", "Marketing", "Client Communication", "release"),
 });
 
-export const ROLE_ORDER = Object.freeze(["lead", "dev", "qa", "release"]);
+export function isCourseRole(role) {
+  return typeof role === "string" && Object.hasOwn(ROLES, role);
+}
+
+export function groupRoles(group = state.currentGroup) {
+  // The host emits the roster in course order, with the opening role first.
+  return Object.keys(group?.roles || {}).filter(isCourseRole);
+}
+
+export function groupLead(group = state.currentGroup) {
+  return groupRoles(group)[0] || null;
+}
 
 export const PRESET = Object.freeze({
   base_url: "https://api1.hkgai.net/v1",
@@ -106,7 +129,7 @@ export const state = {
   artifacts: [],
   receipts: [],
   replyTo: null,
-  targetRole: "lead",
+  targetRole: null,
   sending: false,
   pending: null,
   notices: [],
@@ -182,7 +205,7 @@ export function createIdempotencyKey() {
 }
 
 export function roleName(role) {
-  return ROLES[role]?.name || "System";
+  return isCourseRole(role) ? ROLES[role].name : "System";
 }
 
 export function roleLabel(role) {
@@ -216,7 +239,7 @@ export function resetGroupView() {
   state.artifacts = [];
   state.receipts = [];
   state.replyTo = null;
-  state.targetRole = "lead";
+  state.targetRole = null;
   state.pending = null;
   state.sending = false;
 }

@@ -6,7 +6,7 @@
     <meta name="color-scheme" content="light" />
     <meta
       name="description"
-      content="MACP Mid Test software team workbench for Lead, Dev, QA, and Release: conversations, artifacts, and model call receipts."
+      content="MACP Mid Test workbench for software, newsroom, and fund teams: conversations, artifacts, and model call receipts."
     />
     <title>Pixel Software Works · MACP Mid Test</title>
     <link rel="stylesheet" href="./css/app.css" />
@@ -169,10 +169,10 @@
             <section class="rail-section">
               <div class="rail-section__head">
                 <h2 class="rail-title pixel">ROLES</h2>
-                <span class="rail-count">4</span>
+                <span class="rail-count" id="role-count">0</span>
               </div>
               <ul class="role-list" id="role-list"></ul>
-              <p class="rail-note">Ask Lead first. You can pick any role for later questions.</p>
+              <p class="rail-note" id="role-note">Create or open a group to see its roles.</p>
             </section>
           </div>
 
@@ -193,8 +193,8 @@
         <section class="chat-panel panel" aria-label="Message timeline">
           <header class="chat-head">
             <div>
-              <h1 class="chat-title" id="chat-title">Software group</h1>
-              <p class="chat-sub" id="chat-sub">Lead gets the first question</p>
+              <h1 class="chat-title" id="chat-title">No group selected</h1>
+              <p class="chat-sub" id="chat-sub">Create or open a group to see its roles</p>
             </div>
             <div class="chat-head__meta">
               <span class="status-badge" id="call-status-badge" data-state="unconfigured">Not configured</span>
@@ -229,7 +229,7 @@
               <div class="composer__target">
                 <label class="composer__label" for="target-role">To</label>
                 <select class="select" id="target-role" name="target_role"></select>
-                <span class="composer__target-hint" id="target-hint">Lead gets the first question</span>
+                <span class="composer__target-hint" id="target-hint">Create or open a group to see its roles</span>
               </div>
               <textarea
                 class="composer__input"
@@ -285,10 +285,6 @@
               <div class="filter-bar" aria-label="Receipt filters">
                 <select class="select select--compact" id="receipt-role-filter" aria-label="Filter receipts by role">
                   <option value="all">All roles</option>
-                  <option value="lead">Lead</option>
-                  <option value="dev">Dev</option>
-                  <option value="qa">QA</option>
-                  <option value="release">Release</option>
                 </select>
                 <select class="select select--compact" id="receipt-state-filter" aria-label="Filter receipts by outcome">
                   <option value="all">All outcomes</option>

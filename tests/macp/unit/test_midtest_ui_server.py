@@ -11,6 +11,7 @@ import unittest
 from http.client import HTTPConnection
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from typing import ClassVar
 
 ROOT = Path(__file__).resolve().parents[3]
 SCRIPT = ROOT / "scripts" / "midtest_ui_server.py"
@@ -31,7 +32,7 @@ server_module = _load_module()
 
 
 class UpstreamState:
-    requests: list[dict] = []
+    requests: ClassVar[list[dict]] = []
     lock = threading.Lock()
 
     @classmethod
@@ -70,7 +71,7 @@ class FakeUpstream(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(data)
 
-    def do_GET(self):  # noqa: N802
+    def do_GET(self):
         body = self._read_body()
         UpstreamState.record(self, body)
         if self.path == "/v1/bootstrap":
@@ -216,7 +217,7 @@ class FakeUpstream(BaseHTTPRequestHandler):
             {"api_version": "midtest-api/1", "error": {"code": "endpoint_not_found"}},
         )
 
-    def do_POST(self):  # noqa: N802
+    def do_POST(self):
         body = self._read_body()
         UpstreamState.record(self, body)
         if self.path == "/v1/midtest/provider-config":
@@ -373,7 +374,7 @@ class TestMidtestUIProxy(unittest.TestCase):
         cls.proxy = server_module.MidtestUIServer(
             ("127.0.0.1", 0),
             static_root=WEB,
-            upstream=f"http://127.0.0.1:{upstream_port}",
+            upstream=f"http://localhost:{upstream_port}",
             token_file=cls.token_file,
             user_id=None,
             upstream_timeout=5.0,
@@ -431,6 +432,10 @@ class TestMidtestUIProxy(unittest.TestCase):
         self.assertEqual(
             UpstreamState.requests[-1]["headers"]["Authorization"],
             "Bearer owner-secret-token",
+        )
+        self.assertEqual(
+            UpstreamState.requests[-1]["headers"]["Host"],
+            f"127.0.0.1:{self.upstream.server_port}",
         )
 
     def test_post_proxy_forwards_body_and_csrf(self):

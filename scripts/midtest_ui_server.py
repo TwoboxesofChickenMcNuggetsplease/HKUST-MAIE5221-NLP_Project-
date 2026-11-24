@@ -17,7 +17,6 @@ from __future__ import annotations
 import argparse
 import json
 import mimetypes
-import socket
 import sys
 from collections.abc import Sequence
 from http import HTTPStatus
@@ -86,6 +85,9 @@ def _parse_upstream(raw: str) -> tuple[str, str, int]:
         raise ConfigurationError(
             "Only a loopback Mid Test backend is accepted for --upstream."
         )
+    if host == "localhost" and parts.scheme == "http":
+        # The bundled host listens on IPv4 and validates its exact Host header.
+        host = "127.0.0.1"
     port = parts.port or (443 if parts.scheme == "https" else 80)
     return parts.scheme, host, port
 
@@ -157,22 +159,22 @@ class MidtestUIHandler(BaseHTTPRequestHandler):
     authority: str
     origin: str
 
-    def do_GET(self) -> None:  # noqa: N802 - stdlib handler name
+    def do_GET(self) -> None:
         self._dispatch("GET")
 
-    def do_HEAD(self) -> None:  # noqa: N802
+    def do_HEAD(self) -> None:
         self._dispatch("HEAD")
 
-    def do_POST(self) -> None:  # noqa: N802
+    def do_POST(self) -> None:
         self._dispatch("POST")
 
-    def do_PUT(self) -> None:  # noqa: N802
+    def do_PUT(self) -> None:
         self._send_json(HTTPStatus.METHOD_NOT_ALLOWED, _json_error("method_not_allowed"))
 
-    def do_DELETE(self) -> None:  # noqa: N802
+    def do_DELETE(self) -> None:
         self._send_json(HTTPStatus.METHOD_NOT_ALLOWED, _json_error("method_not_allowed"))
 
-    def do_OPTIONS(self) -> None:  # noqa: N802
+    def do_OPTIONS(self) -> None:
         self._send_json(HTTPStatus.METHOD_NOT_ALLOWED, _json_error("cors_disabled"))
 
     # ---- logging ---------------------------------------------------------
@@ -230,9 +232,7 @@ class MidtestUIHandler(BaseHTTPRequestHandler):
             return False
         allowed_origins = {f"http://{host}" for host in allowed_hosts}
         origins = self.headers.get_all("Origin") or []
-        if len(origins) > 1 or (origins and origins[0] not in allowed_origins):
-            return False
-        return True
+        return len(origins) <= 1 and (not origins or origins[0] in allowed_origins)
 
     # ---- health ----------------------------------------------------------
 
@@ -274,7 +274,7 @@ class MidtestUIHandler(BaseHTTPRequestHandler):
             self._send_json(HTTPStatus.BAD_REQUEST, _json_error("transfer_encoding_denied"))
             return
 
-        selected_user, token = _pick_token(self.token_file, self.requested_user_id)
+        _, token = _pick_token(self.token_file, self.requested_user_id)
         if not token:
             self._send_json(
                 HTTPStatus.SERVICE_UNAVAILABLE, _json_error("owner_token_unavailable")
@@ -311,7 +311,7 @@ class MidtestUIHandler(BaseHTTPRequestHandler):
             status, payload, upstream_type = self._upstream_request(
                 method, target, token, body, content_type=content_type
             )
-        except (OSError, TimeoutError, socket.timeout, ValueError):
+        except (OSError, TimeoutError, ValueError):
             self._send_json(
                 HTTPStatus.BAD_GATEWAY, _json_error("upstream_unavailable")
             )
@@ -465,7 +465,7 @@ def _parser() -> argparse.ArgumentParser:
         description="Serve the pixel workbench and proxy same-origin JSON to a loopback Mid Test backend.",
     )
     parser.add_argument("--host", default="127.0.0.1")
-    parser.add_argument("--port", type=int, default=DEFAULT_PORT)
+    parser.add_argument("--port", type=int, default=DEFAULT_PORT, help="Use 0 for an OS-assigned port.")
     parser.add_argument("--upstream", default=DEFAULT_UPSTREAM)
     parser.add_argument(
         "--state",
@@ -510,8 +510,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     if args.host not in {"127.0.0.1", "localhost", "::1"}:
         print("Refusing to bind a non-loopback host.", file=sys.stderr)
         return 2
-    if not 1 <= args.port <= 65_535:
-        print("--port must be between 1 and 65535.", file=sys.stderr)
+    if not 0 <= args.port <= 65_535:
+        print("--port must be between 0 and 65535.", file=sys.stderr)
         return 2
     if not 0 < args.upstream_timeout <= 900:
         print("--upstream-timeout must be between 0 and 900 seconds.", file=sys.stderr)

@@ -1,13 +1,14 @@
 import {
-  ROLES,
-  ROLE_ORDER,
   addNotice,
   clearNotices,
   createIdempotencyKey,
   findMessage,
+  groupLead,
+  groupRoles,
   isFirstTurn,
   removeNotice,
   resetGroupView,
+  roleName,
   setProviderStatus,
   state,
 } from "./state.js";
@@ -35,6 +36,10 @@ import {
 } from "./overlays.js";
 
 const $ = (id) => document.getElementById(id);
+const FIRST_QUESTION_ERRORS = new Set([
+  "first_question_requires_lead",
+  "first_question_requires_group_lead",
+]);
 
 let pendingTicker = null;
 let lastTimelineNotice = 0;
@@ -188,7 +193,7 @@ function restoreStoredPending(groupId) {
     clearStoredPending(groupId);
     return;
   }
-  const role = ROLE_ORDER.includes(record.role) ? record.role : "lead";
+  const role = groupRoles().includes(record.role) ? record.role : null;
   const mode = record.mode === "answer" ? "answer" : "question";
   const key = record.key;
 
@@ -196,6 +201,8 @@ function restoreStoredPending(groupId) {
     (message) =>
       message.role === "user" &&
       message.kind === mode &&
+      message.target_role === role &&
+      message.reply_to === (record.reply_to || null) &&
       message.content === text &&
       !message.localStatus,
   );
@@ -246,6 +253,7 @@ function restoreStoredPending(groupId) {
     backendCopy.localStatus = "unknown";
   }
 
+  const blocked = Boolean(backendCopy) || !role;
   state.pending = {
     key,
     groupId,
@@ -261,7 +269,7 @@ function restoreStoredPending(groupId) {
     text,
     targetRole: role,
     replyTo: record.reply_to || null,
-    blocked: Boolean(backendCopy),
+    blocked,
   };
   setProviderStatus("unknown");
   notice(
@@ -269,9 +277,11 @@ function restoreStoredPending(groupId) {
     "Send outcome unknown",
     backendCopy
       ? "The backend received this turn before the page reloaded, but the outcome is unknown. Check the receipt. The turn is unresolved on the server, so retry is unavailable."
-      : "The previous send was still unresolved when the page reloaded. Check the receipt or retry with the same key. The request will not be sent again automatically.",
+      : blocked
+        ? "The saved target is not in this group's roster. The request will not be sent again."
+        : "The previous send was still unresolved when the page reloaded. Check the receipt or retry with the same key. The request will not be sent again automatically.",
     [
-      ...(backendCopy
+      ...(blocked
         ? []
         : [{ label: "Retry with the same key", action: "retry-pending" }]),
       { label: "View receipt", action: "show-receipt" },
@@ -402,7 +412,7 @@ function fallbackGroup(groupId) {
 }
 
 async function openGroup(groupId, { force = false } = {}) {
-  if (!groupId) {
+  if (!groupId || state.loading.group) {
     return;
   }
   if (state.sending) {
@@ -418,6 +428,11 @@ async function openGroup(groupId, { force = false } = {}) {
   }
   if (state.currentGroupId) {
     writeDraft(state.currentGroupId, input()?.value || "");
+  }
+  if (groupId !== state.currentGroupId && input()) {
+    window.clearTimeout(draftTimer);
+    input().value = "";
+    autoGrow();
   }
 
   state.currentGroupId = groupId;
@@ -436,7 +451,13 @@ async function openGroup(groupId, { force = false } = {}) {
     state.messages = detail.messages;
     state.artifacts = detail.artifacts;
     state.receipts = detail.receipts;
-    state.targetRole = isFirstTurn() ? "lead" : state.targetRole;
+    const roles = groupRoles();
+    if (isFirstTurn() || !roles.includes(state.targetRole)) {
+      state.targetRole = groupLead();
+    }
+    if (!roles.includes(state.receiptFilterRole)) {
+      state.receiptFilterRole = "all";
+    }
     state.groups = api.readKnownGroups();
     markBackendOk();
     restoreDraft(groupId);
@@ -460,6 +481,7 @@ async function openGroup(groupId, { force = false } = {}) {
       }). No cached or sample messages are shown.`;
     }
     state.currentGroupId = null;
+    resetGroupView();
     state.messages = [
       {
         message_id: `system_group_error_${Date.now()}`,
@@ -515,14 +537,14 @@ function setReplyTo(messageId) {
     toast("You can follow up only on a role reply. To change the topic, send a new question.");
     return;
   }
-  if (!ROLES[message.role]) {
+  if (!groupRoles().includes(message.role)) {
     return;
   }
   state.replyTo = {
     message_id: message.message_id,
     role: message.role,
     kind: message.kind,
-    author: message.author_name || ROLES[message.role]?.name || "Original message",
+    author: message.author_name || roleName(message.role),
     excerpt: message.content.replace(/\s+/g, " ").slice(0, 120),
   };
   state.targetRole = message.role;
@@ -537,7 +559,7 @@ function clearReply() {
 }
 
 function selectRole(roleId) {
-  if (!ROLE_ORDER.includes(roleId)) {
+  if (!groupRoles().includes(roleId) || state.loading.group) {
     return;
   }
   if (state.replyTo) {
@@ -545,7 +567,7 @@ function selectRole(roleId) {
     return;
   }
   if (isFirstTurn()) {
-    toast("Lead gets the first question. You can switch roles after sending it.");
+    toast(`${roleName(groupLead())} gets the first question. You can switch roles after sending it.`);
     return;
   }
   if (state.sending || state.pending) {
@@ -622,7 +644,7 @@ function restoreReplyTo(replyTo) {
     author:
       original?.role === "user"
         ? "You"
-        : original?.author_name || ROLES[original?.role]?.name || "Original message",
+        : original?.author_name || (original ? roleName(original.role) : "Original message"),
     excerpt: original?.content?.replace(/\s+/g, " ").slice(0, 120) || "",
   };
 }
@@ -637,7 +659,7 @@ function definiteNotSent(error) {
     return true;
   }
   if (status === 409) {
-    return code === "first_question_requires_lead" || code === "idempotency_conflict";
+    return FIRST_QUESTION_ERRORS.has(code) || code === "idempotency_conflict";
   }
   if (status === 503 && code === "provider_not_configured") {
     return true;
@@ -665,6 +687,9 @@ function notSentReason(error) {
   if (!(error instanceof api.ApiError)) {
     return "The request was rejected before it was sent.";
   }
+  if (FIRST_QUESTION_ERRORS.has(error.code)) {
+    return `The first question must go to ${roleName(groupLead())}. The backend did not send this question.`;
+  }
   const map = {
     provider_not_configured:
       "No model is configured. The backend did not send the question or use the request key.",
@@ -672,7 +697,6 @@ function notSentReason(error) {
     authentication_required: "The local proxy is missing a valid owner token.",
     scope_denied: "The current credentials cannot send questions.",
     group_scope_denied: "The owner is not a member of this group. The backend did not send the question.",
-    first_question_requires_lead: "The first question must go to Lead. The backend did not send this question.",
     idempotency_conflict:
       "This key already belongs to a different request. Nothing was sent. Use a new request key.",
     endpoint_not_found: "The endpoint is unavailable. The backend may be an older version.",
@@ -725,8 +749,8 @@ function handleSendError(error, { replay = false } = {}) {
       state.provider.configured = false;
       state.provider.status = "unconfigured";
     }
-    if (error.code === "first_question_requires_lead") {
-      state.targetRole = "lead";
+    if (FIRST_QUESTION_ERRORS.has(error.code)) {
+      state.targetRole = groupLead();
     }
     const actions = [];
     if (error.code === "provider_not_configured") {
@@ -828,13 +852,11 @@ function applyAskResult(result, pending) {
     };
   } else {
     reply.reply_to = reply.reply_to || question.message_id;
-    if (!ROLE_ORDER.includes(reply.role)) {
+    if (!groupRoles().includes(reply.role)) {
       reply.role = pending.targetRole;
     }
     reply.target_role = reply.target_role || pending.targetRole;
     reply.receipt = reply.receipt || result.receipt || null;
-    // Turn artifacts belong to the input question; the adapter attaches them
-    // there in api.js. Do not duplicate them on the role reply.
     reply.localStatus = null;
   }
   pushUniqueMessage(reply);
@@ -968,7 +990,7 @@ async function submitQuestion() {
     renderAll();
     return;
   }
-  if (!state.currentGroupId) {
+  if (!state.currentGroupId || state.loading.group || !groupLead()) {
     notice("warning", "No group is open", "Create or open a group first.");
     return;
   }
@@ -980,14 +1002,13 @@ async function submitQuestion() {
     );
     return;
   }
-  if (isFirstTurn() && !state.replyTo && state.targetRole !== "lead") {
-    state.targetRole = "lead";
-    toast("The first question must go to Lead.");
+  if (!state.replyTo && (isFirstTurn() || !groupRoles().includes(state.targetRole))) {
+    state.targetRole = groupLead();
   }
 
   const key = createIdempotencyKey();
   const payload = buildPayload();
-  const targetRole = payload.mode === "answer" ? payload.role : payload.role;
+  const targetRole = payload.role;
   const now = new Date().toISOString();
   const localMessage = {
     message_id: `local_${key}`,
@@ -1074,7 +1095,7 @@ async function submitQuestion() {
 }
 
 async function retryPending() {
-  if (!state.pending || state.sending) {
+  if (!state.pending || state.pending.blocked || state.sending) {
     return;
   }
   const pending = state.pending;
@@ -1294,6 +1315,10 @@ async function refreshAll() {
 
 async function createGroupFromForm(event) {
   event.preventDefault();
+  if (state.pending || state.sending || state.loading.group) {
+    toast("Wait for the current group or request before creating another group.");
+    return;
+  }
   const form = $("new-group-form");
   const nameInput = $("new-group-name");
   const submit = form?.querySelector('button[type="submit"]');
@@ -1319,12 +1344,11 @@ async function createGroupFromForm(event) {
     notice(
       "success",
       "Group created",
-      `Group ID saved locally: ${group.group_id}. Creating a group does not call the model. Lead gets the first question.`,
+      `Group ID saved locally: ${group.group_id}. Creating a group does not call the model.`,
       [{ label: "Copy group ID", action: "copy-group-id", id: group.group_id }],
       { autoHideMs: 9000 },
     );
     if (group.group_id) {
-      state.currentGroupId = null;
       await openGroup(group.group_id);
     }
     renderAll();
@@ -1555,6 +1579,7 @@ function exportReceipts(format) {
     target_role: receipt.target_role,
     outcome: receipt.outcome,
     provider: receipt.provider,
+    transport: receipt.transport,
     model: receipt.model,
     http_status: receipt.http_status,
     request_sent: receipt.request_sent,
@@ -1805,9 +1830,7 @@ function wireEvents() {
   });
   $("target-role")?.addEventListener("change", (event) => {
     const value = event.target instanceof HTMLSelectElement ? event.target.value : "";
-    if (ROLE_ORDER.includes(value)) {
-      state.targetRole = value;
-    }
+    selectRole(value);
   });
   $("new-group-form")?.addEventListener("submit", (event) => {
     void createGroupFromForm(event);

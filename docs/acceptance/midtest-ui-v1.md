@@ -1,8 +1,10 @@
 # Mid Test workbench v1 — implementation note
 
-Date: 2026-11-24. Target backend: `develop` at `807a8cd` (`feat(midtest): configure approved providers and harden group turns`).
+The workbench uses the Mid Test course host from `midtest-hkgai` (`a55f911`),
+including the software, newsroom, and fund rosters. See the
+[workbench startup guide](../../web/README.md) for the two-terminal setup.
 
-This is the first front-end slice for the authenticated Mid Test software group:
+This is the front-end workbench for authenticated Mid Test course groups:
 desktop workbench, model-settings drawer and mobile conversation. It is served
 by a same-origin local proxy so the browser never holds the workspace owner
 token, never calls HKGAI directly, and never persists the provider API key.
@@ -18,7 +20,7 @@ token, never calls HKGAI directly, and never persists the provider API key.
 | Load history | `GET /v1/midtest/history?group_id=…&after=…&limit=32` | Paged; the UI reads up to 320 messages. |
 | Load receipts | `GET /v1/midtest/receipts?group_id=…&after=…&limit=32` | Paged; receipts are attached to their role replies. |
 | Read artifact text | `GET /v1/midtest/artifact?group_id=…&artifact_id=…` | Loaded on demand; no artifact content is invented. |
-| First or new question | `POST /v1/midtest/questions` | Body `group_id`, `role`, `text`, `idempotency_key`. The backend enforces Lead for question one. |
+| First or new question | `POST /v1/midtest/questions` | Body `group_id`, `role`, `text`, `idempotency_key`. The first question targets the first role in the group roster. |
 | Follow-up to a role reply | `POST /v1/midtest/answers` | Body `group_id`, `reply_to`, `text`, `idempotency_key`. `reply_to` must identify a `role_reply`. |
 
 The proxy is `scripts/midtest_ui_server.py`. It binds loopback, serves `web/`,
@@ -28,30 +30,14 @@ enforces the browser `Host`/`Origin`, and relays only JSON. It reads
 `--token-file`) and selects `owner` by default. It never reads the provider API
 key; the key only appears in the settings POST body it forwards.
 
-## Run it
+## Course scenarios
 
-Terminal 1 — configurable provider backend:
-
-```powershell
-$env:PYTHONPATH = (Resolve-Path .\src).Path
-$state = Join-Path $env:LOCALAPPDATA 'MACP\midtest-openai-compatible'
-$course = Join-Path ([Environment]::GetFolderPath('Desktop')) 'Mid_Test.zip'
-python -m macp.workspace.midtest serve --provider openai-compatible --course-archive $course --state $state
-```
-
-Terminal 2 — same-origin UI proxy:
-
-```powershell
-python scripts/midtest_ui_server.py --state "$env:LOCALAPPDATA\MACP\midtest-openai-compatible" --upstream http://127.0.0.1:8766 --port 8770
-```
-
-Open `http://127.0.0.1:8770/`.
-
-For the fixed HKGAI preset, start the backend with `--provider hkgai` and give
-the proxy the matching state directory (`.macp/midtest` by default, or the
-directory passed as `--state`). The settings drawer will show `Settings disabled`
-because that mode does not allow front-end configuration; conversation is
-still available.
+Start the backend with `--scenario software`, `--scenario newsroom`, or
+`--scenario fund`. The proxy uses the same state directory as that backend.
+The group and create-group responses include an ordered `data.roles` mapping.
+The first role receives the opening question; later questions and receipt
+filters use only roles in that group. The existing software default is
+unchanged. See [how to start the workbench](../../web/README.md#run-locally-without-a-model-key).
 
 The proxy can start before the backend or before `member-tokens.json` exists.
 In that case the UI shows `Local proxy is missing the owner token` and `/v1` requests return
@@ -77,7 +63,7 @@ drawer for visual QA. These are navigation hints, not credentials.
 | `Not configured` | Configurable provider is available and `configured` is false. |
 | `Saved, not verified` | A settings POST succeeded. Saving does not check the key and does not call the provider. |
 | `Call succeeded` | A receipt has `outcome: publishable_text`. |
-| `Not sent` | `preflight_not_sent` / `connect_not_sent`, or the request was rejected before dispatch (`provider_not_configured`, `first_question_requires_lead`, malformed input, auth/scope failure). |
+| `Not sent` | `preflight_not_sent` / `connect_not_sent`, or the request was rejected before dispatch (`provider_not_configured`, the first question targets the wrong role, malformed input, auth/scope failure). |
 | `Send outcome unknown` | `send_unknown`, transport timeout, 5xx/502, or a turn the backend has marked unresolved. The UI does not auto-resend. |
 | `Call failed` | A receipt has `outcome: http_response` with an error (for example empty, filtered or truncated reply). The request was sent; this is not the same as “not sent”. |
 | `Fixed mode` / `Settings disabled` | The backend returned `409 provider_configuration_disabled`. Provider settings are not available in this mode; conversation may still work. |
@@ -117,8 +103,7 @@ These use only the existing routes and local browser state:
   only the normalized receipt fields, never the provider key.
 - **Group link copy** — copies a `?group_id=…` deep link; no credentials.
 
-No backend route, schema, provider mode or model-call behavior was changed for
-these additions.
+No route or payload changes are required for these additions.
 
 ## Deliberately not claimed
 
@@ -131,17 +116,25 @@ these additions.
   beyond the real text-read route.
 - No settings write when the backend reports `provider_configuration_disabled`.
 
-## Verification used
+## Verification
 
-```cmd
+```powershell
 python -m pytest -o pythonpath=src tests/macp/unit/test_midtest_ui_server.py -q
+node scripts/check_midtest_ui_browser.cjs software
+node scripts/check_midtest_ui_browser.cjs newsroom
+node scripts/check_midtest_ui_browser.cjs fund
 ```
 
 The proxy tests cover static serving, security headers, owner-token injection,
 CSRF forwarding, cross-origin rejection, error-envelope relay, path traversal,
 missing token, upstream outage and non-JSON upstream responses.
 
-Manual local verification used a `b-mock` backend for messages/receipts and an
+The automated browser check exercises the real local proxy and API using
+`b-mock` for the model transport. It compares replies in the page with the
+actual JSON response for each roster, and reloads history and receipts from the
+backend. It does not claim live HKGAI results.
+
+The original UI's manual verification used a `b-mock` backend for messages/receipts and an
 `openai-compatible` backend for settings:
 
 - create group, ask Lead, answer the Lead reply, ask Dev;

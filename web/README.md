@@ -2,28 +2,51 @@
 
 No build step. Static ES modules, served by `scripts/midtest_ui_server.py` so
 the browser only talks to the same-origin proxy. Run both startup commands
-from the `web` directory.
+from the repository root with a Python 3.11 environment containing the adapter
+dependencies (`requirements-adapter.txt` and `httpx`).
+
+## Run locally without a model key
 
 ```powershell
-# Terminal 1: Mid Test backend (state path must match the proxy)
-$env:PYTHONPATH = (Resolve-Path ..\src).Path
+# Terminal 1: real Mid Test API with deterministic offline model transport
+$env:PYTHONPATH = (Resolve-Path .\src).Path
 python -m macp.workspace.midtest serve `
-  --provider openai-compatible `
-  --course-archive "$([Environment]::GetFolderPath('Desktop'))\Mid_Test.zip" `
-  --state "$env:LOCALAPPDATA\MACP\midtest-openai-compatible"
+  --provider b-mock --scenario software --state .macp/midtest-ui-offline-software
 
-# Terminal 2: UI proxy
-python ..\scripts\midtest_ui_server.py `
-  --state "$env:LOCALAPPDATA\MACP\midtest-openai-compatible" `
-  --upstream http://127.0.0.1:8766 `
-  --port 8770
+# Terminal 2: UI proxy, using the same state directory as the backend
+python scripts/midtest_ui_server.py `
+  --state .macp/midtest-ui-offline-software --upstream http://127.0.0.1:8766 --port 8770
 ```
 
-Open `http://127.0.0.1:8770/`.
+Open <http://127.0.0.1:8770/>, create a group, and send a question to its first
+role. The reply should be `Offline mock: which acceptance criterion should the
+group check?` with an `Offline mock` transport in the receipt. The browser,
+proxy, host routing, and persisted group history are real; the model call is
+simulated locally.
 
-For the fixed HKGAI preset, use `--provider hkgai --state .macp/midtest` for the
-backend and the same `--state .macp/midtest` for the proxy. The settings drawer
-will show `Settings disabled`; conversation still works.
+Each backend instance serves one course roster. `--scenario` accepts `software`
+(default), `newsroom`, and `fund`. Use a distinct state directory for each
+scenario and pass that same path to the proxy. The group API supplies the
+roster; the UI shows the right opening role and enables other roles afterward.
+
+## Run with a live provider
+
+With the [fixed HKGAI credential](../docs/acceptance/midtest-hkgai.md#credential-configuration)
+and a copy of `Mid_Test.zip`, take the same two-terminal setup and change the
+backend to:
+
+```powershell
+$env:PYTHONPATH = (Resolve-Path .\src).Path
+$midtestCourse = Join-Path ([Environment]::GetFolderPath('Desktop')) 'Mid_Test.zip'
+python -m macp.workspace.midtest serve --provider hkgai --scenario software `
+  --course-archive $midtestCourse --state .macp/midtest-ui-hkgai-software
+```
+
+Change the proxy's `--state` to `.macp/midtest-ui-hkgai-software` as well. In
+fixed mode the settings drawer is disabled; questions still go to HKGAI.
+For owner-configurable HKGAI or DeepSeek, use `--provider openai-compatible`
+with the same archive and a fresh matching state path, then save the model
+settings in the browser. Saving does not call or verify the model.
 
 ## Files
 
@@ -66,11 +89,21 @@ will show `Settings disabled`; conversation still works.
 
 ## Verification
 
-From the repository root:
+From the repository root, run the proxy tests and the isolated Chromium check
+(requires Node.js, Playwright, and a Chrome/Chromium executable):
 
-```cmd
-python -m pytest -o pythonpath=src tests\macp\unit\test_midtest_ui_server.py -q
+```powershell
+python -m pytest -o pythonpath=src tests/macp/unit/test_midtest_ui_server.py -q
+node scripts/check_midtest_ui_browser.cjs software
+node scripts/check_midtest_ui_browser.cjs newsroom
+node scripts/check_midtest_ui_browser.cjs fund
 ```
+
+Set `MIDTEST_PYTHON`, `MIDTEST_PLAYWRIGHT_MODULE`, or `MIDTEST_CHROME_PATH` if
+the check does not find the intended interpreter, module, or browser. The
+browser check starts both servers on temporary ports. It verifies the actual
+HTTP response matches the page, per-role questions, follow-up, artifact reads,
+history reload and receipt filtering, without using a model credential.
 
 The proxy tests cover static files and security headers, owner-token injection,
 CSRF forwarding, same-origin enforcement, upstream error relay, missing tokens,

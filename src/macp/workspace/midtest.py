@@ -1,4 +1,4 @@
-"""Run a local Mid Test host or send an authenticated software-group command."""
+"""Run a local Mid Test host or send an authenticated course-group command."""
 
 from __future__ import annotations
 
@@ -13,8 +13,10 @@ from urllib.parse import urlencode
 from pydantic import TypeAdapter
 
 from macp.workspace.__main__ import _http_request
-from macp.workspace.midtest_contract import HUMANS, MAX_QUESTION_BYTES, ROLES, Text
+from macp.workspace.midtest_contract import HUMANS, MAX_QUESTION_BYTES, Text
+from macp.workspace.midtest_course_specs import SCENARIO_NUMBERS, SCENARIOS
 from macp.workspace.midtest_host import PREFIX, MidTestHost
+from macp.workspace.midtest_roles import ALL_ROLES
 from macp.workspace.service import APIError, WorkspaceRequestHandler
 
 DEFAULT_STATE = Path(".macp/midtest")
@@ -78,8 +80,10 @@ def _parser():
     )
     sub = parser.add_subparsers(dest="command", required=True)
     serve = sub.add_parser("serve", help="Open or create private Mid Test state.")
-    serve.add_argument("--state", type=Path, help="Trusted local state directory; defaults by provider mode.")
+    serve.add_argument("--state", type=Path, help="Trusted local state directory; defaults by provider and scenario.")
     serve.add_argument("--port", type=int, default=8766)
+    serve.add_argument("--scenario", choices=tuple(SCENARIO_NUMBERS), default="software",
+                       help="Use this course roster for all groups in this state (default: software).")
     serve.add_argument("--provider", choices=("fake", "b-mock", "hkgai", "openai-compatible"), default="fake",
                        help="Use hkgai for the fixed course gateway or openai-compatible for owner configuration.")
     serve.add_argument("--course-archive", type=Path, help="Local Mid_Test.zip for live role prompts.")
@@ -112,7 +116,7 @@ def _parser():
             source.add_argument("--text", help="Literal text to submit, including any surrounding whitespace.")
             source.add_argument("--text-file", type=Path, help="A local UTF-8 file without BOM; preserves CRLF/LF.")
         if name == "ask":
-            cmd.add_argument("--role", required=True, choices=ROLES)
+            cmd.add_argument("--role", required=True, choices=ALL_ROLES)
         if name == "answer":
             cmd.add_argument("--reply-to", required=True, help="ID of the scoped role reply.")
         if name in ("history", "receipts"):
@@ -128,6 +132,8 @@ def main(argv=None) -> int:
     args = parser.parse_args(argv)
     try:
         if args.command == "serve":
+            scenario_number = SCENARIO_NUMBERS[args.scenario]
+            scenario = SCENARIOS[scenario_number]
             adapter = None
             live = args.provider in ("hkgai", "openai-compatible")
             if not live and any(
@@ -144,17 +150,22 @@ def main(argv=None) -> int:
                     parser.error(f"--provider {args.provider} requires --course-archive.")
                 try:
                     if args.provider == "hkgai":
-                        adapter = live_adapter(args.course_archive, args.max_output_tokens)
+                        adapter = live_adapter(args.course_archive, args.max_output_tokens, scenario_number=scenario_number)
                     else:
-                        adapter = configurable_adapter(args.course_archive, args.max_output_tokens)
+                        adapter = configurable_adapter(
+                            args.course_archive, args.max_output_tokens, scenario_number=scenario_number,
+                        )
                 except ValueError as exc:
                     parser.error(str(exc))
             if args.provider == "b-mock":
                 from macp.workspace.midtest_b_bridge import OfflineBGroupAdapter
 
                 adapter = OfflineBGroupAdapter()
-            state = args.state or (DEFAULT_COMPATIBLE_STATE if args.provider == "openai-compatible" else DEFAULT_STATE)
-            with MidTestHost(state, adapter=adapter) as host, MidTestHTTPServer(host, args.port) as server:
+            default_state = DEFAULT_COMPATIBLE_STATE if args.provider == "openai-compatible" else DEFAULT_STATE
+            if scenario.name != "software":
+                default_state = default_state.with_name(f"{default_state.name}-{scenario.name}")
+            state = args.state or default_state
+            with MidTestHost(state, adapter=adapter, roles=scenario.roles) as host, MidTestHTTPServer(host, args.port) as server:
                 print(json.dumps({"api": server.origin, "provider": host.provider, "hkgai": host.hkgai}), flush=True)
                 try:
                     server.serve_forever(poll_interval=0.2)
