@@ -1,4 +1,4 @@
-"""Persistent, authenticated software groups for Mid Test."""
+"""Persistent, authenticated course groups for Mid Test."""
 
 from __future__ import annotations
 
@@ -15,7 +15,6 @@ from uuid import uuid4
 
 from macp.workspace.midtest_contract import (
     HUMANS,
-    ROLES,
     AdapterReply,
     Answer,
     AuthorizedTurn,
@@ -27,6 +26,7 @@ from macp.workspace.midtest_contract import (
     Question,
     TextArtifact,
 )
+from macp.workspace.midtest_roles import COURSE_ROSTERS, ROLES, Role
 from macp.workspace.service import (
     API_VERSION,
     MAX_REQUEST_BYTES,
@@ -84,7 +84,16 @@ def _denied():
 class MidTestHost:
     """One synchronous owner; independent state, member credentials and role identities."""
 
-    def __init__(self, state: Path, *, adapter: GroupAdapter | None = None) -> None:
+    def __init__(
+        self,
+        state: Path,
+        *,
+        adapter: GroupAdapter | None = None,
+        roles: tuple[Role, ...] = ROLES,
+    ) -> None:
+        if type(roles) is not tuple or roles not in COURSE_ROSTERS:
+            raise ValueError("Select an exact supported Mid Test course roster.")
+        self._roles = roles
         self.adapter = FakeGroupAdapter() if adapter is None else adapter
         # A replaceable test double is not automatically B's transport or the shipped fake.
         self.provider = "fake"
@@ -133,6 +142,8 @@ class MidTestHost:
             with self.transaction():
                 if not exists:
                     self.db.execute(f"PRAGMA application_id={application_id}")
+                    self.db.execute("CREATE TABLE mt_course_roster(roles_json TEXT NOT NULL)")
+                    self.db.execute("INSERT INTO mt_course_roster VALUES (?)", (json.dumps(self._roles),))
                     self._provision()
                 else:
                     saved = read_member_tokens(self.token_file)
@@ -146,9 +157,30 @@ class MidTestHost:
                         or any(self.authenticate(tokens[k]) != k for k in HUMANS)
                     ):
                         raise ValueError("The credential file does not belong to this Mid Test database.")
+                    self._admit_roster()
         except BaseException:
             self.db.close()
             raise
+
+    def _admit_roster(self) -> None:
+        table = self.db.execute("SELECT type FROM sqlite_master WHERE name='mt_course_roster'").fetchone()
+        if table is None:
+            # The original host had no roster metadata and could only issue software roles.
+            matches = self._roles == ROLES
+        elif table[0] == "table":
+            rows = self.db.execute("SELECT roles_json FROM mt_course_roster LIMIT 2").fetchall()
+            matches = len(rows) == 1 and rows[0][0] == json.dumps(self._roles)
+        else:
+            matches = False
+        if not matches:
+            raise ValueError("Select a Mid Test state directory for the same course roster.")
+        if self.db.execute(
+            "SELECT 1 FROM mt_groups g LEFT JOIN mt_roles r ON r.group_id=g.id "
+            "GROUP BY g.id HAVING count(r.role)<>4 "
+            "OR count(CASE WHEN r.role IN (?,?,?,?) THEN 1 END)<>4 LIMIT 1",
+            self._roles,
+        ).fetchone():
+            raise ValueError("Existing groups do not match the Mid Test course roster.")
 
     def _provision(self):
         host_id = _id("midtest")
@@ -193,7 +225,9 @@ class MidTestHost:
         if not row:
             _denied()
         roles = dict(self.db.execute("SELECT role,role_id FROM mt_roles WHERE group_id=?", (group,)))
-        return {"group_id": row["id"], "name": row["name"], "roles": {r: roles[r] for r in ROLES}}
+        if roles.keys() != set(self._roles):
+            raise APIError(HTTPStatus.SERVICE_UNAVAILABLE, "invalid_stored_roster")
+        return {"group_id": row["id"], "name": row["name"], "roles": {r: roles[r] for r in self._roles}}
 
     def _replay(self, actor: str, key: str, fingerprint: str):
         row = self.db.execute(
@@ -221,7 +255,7 @@ class MidTestHost:
             self.db.execute("INSERT INTO mt_groups VALUES (?,?)", (group, command.name))
             self.db.executemany("INSERT INTO mt_members VALUES (?,?)", ((group, human) for human in members))
             self.db.executemany(
-                "INSERT INTO mt_roles VALUES (?,?,?)", ((group, r, _id("role")) for r in ROLES)
+                "INSERT INTO mt_roles VALUES (?,?,?)", ((group, r, _id("role")) for r in self._roles)
             )
             result = self._group(actor, group)
             self.db.execute(
@@ -253,6 +287,8 @@ class MidTestHost:
     def _start(self, actor: str, cmd: Question | Answer):
         group = cmd.group_id
         info = self._group(actor, group)
+        if isinstance(cmd, Question) and cmd.role not in info["roles"]:
+            raise ValueError("Role is not in the course group.")
         fingerprint = _hash(type(cmd).__name__ + ":" + cmd.model_dump_json())
         previous = self._replay(actor, cmd.idempotency_key, fingerprint)
         if previous is not None:
@@ -270,8 +306,9 @@ class MidTestHost:
                 (group,),
             ).fetchone()[0]
             role, parent, qid, kind = cmd.role, None, _id("question"), "question"
-            if number == 1 and role != "lead":
-                raise APIError(HTTPStatus.CONFLICT, "first_question_requires_lead")
+            if number == 1 and role != self._roles[0]:
+                code = "first_question_requires_lead" if self._roles == ROLES else "first_question_requires_group_lead"
+                raise APIError(HTTPStatus.CONFLICT, code)
         else:
             record = self.db.execute(
                 "SELECT data FROM mt_messages WHERE group_id=? AND id=? AND kind='role_reply'",

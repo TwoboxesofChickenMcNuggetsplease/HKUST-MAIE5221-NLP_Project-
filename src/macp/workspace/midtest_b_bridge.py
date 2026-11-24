@@ -115,8 +115,15 @@ class OfflineBGroupAdapter(_BGroupAdapter):
 class LiveBGroupAdapter(_BGroupAdapter):
     transport = "https"
 
-    def __init__(self, prompts: Mapping[str, str], key: str, max_output_tokens: int) -> None:
-        self._adapter = LiveSoftwareGroupClient(prompts, key, max_output_tokens)
+    def __init__(
+        self,
+        prompts: Mapping[str, str],
+        key: str,
+        max_output_tokens: int,
+        *,
+        enable_thinking: bool | None = None,
+    ) -> None:
+        self._adapter = LiveSoftwareGroupClient(prompts, key, max_output_tokens, enable_thinking=enable_thinking)
 
 
 class ConfigurableLiveBGroupAdapter(_BGroupAdapter):
