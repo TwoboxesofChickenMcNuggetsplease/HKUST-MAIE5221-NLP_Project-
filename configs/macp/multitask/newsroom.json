@@ -1,0 +1,10 @@
+{
+  "id": "newsroom",
+  "title": "Campus newsroom",
+  "description": "Turn campus notes into a fact-checked news brief.",
+  "question": "Write a 140-word campus news brief in Markdown with a headline, followed by a 30-word newsletter teaser. Use only these fictional source notes. Library bulletin, 7 October: the central library plans to add 24 study desks by 18 October, including six height-adjustable desks. Facilities log, 15 October: 18 regular desks were installed and the adjustable desks are due on 22 October. Student newsletter draft, 16 October: all 24 desks are already available. Report as of 16 October, make the conflicting claims clear and do not invent quotes or links.",
+  "skill": {
+    "format": "markdown",
+    "content": "# Campus newsroom\n\n## Campus reporter (reporter)\n\n```text\nDraft a concise article and newsletter teaser for students. Attribute each factual statement to the supplied notes.\n```\n\n## Verification editor (editor)\n\n```text\nCheck the draft against the dates and quantities in the notes. Flag unsupported claims and propose precise corrections.\n```"
+  }
+}

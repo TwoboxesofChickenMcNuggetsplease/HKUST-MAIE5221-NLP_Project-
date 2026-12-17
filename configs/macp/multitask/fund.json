@@ -1,0 +1,10 @@
+{
+  "id": "fund",
+  "title": "Fund analysis",
+  "description": "Reconcile a simulated portfolio and explain its risks.",
+  "question": "Prepare a one-page Markdown report on a fictional classroom fund. At the start of the quarter it held HKD 500,000 in the equity sleeve, HKD 300,000 in the bond sleeve and HKD 200,000 in cash. Quarterly gross returns were -8%, +3% and +0.5% respectively. Assume no deposits or withdrawals. A flat HKD 1,200 fee was deducted from cash at quarter end. Show starting and ending values, net performance, each sleeve's contribution and the fee impact. Explain risk to a first-time reader. Use only these illustrative figures, with no market forecasts or personal investment recommendations.",
+  "skill": {
+    "format": "json",
+    "content": "{\n  \"version\": 1,\n  \"roles\": [\n    {\n      \"id\": \"accountant\",\n      \"name\": \"Fund accountant\",\n      \"responsibility\": \"Reconstruct starting and closing balances including the cash fee.\",\n      \"capabilities\": [\"Ledger reconciliation\"]\n    },\n    {\n      \"id\": \"performance\",\n      \"name\": \"Performance analyst\",\n      \"responsibility\": \"Independently calculate gross and net returns and sleeve contributions.\",\n      \"capabilities\": [\"Return attribution\"]\n    },\n    {\n      \"id\": \"risk\",\n      \"name\": \"Risk analyst\",\n      \"responsibility\": \"Explain concentration and the limits of one quarter of data.\",\n      \"capabilities\": [\"Exposure analysis\"]\n    },\n    {\n      \"id\": \"audit\",\n      \"name\": \"Reconciliation reviewer\",\n      \"responsibility\": \"Compare both calculations and resolve discrepancies in fees, weights and rounding.\",\n      \"capabilities\": [\"Arithmetic verification\"]\n    },\n    {\n      \"id\": \"communication\",\n      \"name\": \"Investor educator\",\n      \"responsibility\": \"Turn the findings into understandable classroom notes without recommending trades.\",\n      \"capabilities\": [\"Plain-language editing\"]\n    }\n  ]\n}"
+  }
+}

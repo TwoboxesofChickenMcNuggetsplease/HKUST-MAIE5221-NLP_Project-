@@ -1,4 +1,4 @@
-"""Start the independent HKGAI-only classroom workbench on 127.0.0.1:8773."""
+"""Serve the local Multitask workbench without starting a course host."""
 
 from __future__ import annotations
 
@@ -20,13 +20,13 @@ from macp.workspace.live_generic import (
     LiveGenericRuns,
     RunProblem,
 )
+from macp.workspace.live_plan import MAX_SKILL_BYTES, Skill, parse_skill
 
 HOST = "127.0.0.1"
 PORT = 8773
-_MAX_POST_BYTES = (
-    6 * MAX_QUESTION_BYTES + 256
-)  # Decoded question is validated separately.
+_MAX_POST_BYTES = 6 * (MAX_QUESTION_BYTES + MAX_SKILL_BYTES) + 1024
 _RUN_PATH = re.compile(rf"/api/runs/({RUN_ID.pattern})(/download)?")
+_CONFIRM_PATH = re.compile(rf"/api/runs/({RUN_ID.pattern})/confirm")
 _ASSETS = {
     "/": ("workbench.html", "text/html; charset=utf-8"),
     "/app.js": ("app.js", "text/javascript; charset=utf-8"),
@@ -34,8 +34,27 @@ _ASSETS = {
 }
 _CSP = (
     "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; "
-    "base-uri 'none'; frame-ancestors 'none'; form-action 'none'"
+    "font-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'"
 )
+
+
+def _examples() -> list[dict]:
+    """Only project-owned documents, never arbitrary paths from a request."""
+    folder = PROJECT_ROOT / "configs" / "macp" / "multitask"
+    examples = []
+    for path in sorted(folder.glob("*.json")):
+        if path.is_symlink() or not path.is_file():
+            continue
+        item = json.loads(path.read_text(encoding="utf-8"))
+        if (
+            not isinstance(item, dict)
+            or set(item) != {"id", "title", "description", "question", "skill"}
+            or item["id"] != path.stem
+            or not isinstance(parse_skill(item["skill"]), Skill)
+        ):
+            raise ValueError("Invalid workbench example document.")
+        examples.append(item)
+    return examples
 
 
 class WorkbenchHandler(BaseHTTPRequestHandler):
@@ -112,6 +131,12 @@ class WorkbenchHandler(BaseHTTPRequestHandler):
             mime, data = asset
             self._send(200, mime, data)
             return
+        if self.path == "/api/examples":
+            self._reply_json(200, {"examples": self.server.examples})
+            return
+        if self.path == "/api/provider-config":
+            self._reply_json(200, self.server.runs.configuration())
+            return
         match = _RUN_PATH.fullmatch(self.path)
         try:
             if match is not None and match[2]:
@@ -142,14 +167,9 @@ class WorkbenchHandler(BaseHTTPRequestHandler):
     do_HEAD = do_GET
 
     def do_POST(self) -> None:
-        if not self._local(write=True):
-            return
-        if self.path != "/api/runs":
-            self._problem(404, "not_found", "This route is not supported.")
-            return
-        if self.headers.get_content_type() != "application/json":
-            self._problem(415, "json_required", "The request must be JSON.")
-            return
+        # An unread POST body can reset the connection on Windows, losing a
+        # rejection such as 403. Consume only a bounded body; do not decode
+        # or act on it until the origin, route and CSRF checks have passed.
         lengths = self.headers.get_all("Content-Length")
         if (
             self.headers.get_all("Transfer-Encoding")
@@ -168,7 +188,7 @@ class WorkbenchHandler(BaseHTTPRequestHandler):
             self._problem(
                 413,
                 "request_body_too_large",
-                "The pasted question exceeds the workbench limit.",
+                "The request exceeds the workbench limit.",
             )
             return
         try:
@@ -177,13 +197,9 @@ class WorkbenchHandler(BaseHTTPRequestHandler):
                 self._problem(
                     408,
                     "incomplete_request",
-                    "The question was not fully received and was not sent.",
+                    "The request was incomplete and was not sent.",
                 )
                 return
-            body = json.loads(raw.decode("utf-8"))
-        except (ValueError, RecursionError):
-            self._problem(400, "invalid_json", "Could not read the UTF-8 JSON input.")
-            return
         except (ConnectionError, TimeoutError):
             self._problem(
                 408,
@@ -191,15 +207,49 @@ class WorkbenchHandler(BaseHTTPRequestHandler):
                 "The question was not fully received and was not sent.",
             )
             return
-        if not isinstance(body, dict) or set(body) != {"question", "run_id"}:
+        if not self._local(write=True):
+            return
+        confirm = _CONFIRM_PATH.fullmatch(self.path)
+        if not confirm and self.path not in ("/api/runs", "/api/provider-config"):
+            self._problem(404, "not_found", "This route is not supported.")
+            return
+        if self.path == "/api/provider-config" and self.headers.get_all(
+            "X-MACP-CSRF"
+        ) != ["workspace-v1"]:
             self._problem(
-                400,
-                "invalid_fields",
-                "Only the question and a local run ID are accepted.",
+                403, "csrf_required", "Save settings from this workbench only."
             )
             return
+        if self.headers.get_content_type() != "application/json":
+            self._problem(415, "json_required", "The request must be JSON.")
+            return
         try:
-            started, state = self.server.runs.submit(body["run_id"], body["question"])
+            body = json.loads(raw.decode("utf-8"))
+        except (ValueError, RecursionError):
+            self._problem(400, "invalid_json", "Could not read the UTF-8 JSON input.")
+            return
+        if not isinstance(body, dict):
+            self._problem(400, "invalid_fields", "Expected a JSON object.")
+            return
+        try:
+            if self.path == "/api/provider-config":
+                self._reply_json(200, self.server.runs.configure(body))
+                return
+            if confirm and not body:
+                started, state = self.server.runs.confirm(confirm[1])
+            elif not confirm and {"question", "run_id"} <= body.keys() <= {
+                "question",
+                "run_id",
+                "skill",
+                "preview",
+                "provider_revision",
+            }:
+                started, state = self.server.runs.submit(**body)
+            else:
+                self._problem(
+                    400, "invalid_fields", "Invalid fields for this operation."
+                )
+                return
         except RunProblem as exc:
             self._problem(exc.status, exc.code, exc.message)
         except OSError:
@@ -222,11 +272,14 @@ class LiveGenericServer(ThreadingHTTPServer):
         if port in (8770, 8771, 8772):
             raise ValueError("The course entry points are reserved.")
         self.runs = runs
+        self.examples = _examples()
         web = PROJECT_ROOT / "web" / "live-generic"
         self.assets = {
             path: (mime, (web / name).read_bytes())
             for path, (name, mime) in _ASSETS.items()
         }
+        font = web.parent / "assets" / "fonts" / "PressStart2P-Regular.ttf"
+        self.assets["/pixel.ttf"] = ("font/ttf", font.read_bytes())
         super().__init__((HOST, port), WorkbenchHandler)
 
     def handle_error(self, request, client_address) -> None:
@@ -243,7 +296,7 @@ def main() -> int:
     try:
         with LiveGenericServer(runs) as server:
             print(
-                f"http://{HOST}:{server.server_port}  —  HKGAI classroom workbench",
+                f"http://{HOST}:{server.server_port}  -  MACP Multitask",
                 flush=True,
             )
             server.serve_forever()

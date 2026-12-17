@@ -1,72 +1,150 @@
-# Live Generic Test workbench
+# Multitask: document-driven workbench
 
-Use this independent workbench when a new classroom question does not fit a
-course roster. It does not start, stop, proxy to, or reconfigure the Software,
-Newsroom, or Fund workbenches at ports 8770–8772. No course archive or existing
-Mid Test state is needed.
+Use this workbench to run a new task with a team proposed by the model or
+defined in a skill document. The three fixed-roster course demos on ports
+8770-8772 remain separate. This server needs neither their state nor a course
+archive.
 
-## Start and operate
+## Start
 
-From the front-end checkout root, run the server with Python 3.11 and the
-adapter environment (`httpx` and Pydantic 2). On the classroom Windows checkout,
-this is the existing interpreter used for verification:
+From the repository root, use Python 3.11 with the adapter dependencies,
+including Pydantic 2, PyYAML and HTTPX:
+
+```powershell
+python -m pip install -r requirements-adapter.txt httpx
+python scripts/live_generic_server.py
+```
+
+On the classroom Windows checkout with the existing adapter environment:
 
 ```powershell
 & .\.macp\pr24-venv\Scripts\python.exe .\scripts\live_generic_server.py
 ```
 
-On a different checkout, use `python scripts/live_generic_server.py` inside a
-Python 3.11 environment with those dependencies. Starting the server and opening
-the page make no provider request. The process listens only on
-[127.0.0.1:8773](http://127.0.0.1:8773/).
+Open [127.0.0.1:8773](http://127.0.0.1:8773/). Stop with Ctrl+C.
 
-1. Configure the existing `HKGAI_API_KEY` process environment variable or the
-   `MACP/MidTest/HKGAI` generic entry in Windows Credential Manager. Do not paste
-   credentials in the workbench. The server uses the fixed course model and TLS
-   endpoint, with no fallback, redirects, or retry.
-2. Paste the original question (UTF-8, up to 16 KiB) and click **Run test** once.
-   There is one active run at a time. Follow **Handoff inputs** and expand the
-   plain-text stage replies to show how the roles used the earlier replies.
-3. When **Run complete** appears, use **Download final candidate**. The file is
-   the Integrator's output; it is not a verified answer. The MVP delivers one
-   text file (`.md`, `.txt`, `.html`, `.json`, `.csv`, `.tsv`, or `.svg`). HTML is
-   a download only, not an in-page preview. No generated content is executed.
-4. If the run is blocked or the status is unconfirmed, check the displayed
-   receipt or use **Check status**. Never submit the same work again just
-   because a request timed out. Refreshing the tab checks the original run ID
-   and makes no new model call. Stop this server with `Ctrl+C` when finished.
+1. Check **Model settings**. The default is **HKGAI (HKChat)** at
+   `https://test-new-api.hkchat.app/v1` with model `t2_hkgai-v3_fp8_1m_e7`.
+   Enter the key in the password field or set the server process variable
+   `HKCHAT_API_KEY` before starting. The old `HKGAI_API_KEY` and Windows
+   Mid Test credential are not forwarded to this gateway. Legacy HKGAI and
+   DeepSeek are explicit alternatives requiring their own configuration.
+   Check the destination before entering a key. Saving updates server memory
+   only, does not verify the key and does not call the model.
+2. Enter the task, desired result, source material and any constraints (up to
+   16 KiB UTF-8). Optionally paste or load a skill document (up to 24 KiB).
+   [Examples](../../configs/macp/multitask/) populate editable fields without
+   submitting. None selects a special runner.
+3. Choose **Run task** to plan and execute, or check **Review plan before
+   running** and choose **Create plan**. Planning itself sends the task and
+   role information to the selected provider and may incur charges. Review
+   the goal, criteria, roles and dependencies. Choose **Confirm & run** to use
+   exactly the admitted plan, or **Edit & replan** to change the inputs and
+   make a new planning request. Free-form role descriptions always pause for
+   review after planning.
+4. Watch **Execution plan** and **Collaboration** for assignments, receipts,
+   handoffs and revisions. The final answer is plain text on screen. Copy it
+   or download the same content as one file. Supported extensions are `.md`,
+   `.txt`, `.html`, `.json`, `.csv`, `.tsv` and `.svg`. Treat it as an
+   unverified candidate. The workbench never executes generated content.
 
-## Run evidence
+## Role documents
 
-Each run writes to `.macp/live-generic/<run-id>/`. `question.txt` preserves the
-UTF-8 question received by the server without trimming or rewriting. `run.json`
-contains the last published snapshot. `events.jsonl` records role assignments,
-the role and ID of each preceding reply, sanitized HKGAI receipts, issues, and
-any final filename and hash. Stage replies are retained as `*-reply.txt`. Only
-a successful Integrator export is downloadable under `artifact/`. A blocked or
-failed run retains its completed replies but has no final download. An incomplete
-run seen after a restart is marked blocked and does not replay.
+Leave the document blank to let the planner design a team. For a fixed team,
+choose YAML or JSON and provide a version 1 object. For example, ask for a
+wayfinding guide and load this YAML:
 
-Later stages receive the original question and all earlier replies from the
-same run as separate labeled context. They do not use tools or prior groups.
-If the exact question plus replies will not fit the transport's wire limit, the
-stage fails without dropping any of the context.
+```yaml
+version: 1
+roles:
+  - id: access
+    name: Accessibility specialist
+    responsibility: Specify tactile cues and flag missing information.
+    capabilities: [Braille, Raised lettering]
+  - id: routes
+    name: Route designer
+    responsibility: Turn the supplied floor plan into clear directions.
+```
 
-## Verification boundary
+Use 1-8 roles. Each requires `id`, `name` and `responsibility`; `capabilities`
+is an optional list of strings. IDs start with an ASCII letter and contain
+up to 64 ASCII letters, digits, underscores or hyphens. They must be unique
+ignoring case. The role ID `orchestrator` is reserved. The planner cannot
+rename, add, remove or reassign a role's definition. It determines the steps
+and must assign work to every declared role.
 
-The offline scenario is a tactile wayfinding guide for a community library.
-The scripted HTTP transport checks the actual four request bodies, including
-the original question and ordered predecessor role, reply ID, and text. It is
-not model-generated output or proof of live HKGAI connectivity.
+Markdown can contain a single fenced `json` or `yaml` object in that schema,
+or a sequence of `## Name (id)` headings each followed by a fenced `text`
+responsibility. Do not mix extra prose with structured blocks. For free-form
+Markdown, omit the structured blocks and describe the team in ordinary
+language. The model extracts roles for review. A malformed structured
+document is rejected locally, not silently converted into a new team.
+
+## Execution and recovery
+
+- One active run per server. The host validates 1-12 steps, unique IDs,
+  references and acyclic dependencies before starting workers. It creates
+  one run-local agent per role and injects its definition into that agent's
+  system prompt. The same agent can own multiple steps. Independent steps
+  run concurrently, at most three at once. Each receives the original task,
+  the shared brief and the complete outputs of its direct dependencies.
+- An initial step may send up to two directed questions, feedback items or
+  revision requests to other agents' steps (400 characters each). After the
+  initial pass, the host groups requests by target step. Each target gets
+  one revision with its prior work, inputs and the senders' products. No
+  recursive discussion is scheduled. The orchestrator synthesizes the
+  latest version of each step and the peer requests. At most 26 provider
+  calls are possible per run, including planning and synthesis.
+- Agents are text-only. They cannot browse, access local files, run code
+  or change the host's provider settings. No context is silently trimmed.
+  Workers get a size target based on the task and team plan. If the entire
+  serialized request exceeds 64 KiB, the stage stops before sending. Shorten
+  the inputs or request more concise intermediate outputs in a new task.
+- Each run keeps its own provider settings, including while awaiting review.
+  Up to eight paused plans are held in memory. The oldest expires at
+  capacity. Restarting the server invalidates paused and interrupted runs.
+  Refresh or use **Check status** to read the same run, not to repeat a
+  request. The server does not retry a failed or uncertain provider call.
+  In-flight work can finish; no new steps start once failure is observed.
+- The server stores the original task, skill, plan, messages, sanitized
+  receipts and outputs locally in `.macp/live-generic/<run-id>/`. Keep these
+  private. `question.txt`, `run.json`, `events.jsonl` and `reply_<id>.txt`
+  provide the local record. A successful synthesis must emit one
+  `@@FILE answer.md` header, the full answer and an `@@END` line (the simple
+  filename may vary). Only that file under `artifact/` is downloadable,
+  after a SHA-256 check. Failed runs have no final download.
+
+## Loopback API
+
+Open the UI at its exact loopback address. POST requests require its matching
+`Origin` header and `application/json`. No other host is accepted.
+
+- `GET /api/examples` returns the editable examples loaded at startup.
+- `GET /api/provider-config` returns public settings and a revision, never a
+  key. POST to the same path with `X-MACP-CSRF: workspace-v1`, `base_url`,
+  `model`, `api_key` and optional `max_output_tokens` to replace the settings.
+- `POST /api/runs` takes `run_id` (32 lowercase hex characters), `question`,
+  optional `skill` (`format`: `json`, `yaml` or `markdown`; `content`: text),
+  optional boolean `preview`, and optional `provider_revision`. The UI always
+  sends the revision; a stale selection fails before dispatch. Repeating an
+  ID with identical task inputs reads the existing run; changed inputs
+  conflict. A new run returns HTTP 202.
+- `GET /api/runs/<id>` returns the snapshot. POST `{}` to
+  `/api/runs/<id>/confirm` for an `awaiting_confirmation` plan. Repeating a
+  confirmation does not restart work. `GET /api/runs/<id>/download` returns
+  the successful attachment only.
+
+## Offline verification
+
+With pytest, Node.js, Playwright and Chromium available:
 
 ```powershell
-$livePython = (Resolve-Path .\.macp\pr24-venv\Scripts\python.exe).Path
-$env:PYTHONPATH = (Resolve-Path .\src).Path
-& $livePython -m pytest -q tests/macp/unit/test_live_generic.py
-$env:MIDTEST_PYTHON = $livePython
+python -m pytest -o pythonpath=src -q tests/macp/unit/test_live_generic.py tests/macp/unit/test_live_generic_provider.py tests/macp/unit/test_live_plan.py
+$env:MIDTEST_PYTHON = (Get-Command python).Source
 node scripts/check_live_generic_browser.cjs
 ```
 
-The browser check requires Chromium and Playwright. It starts a test-only
-fixture on an ephemeral loopback port, checks the handoffs and attachment, and
-shuts the fixture down. None of these checks submit a live HKGAI question.
+The browser script starts its own loopback fixture on an ephemeral port.
+It exercises model settings, plan review, concurrent work, feedback,
+refresh and inert downloads with scripted responses. The checks do not
+send a real model request, verify credentials or measure answer quality.

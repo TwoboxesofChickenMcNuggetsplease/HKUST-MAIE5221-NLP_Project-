@@ -1,5 +1,11 @@
 # Pixel Software Works · Mid Test Workbench
 
+For the **Multitask** UI in `live-generic/`, start
+`python scripts/live_generic_server.py` and open
+[127.0.0.1:8773](http://127.0.0.1:8773/). It uses a dynamic team, with no
+archive or proxy. See the [Multitask guide](../docs/acceptance/live-generic-test.md).
+The instructions below cover only the separate fixed-roster course demos.
+
 No build step. Static ES modules, served by `scripts/midtest_ui_server.py` so
 the browser only talks to the same-origin proxy. Run both startup commands
 from the repository root with a Python 3.11 environment containing the adapter

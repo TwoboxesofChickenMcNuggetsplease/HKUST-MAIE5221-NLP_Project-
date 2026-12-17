@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import json
-import re
 import sys
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -15,8 +14,7 @@ import httpx
 ROOT = Path(__file__).resolve().parents[3]
 sys.path[:0] = [str(ROOT / "src"), str(ROOT)]
 
-from macp.workspace.live_generic import ROLE_ORDER, LiveGenericRuns
-from macp.workspace.midtest_b_receipt import COURSE_MODEL
+from macp.workspace.live_generic import LiveGenericRuns
 from scripts.live_generic_server import LiveGenericServer
 
 QUESTION = (
@@ -35,49 +33,105 @@ GUIDE = """<!doctype html>
 <p>Before installation, have Braille readers review sign positions and wording. This is not a compliance assessment.</p>
 <script>window.__liveGenericCandidateRan = true;</script>
 </html>"""
-REPLIES = (
-    "Acceptance checklist: use Braille and raised lettering at the entrance, service desk, and accessible restroom. Deliver one HTML file.",
-    "Draft: install a tactile sign beside the entrance door, label the service desk, and add tactile signs at corridor turns and the restroom door.",
-    "Review: Three locations are covered. Add directions from entrance to service desk and state that reader validation remains pending.",
-    f"@@FILE {FILE}\n{GUIDE}\n@@END",
+PLAN = {
+    "intent": "Make the community library easier to navigate.",
+    "deliverable": "A tactile wayfinding guide",
+    "acceptance": ["Address three locations", "Include Braille and raised lettering"],
+    "roles": [
+        {
+            "id": "access",
+            "name": "Access Specialist",
+            "responsibility": "Specify tactile cues.",
+            "capabilities": ["Braille"],
+        },
+        {
+            "id": "routes",
+            "name": "Route Designer",
+            "responsibility": "Describe accessible routes.",
+        },
+    ],
+    "steps": [
+        {"id": "signs", "role": "access", "task": "Design signs."},
+        {"id": "path", "role": "routes", "task": "Trace the path."},
+        {
+            "id": "check",
+            "role": "access",
+            "task": "Check the route against the signs.",
+            "depends_on": ["signs", "path"],
+        },
+    ],
+}
+FEEDBACK = "Add directions from the entrance to the service desk."
+REVISED = (
+    "Use tactile markers from the entrance to the service desk and at corridor turns."
 )
+WORK = {
+    "signs": {"text": "Use Braille and raised lettering."},
+    "path": {
+        "text": "Start at the service desk, then follow the corridor to the restroom."
+    },
+    "check": {
+        "text": "The start of the route is missing.",
+        "messages": [{"kind": "feedback", "target_step": "path", "text": FEEDBACK}],
+    },
+}
+FINAL = f"@@FILE {FILE}\n{GUIDE}\n@@END"
+
+
+def assignment(system: str) -> str:
+    if system.startswith("Plan this task"):
+        return "planning"
+    if system.startswith("Synthesize the final"):
+        return "synthesis"
+    return json.loads(system.split("\nAssignment: ", 1)[1].splitlines()[0])["step_id"]
+
+
+def previous(payload: dict) -> list:
+    if len(payload["messages"]) == 2:
+        return []
+    return json.loads(payload["messages"][1]["content"].partition("\n")[2])[
+        "authorized_group_history"
+    ]
 
 
 class TactileLibraryMock:
-    def __init__(self, question: str = QUESTION, *, delay: float = 0) -> None:
+    """Identify requests by the assignment, not by arrival order."""
+
+    def __init__(self, question: str | None = None, *, delay: float = 0) -> None:
         self.question = question
         self.delay = delay
         self.payloads: list[dict] = []
 
     def __call__(self, request: httpx.Request) -> httpx.Response:
-        assert str(request.url) == "https://live-generic.invalid/v1/chat/completions"
         assert request.method == "POST"
         payload = json.loads(request.content)
-        turn = len(self.payloads)
-        assert payload["model"] == COURSE_MODEL and not payload["stream"]
-        assert payload["chat_template_kwargs"] == {"enable_thinking": False}
+        assert not payload["stream"]
         messages = payload["messages"]
-        assert (
-            messages[0]["role"] == "system"
-            and f"You are {ROLE_ORDER[turn].title()}" in messages[0]["content"]
-        )
-        assert messages[-1] == {"role": "user", "content": self.question}
-        assert len(messages) == (3 if turn else 2)
-        if turn:
-            assert messages[1]["role"] == "user"
-            prefix, _, data = messages[1]["content"].partition("\n")
-            assert "same-run context" in prefix
-            history = json.loads(data)["authorized_group_history"]
-            assert [item["role"] for item in history] == list(ROLE_ORDER[:turn])
-            assert [item["text"] for item in history] == list(REPLIES[:turn])
-            ids = [item["reply_id"] for item in history]
-            assert (
-                all(re.fullmatch(r"reply_[a-f0-9]{32}", item) for item in ids)
-                and len(set(ids)) == turn
-            )
+        if self.question:
+            assert messages[-1] == {"role": "user", "content": self.question}
+        system = messages[0]["content"]
+        step = assignment(system)
         self.payloads.append(payload)
         sleep(self.delay)
-        return completion(REPLIES[turn])
+        if step == "planning":
+            return completion(json.dumps(PLAN))
+        if step in WORK:
+            if step == "check":
+                assert [x["step_id"] for x in previous(payload)] == ["signs", "path"]
+            else:
+                assert not previous(payload)
+            return completion(json.dumps(WORK[step]))
+        if step.startswith("revision_"):
+            assert FEEDBACK in system
+            assert [x["step_id"] for x in previous(payload)] == ["path", "check"]
+            return completion(REVISED)
+        assert step == "synthesis"
+        assert [x["text"] for x in previous(payload)] == [
+            WORK["signs"]["text"],
+            REVISED,
+            WORK["check"]["text"],
+        ]
+        return completion(FINAL)
 
 
 def completion(text: str) -> httpx.Response:
@@ -96,9 +150,7 @@ if __name__ == "__main__":
     with TemporaryDirectory(
         prefix="live-generic-browser-", dir=state_root
     ) as temporary:
-        browser_mock = TactileLibraryMock(
-            question=QUESTION.replace("\n", "\r\n"), delay=0.55
-        )
+        browser_mock = TactileLibraryMock(delay=0.25)
         runs = LiveGenericRuns(
             Path(temporary), transport=httpx.MockTransport(browser_mock)
         )
