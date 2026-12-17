@@ -1,0 +1,54 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Live Generic Test</title>
+  <link rel="stylesheet" href="/styles.css">
+  <script defer src="/app.js"></script>
+</head>
+<body>
+  <header class="masthead">
+    <div class="shell masthead-inner">
+      <p class="eyebrow">IN-CLASS TEST / BACKUP ENTRY</p>
+      <h1>Live Generic Test</h1>
+      <p class="intro">Paste a new assignment, follow the four role handoffs, and download the integrated result.</p>
+    </div>
+  </header>
+  <main class="shell workspace">
+    <section class="panel entry" aria-labelledby="input-title">
+      <h2 id="input-title">Original assignment</h2>
+      <form id="run-form" method="post">
+        <label for="question" class="sr-only">Original assignment text</label>
+        <textarea id="question" rows="10" required spellcheck="false" placeholder="Paste the assignment here…" aria-describedby="input-note"></textarea>
+        <p id="input-note" class="muted">Live runs use the course HKGAI API only. No fallback or automatic retry. Up to 16 KiB (UTF-8).</p>
+        <button type="submit" class="primary" id="run-button">Run test</button>
+      </form>
+      <noscript><p>Enable JavaScript to run a test and view progress.</p></noscript>
+    </section>
+
+    <section class="panel progress" aria-labelledby="progress-title">
+      <div class="section-heading">
+        <h2 id="progress-title">Role handoffs</h2>
+        <button type="button" class="secondary" id="check-status" hidden>Check status</button>
+      </div>
+      <div class="status-line">
+        <p id="run-status" class="badge" data-status="idle" role="status">Not started</p>
+        <p id="run-mode" class="mode" hidden></p>
+      </div>
+      <p id="run-id" class="muted run-id" hidden></p>
+      <p id="run-message" class="run-message" aria-live="polite" hidden></p>
+      <ol id="stages" class="stages" aria-label="Four roles in execution order"></ol>
+
+      <div id="artifact" class="artifact" hidden>
+        <div>
+          <h3>Final candidate</h3>
+          <p id="artifact-file" class="artifact-file"></p>
+          <p class="muted">Produced by the Integrator. Download only; the workbench does not run it.</p>
+        </div>
+        <a id="download" class="primary" download hidden>Download final candidate</a>
+      </div>
+    </section>
+  </main>
+</body>
+</html>
