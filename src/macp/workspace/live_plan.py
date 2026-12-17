@@ -52,6 +52,7 @@ class _Record(BaseModel):
         values = handler(self)
         for key in (
             "optional",
+            "needs_public_evidence",
             "long_form",
             "guidance",
             "constraints",
@@ -94,6 +95,7 @@ class Step(_Record):
     task: Text
     depends_on: list[Identifier] = Field(default_factory=list, max_length=MAX_STEPS - 1)
     optional: bool = False
+    needs_public_evidence: bool = False
 
     @model_validator(mode="before")
     @classmethod
@@ -577,6 +579,7 @@ def planning_prompt(
                 "task": "work and expected output",
                 "depends_on": [],
                 "optional": False,
+                "needs_public_evidence": False,
             }
         ],
     }
@@ -614,7 +617,11 @@ and the outputs of its direct dependencies only. List distinct prerequisite step
 Work that reviews, integrates or packages a product must depend directly on that product, not just a summary.
 Do not have multiple steps reproduce an entire file. Assign one implementation owner per component;
 other roles should supply focused inputs, checks or corrections. The orchestrator assembles the final file.
-Keep independent work parallel. Include checks where useful. Mark a step optional only when its output is
+Keep independent work parallel. Include checks where useful. Set needs_public_evidence true on the
+step responsible for obtaining public sources when the task requires independent research, current
+facts or external verification. Leave it false for work using only supplied information, formatting,
+and downstream use of existing research. A requirement does not authorize any tool or disclosure.
+Mark a step optional only when its output is
 nonessential to the requested result; optional steps must be leaves with no dependents. Set long_form true for
 substantial reports, codebases, slide decks or other large deliverables that need expanded output budgets, and
 false for ordinary concise tasks. The deliverable and requested format determine the work; do not infer a domain

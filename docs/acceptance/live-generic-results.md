@@ -215,7 +215,7 @@ session. They are follow-ups, not independent passes on the original input.
 | Booking v1 | `c8c5da985a5243f5a9aa9d034069339b` | 9 | 100,322 | Markdown with a Node backend, not a directly usable HTML file |
 | Booking v2 | `3958625e651b4af997f739ba6188b016` | 3 | 59,235 | No admitted plan; extra field, excess steps, then a repeated flag |
 | Booking v3 | `6c917e1df597411983f865ad4a806d07` | 3 | 58,869 | No admitted plan; missing role assignments and repeated flags |
-| Booking v4 | `704a1fe6e2894811a82863d5f9566a24` | 8 | 182,707 | Downloaded `answer.html`, 32,140 bytes; static inspection only |
+| Booking v4 | `704a1fe6e2894811a82863d5f9566a24` | 8 | 182,707 | Downloaded `answer.html`, 32,140 bytes; later failed a two-tab test |
 | Dashboard v1 | `e7d62fb228464f92b7d126c20cb15c0c` | 9 | 63,365 | Four work steps completed; `invalid_continuation` in synthesis |
 | Campus news v1 | `2f307e777f484550a1c07831851ba679` | 10 | 42,547 | Internal draft only; four search calls each reported three matches but no sources or excerpts |
 | Detector fact-check v1 | `c3ccfbdbbddb4042b974f362471918be` | 6 | 22,902 | `unsupported_claim` in fact-checking; two downstream steps skipped |
@@ -227,10 +227,12 @@ had neither a matching byte offset nor an exact overlap. No file was
 published. Resuming the same prefix would retain the nested header.
 
 The detector fact-checker's four searches each reported three matches but
-no sources or excerpts. The host rejected the unsupported retrieval claim
-twice. The stored search receipts do not explain why matches were filtered.
-Later adapter diagnostics count usable results and drop reasons separately;
-these older runs cannot validate those counters.
+no sources or excerpts. Both rejected replies actually warned against
+publishing without a future check. The host mistook these conditions for
+claims of completed retrieval. Both passed the corrected claim check in
+offline replay; neither established page access or finished the failed run.
+The old receipts do not explain the missing results. They cannot validate
+the later adapter's counts of usable results and drop reasons.
 
 The v4 file matched SHA-256
 `36966cc9c90f268c15ed4ae4c0dd560867f0b5826fa79e119ecd7cc300c74f26`.
@@ -238,7 +240,7 @@ It embeds scripts and styles, filters conflicts by room and date, permits
 adjacent intervals and cancels by ID. It uses local browser storage, not a
 shared booking service. Tabs can overwrite stale snapshots, the last minute
 of the day is not bookable, and write failures roll back despite a message
-about in-memory changes. No generated script was executed. This is a
+about in-memory changes. The initial review was static. This is a
 single-device prototype, not a verified shared deployment.
 
 All v4 calls ended with `stop`. The first plan repeated `long_form: false`
@@ -274,11 +276,136 @@ fee claims lack observed primary evidence.
 
 The 16-slide deck includes inline styles and script, buttons, keyboard
 controls and touch navigation. Its script passed a syntax-only check.
-No generated HTML was executed. An unsupported verification statement in
+The initial review was static. An unsupported verification statement in
 the first research attempt was rejected and repaired. The deck discloses
 the missing research; its scenarios are not verified market observations.
 
+An independent `--require-retrieved` audit found zero retrieved pages in
+each of the campus, proposal and slide deliveries. All three fail that
+requirement. The detector task had no final delivery to audit.
+
+### No-document probes on port 8776
+
+The three [auto-mode prompts](live-generic-test.md#independent-auto-mode-probes)
+started in separate new sessions. Each used a four-step ceiling, ten calls
+at most, zero feedback rounds and no optional review. Each plan chose two
+roles and two sequential steps. All 13 chat calls returned HTTP 200
+(24,498 reported tokens), with no truncation or user questions. All three
+downloads matched their hashes and passed structural checks. Only the
+freight result passed independent content review.
+
+| Probe | Run ID | Calls | Tokens | Download | Independent review |
+| --- | --- | ---: | ---: | --- | --- |
+| Museum | `9c342fa73def4664b22c99fb33be3c84` | 4 | 5,633 | TXT, 272 bytes | 51 words and one final question, but an unsupported detail about the crank and a speculative question. The authorized text tool was unused. |
+| Freight | `63a2a4e10ee1424396a885e04d322adf` | 5 | 8,565 | CSV, 66 bytes | Correct header, rows, signs and total. Both recorded calculation inputs matched the two lots. |
+| Rehearsal | `6eab9711946d45d29c228923137f56cc` | 4 | 10,300 | Markdown, 3,870 bytes | One variable break and a separate props list, but `50 + B + (30 - B)` gives 80 minutes, not 90. |
+
+Only the assigned reconciler had `data.analyze` access. Independently
+parsing the CSV gave A = 56 against 60 (-4), B = 39 against 38 (+1)
+and TOTAL = 95 against 98 (-3).
+
+### Separate follow-ups on port 8776
+
+- **Rehearsal v2** (`fdbfc6263d2d4959b969e9227a925a91`): four calls,
+  19,032 tokens and a 3,394-byte Markdown download. The consecutive-session
+  audit confirmed the same agents and exact v1 file. The narrative suggests
+  `40 - B` while the table still uses `30 - B`. The timing remains inconsistent.
+  Offline checks flagged the contradictory sums at line 21 of v1 and
+  line 35 of v2. The running host did not have this advisory check.
+- **Dashboard v5** (`f9782cf1c0c1454da24dbc4ddf26efe6`): the same four
+  agent identities and exact booking v4 HTML were supplied. The follow-up
+  requested a single offline HTML file preserving existing records. The
+  five-step plan and scope passed. Four HTTP 200 responses reported 93,235
+  tokens. The build stopped at 10,752 completion tokens with a 36,839-byte
+  prefix. The next reply omitted the position header and overlapped by only
+  one comma. The host rejected the ambiguous join (`invalid_continuation`);
+  three downstream steps were skipped. No file was published. This differs
+  from the nested header in the independent dashboard v1 synthesis.
+
+## Subsequent isolated interaction and network checks
+
+The local Docker engine later became available. An ungranted `python.run`
+was denied. A granted probe ran as UID 65534 with a read-only root and
+only loopback. The optional browser image also passed three registry
+checks: unauthorized access denied, visible test page accepted, and a page
+throwing a script error rejected. The following independent checks used
+the stored HTML downloads, not synthetic replacements. They ran through
+the isolated Docker executor with no external network or host mounts.
+They are separate from the original agents' own tool receipts.
+
+- **Booking v4:** The four-room page accepted an initial reservation,
+  rejected overlaps and zero duration, accepted an adjacent period and
+  the same period in another room, and retained all three after reload.
+  Cancellation released the slot for rebooking. Two tabs loaded before
+  either write both reported success for the same room and period.
+  After reload only the second booking survived. This is a lost update,
+  not a successful concurrent reservation test.
+- **Slides:** All 16 pages were nonempty and individually reachable.
+  The counter, buttons, arrow keys, Home/End, end bound and reload on
+  slide 2 worked with no observed script errors. At 1366 by 768, slides
+  10 and 11 required 90 and 2 pixels of vertical scrolling respectively.
+  Both scrolled to the end. This does not establish research accuracy.
+
+Separately, the approved-page reader could not retrieve any of nine
+previously approved URLs. All seven domains resolved locally to nonpublic
+benchmark addresses in `198.18.0.0/15`. The public-address check was
+retained. This local DNS result does not explain provider-side search.
+
+## DeepSeek low-effort retest before raising the stage budgets
+
+The port 8777 fact-check attempt (`f2544b8516a640b1aa8bb65a20e5180c`)
+stopped before TLS delivery: `connect_not_sent`, no model response. A
+separate port 8778 process reached the provider. It used `deepseek-flash`,
+thinking enabled at low effort, a 65,536-token configured output cap, a
+1 MiB request cap and a 2,000,000-token context cap. Each original task
+started a new document-mode session with a five-step ceiling, 16 calls,
+no review rounds and no optional quality review. The two software runs
+requested an HTML file. These three runs do not constitute a six-task pass.
+
+| Task | Run ID | HTTP 200 chats | Tokens | Independent decision |
+| --- | --- | ---: | ---: | --- |
+| Detector fact-check | `526fe7c4f9394404a030e8ec011cd1e5` | 9 | 93,730 | Partial: 12,954-byte Markdown draft, no external evidence |
+| Dashboard | `96215756513445af8fcea41e75298f0b` | 3 | 8,791 | No admitted plan following a length stop and two rejected joins |
+| Booking | `d639047925844f6c9c51c1803d747772` | 4 | 57,382 | No file; two empty length stops at the same implementation step |
+
+The fact-check passed all five work stages and synthesis. The original
+inputs and download hash matched. Five separate DeepSeek Search calls
+returned 15 raw matches. All 15 failed the URL policy (`unsafe_url`);
+the receipts do not say which URL rule failed. No page was obtained,
+and the draft discloses this. The retrieval audit failed as expected.
+
+Dashboard planning used 2,426 reasoning tokens out of 3,072 completion
+tokens and stopped inside a JSON key. Neither the continuation nor the
+single explicit retry supplied a valid seam. Booking spent all 10,752
+completion tokens on reasoning, then all 21,504 on a targeted retry.
+Neither response had visible text. Planning and the preceding successful
+assignment were not repeated. No uncertain request was resent.
+
 ## Offline regression
+
+After raising the stage budgets, 862 focused tests passed, as did the
+offline workbench browser fixture, formatting, lint and syntax checks.
+Replaying the failed dashboard checkpoint in memory with a non-network
+transport confirmed an explicit planning retry requests a complete new
+plan with an 8,192-token API cap and a 1,500-token visible limit. At
+complexity two with a 65,536 cap, long-form work, revision and synthesis
+requested 33,280, 41,472 and 49,664 respectively on both gateway paths.
+No live model generated a response in this probe. These are request
+limits, not evidence that the tasks now complete.
+
+The earlier default regression run passed 3,294 tests, skipped 17 and
+deselected 52, before the latest integrity and budget changes. A separate
+offline title-only delta of 72 bytes expanded against the exact booking
+v4 file to 32,150 bytes without changing the original. This is a delta
+mechanism check, not a completed dashboard. All 17 historical downloads
+across the checked stores passed the updated publication integrity check.
+
+After the port 8776 runs, 812 focused workbench tests passed, including
+explicit resume and step retry after an ambiguous continuation, evidence
+isolation, conditional publication warnings and arithmetic diagnostics.
+The offline browser fixture, Ruff checks and JavaScript syntax checks
+also passed. The updated host on port 8777 served the checked-out HTML,
+CSS and JavaScript byte for byte. No live call was made by that check.
 
 The checkpoint after adding search diagnostics passed 726 focused tests,
 the offline browser fixture, Ruff checks and JavaScript syntax checks.
@@ -310,18 +437,19 @@ this workbench. It was left unchanged.
 
 Use fresh sessions to retest independent completion on the updated host.
 For separate continuity coverage, run each pair in one team from v1 to v2.
-Repeat all three auto-mode probes.
+Retest the three auto-mode prompts on the updated host. The live results
+above predate the revised evidence, continuation and arithmetic checks.
 Check the published files against the original requirements and distinguish
 assumptions from verified facts. Specifically:
 
-- Exercise conflicting and simultaneous reservations, cancellation, rebooking
-  and reload in isolation. Compare dashboard counts, durations, peaks and
+- Require a solution to the observed lost update and retest concurrent
+  reservations. Compare dashboard counts, durations, peaks and
   cancellations with the same records across both date boundaries.
 - Check the event date, publication variants and detector limitations against
   primary sources. Recalculate allocations and currency conversions from
-  dated inputs. Inspect slide navigation and readability in isolation.
+  dated inputs. Review slide readability at additional screen sizes.
 - Check the museum word count and factual scope, freight CSV format and
   totals, and the rehearsal's 90-minute schedule, single break and props list.
 
-The Docker engine was unavailable at the last check. Offline workbench
-browser tests do not execute generated programs or validate their behavior.
+The offline workbench browser fixture does not execute generated programs.
+Only the separate isolated checks above exercised downloaded HTML.

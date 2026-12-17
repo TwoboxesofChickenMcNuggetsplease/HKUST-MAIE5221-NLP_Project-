@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 from pathlib import Path
 
@@ -17,6 +18,7 @@ from test_live_recovery import (
 )
 
 from macp.workspace.live_session import SessionStore
+from macp.workspace.live_tool_adapters import ApprovedPages
 from scripts.check_live_generic_acceptance import audit_run, main
 
 pytestmark = pytest.mark.usefixtures("week02_no_network")
@@ -638,6 +640,133 @@ def test_only_journaled_authorized_tool_results_count(tmp_path):
     assert audit_run(tmp_path, case.run_id)["issues"] == ["receipts"]
 
 
+@pytest.mark.parametrize("field", ["content", "snippet", None])
+def test_retrieval_requires_page_content_not_just_successful_search(
+    tmp_path, capsys, field
+):
+    url = "https://example.org/garden"
+    results = [{"url": url, field: "Private excerpt."}] if field else []
+
+    class SearchScenario(Scenario):
+        def __call__(self, request):
+            if request.url.path == "/v1/tools/search":
+                return httpx.Response(200, json={"results": results})
+            return super().__call__(request)
+
+    tool = "deepseek.search"
+    call = {"name": tool, "arguments": {"query": "asters"}}
+    case = SearchScenario(tmp_path, draft=[{"tool_calls": [call]}, {"text": "Guide."}])
+    case.runs.configure(
+        {"base_url": "https://api.deepseek.com", "api_key": "mock-key", "model": "mock"}
+    )
+    run = case.run_id
+    case.start(preview=True)
+    case.wait("awaiting_confirmation")
+    case.runs.confirm(run, tool_grants={"author": [tool]})
+    case.wait()
+    assert audit_run(tmp_path, run, required_tools={tool})["issues"] == ["httpx_mock"]
+    args = ["--root", str(tmp_path), "--require-tool", run, tool]
+    assert main([*args, "--require-retrieved", run, run]) == 1
+    output = capsys.readouterr().out
+    assert url not in output and "Private excerpt" not in output
+    report = json.loads(output)["runs"][0]
+    assert report["observed_tools"] == {tool: 1}
+    assert report["retrieved_sources"] == int(field == "content")
+    assert report["issues"] == (
+        ["httpx_mock"] if field == "content" else ["httpx_mock", "retrieval"]
+    )
+
+
+@pytest.mark.parametrize("damage", [None, "empty_hash", "invalid_hash", "unapproved"])
+def test_page_retrieval_needs_approved_url_nonempty_digest_and_intact_receipts(
+    tmp_path, monkeypatch, damage
+):
+    url = "https://example.org/approved"
+    monkeypatch.setattr(
+        "macp.workspace.live_tool_adapters._fetch", lambda _: "Plant asters."
+    )
+    original = ApprovedPages._source
+
+    def source(*args):
+        row = original(*args)
+        if damage == "empty_hash":
+            row["sha256"] = hashlib.sha256(b"").hexdigest()
+        elif damage == "invalid_hash":
+            row["sha256"] = "invalid"
+        elif damage == "unapproved":
+            row["url"] = "https://example.org/other"
+        return row
+
+    monkeypatch.setattr(ApprovedPages, "_source", staticmethod(source))
+    calls = [
+        {"name": "web.read", "arguments": {"url": url}},
+        {"name": "web.search", "arguments": {"query": "asters"}},
+    ]
+    case = Scenario(tmp_path, draft=[{"tool_calls": calls}, {"text": "Guide."}])
+    case.start(preview=True)
+    case.wait("awaiting_confirmation")
+    case.runs.confirm(
+        case.run_id,
+        tool_grants={"author": ["web.read", "web.search"]},
+        web_sources=[url],
+    )
+    state = case.wait()
+    report = audit_run(tmp_path, case.run_id, require_retrieved=True)
+    assert report["observed_tools"] == {"web.read": 1, "web.search": 1}
+    assert report["retrieved_sources"] == (0 if damage else 1)
+    assert report["issues"] == (
+        ["httpx_mock", "retrieval"] if damage else ["httpx_mock"]
+    )
+    if not damage:
+        state["web_sources"] = []
+        _save_snapshot(tmp_path, state)
+        assert audit_run(tmp_path, case.run_id, require_retrieved=True)["issues"] == [
+            "receipts"
+        ]
+
+
+def test_audit_recomputes_research_gaps_even_if_removed_from_snapshot(tmp_path):
+    steps = [{**SINGLE["steps"][0], "needs_public_evidence": True}]
+    case = Scenario(tmp_path, {**SINGLE, "steps": steps})
+    case.start()
+    state = case.wait("partial_success")
+    state["quality"].pop("evidence_gaps")
+    _save_snapshot(tmp_path, state)
+    report = audit_run(tmp_path, case.run_id)
+    assert report["evidence_gaps"] == 1
+    assert report["issues"] == ["httpx_mock", "incomplete", "evidence_gaps"]
+
+
+def test_arithmetic_advisory_is_recomputed_from_the_actual_file(tmp_path):
+    case = Scenario(
+        tmp_path, synthesis=["@@FILE guide.md\nA sample mistake:\n4 + 2 = 5\n@@END"]
+    )
+    case.start()
+    state = case.wait()
+    checks = state["quality"]["artifact"]["checks"]
+    assert checks.pop("sum_conflict_lines") == [2]
+    assert case.counts() == {"planning": 1, "draft": 1, "synthesis": 1}
+    _save_snapshot(tmp_path, state)
+    report = audit_run(tmp_path, case.run_id)
+    assert report["sum_conflict_lines"] == [2]
+    assert report["issues"] == ["httpx_mock"]
+
+
+def test_recorded_plan_evidence_gaps_override_a_successful_review(tmp_path):
+    case = Scenario(tmp_path, review=[PLANTS_SELECTED])
+    case.start(quality_review=True)
+    state = case.wait()
+    state["quality"]["evidence_gaps"] = [{"reason": "Private missing evidence."}]
+    _save_snapshot(tmp_path, state)
+    report = audit_run(tmp_path, case.run_id)
+    assert report["review"] == "met" and report["evidence_gaps"] == 1
+    assert report["issues"] == ["httpx_mock", "evidence_gaps"]
+    assert "Private missing evidence" not in json.dumps(report)
+    state["quality"]["evidence_gaps"] = {}
+    _save_snapshot(tmp_path, state)
+    assert audit_run(tmp_path, case.run_id)["issues"] == ["evidence_gaps"]
+
+
 def _write_note(root: Path, session_id: str | None = None) -> tuple[Scenario, dict]:
     action = {
         "tool_calls": [
@@ -771,11 +900,15 @@ def test_external_requirements_are_per_run_and_do_not_trust_a_positive_review(
         "--require-tool",
         first,
         "data.analyze",
+        "--require-retrieved",
+        second,
     )
     assert missed[0]["review"] == "met" and missed[0]["words"] == 4
     assert missed[0]["issues"] == ["httpx_mock", "output", "tools"]
     assert missed[0]["missing_tools"] == ["data.analyze"]
-    assert missed[1]["issues"] == ["httpx_mock", "output"]
+    assert "retrieved_sources" not in missed[0]
+    assert missed[1]["retrieved_sources"] == 0
+    assert missed[1]["issues"] == ["httpx_mock", "output", "retrieval"]
 
 
 @pytest.mark.parametrize(
@@ -787,6 +920,8 @@ def test_external_requirements_are_per_run_and_do_not_trust_a_positive_review(
         ("--words", "run", "-3", "5"),
         ("--words", "run", "4", "6", "--extension", "run", "csv"),
         ("--require-tool", "run", "private_tool"),
+        ("--require-retrieved", "private_id"),
+        ("--require-retrieved", "run", "--require-retrieved", "run"),
         ("--extension", "run", "csv", "--extension", "run", "md"),
     ],
 )

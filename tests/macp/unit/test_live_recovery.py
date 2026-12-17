@@ -188,6 +188,191 @@ def test_search_uses_the_approved_preview_not_another_gateways_key(tmp_path):
     assert "deepseek.search" not in requests[-1].content.decode()
 
 
+_PUBLIC_STEP = {**SINGLE["steps"][0], "needs_public_evidence": True}
+_PUBLIC_URL = "https://example.org/asters"
+_SEARCH_CALL = {
+    "tool_calls": [{"name": "deepseek.search", "arguments": {"query": "asters"}}]
+}
+_PUBLIC_PAGE = {"url": _PUBLIC_URL, "content": "Asters support pollinators."}
+
+
+class _EvidenceScenario(Scenario):
+    """Count actual search requests separately from model calls and tool receipts."""
+
+    def __init__(self, root, plan, *, results, **script):
+        self.queries = []
+        self.results = results
+        super().__init__(root, plan, **script)
+        self.runs.configure(_DEEPSEEK)
+
+    def __call__(self, request):
+        if request.url.path == "/v1/tools/search":
+            self.queries.append(json.loads(request.content)["query"])
+            return httpx.Response(200, json={"results": self.results})
+        return super().__call__(request)
+
+    def approve(self, *roles, **options):
+        self.start(preview=True, **options)
+        preview = self.wait("awaiting_confirmation")
+        assert preview["plan"]["steps"][0]["needs_public_evidence"] is True
+        assert not self.queries and not preview["evidence"]
+        assert self.counts() == {"planning": 1}
+        prompt = self.prompt("planning")
+        assert "needs_public_evidence" in prompt and "deepseek.search" not in prompt
+        grants = {role: ["deepseek.search"] for role in roles}
+        assert self.runs.confirm(self.run_id, tool_grants=grants)[0]
+
+    def prompt(self, step, index=0):
+        return self.calls[step][index]["messages"][0]["content"]
+
+
+@pytest.mark.parametrize("grant", [False, True], ids=["no-grant", "unused-grant"])
+def test_public_evidence_requirement_never_forces_search(tmp_path, grant):
+    case = _EvidenceScenario(
+        tmp_path,
+        {**SINGLE, "steps": [_PUBLIC_STEP]},
+        results=[_PUBLIC_PAGE],
+        draft=[{"text": "Asters are a proposal. Public evidence is missing."}],
+        review=[PLANTS_SELECTED],
+    )
+    case.approve(*(["author"] if grant else []), quality_review=True)
+    final = case.wait("partial_success")
+    assert case.counts() == {"planning": 1, "draft": 1, "review": 1, "synthesis": 1}
+    assert case.queries == final["evidence"] == []
+    prompt = case.prompt("draft")
+    if grant:
+        assert "one minimal public query with deepseek.search" in prompt
+        assert "no safe public query exists" in prompt
+    else:
+        assert "deepseek.search" not in prompt
+        assert "public page evidence is unavailable" in prompt
+    assert final["quality"]["review"] == PLANTS_SELECTED
+    assert not final["quality"]["omissions"]
+    assert final["quality"]["evidence_gaps"] == [
+        {"step_id": "draft", "stage_id": "draft", "reason": "not_retrieved"}
+    ]
+    assert final["issue"]["code"] == "incomplete_delivery"
+    assert "missing public evidence" in case.prompt("synthesis")
+    assert "not_retrieved" in case.prompt("synthesis")
+    assert case.runs.download(case.run_id)
+
+
+def test_public_evidence_cannot_use_another_roles_search_grant(tmp_path):
+    case = _EvidenceScenario(
+        tmp_path,
+        {**PARALLEL, "steps": [_PUBLIC_STEP, PARALLEL["steps"][1]]},
+        results=[_PUBLIC_PAGE],
+        draft=[_SEARCH_CALL, {"text": "No supporting page available."}],
+    )
+    case.approve("gardener")
+    final = case.wait("partial_success")
+    assert not case.queries
+    assert "deepseek.search" not in case.prompt("draft")
+    assert "deepseek.search" in case.prompt("plants")
+    assert "one minimal public query" not in case.prompt("plants")
+    (denied,) = final["evidence"]
+    assert denied["role"] == "author" and denied["stage_id"] == "draft"
+    assert not denied["ok"] and denied["error_code"] == "UNAUTHORIZED"
+    assert not denied["external_sources"]
+    (gap,) = final["quality"]["evidence_gaps"]
+    assert gap["step_id"] == gap["stage_id"] == "draft"
+    assert gap["reason"] == "not_retrieved"
+
+
+@pytest.mark.parametrize(
+    "results",
+    [[], [{"url": _PUBLIC_URL, "snippet": "Asters are a possibility."}]],
+    ids=["empty", "snippet"],
+)
+def test_public_evidence_requires_page_content_not_a_search_receipt(tmp_path, results):
+    case = _EvidenceScenario(
+        tmp_path,
+        {**SINGLE, "steps": [_PUBLIC_STEP]},
+        results=results,
+        draft=[_SEARCH_CALL, {"text": "No supporting page available."}],
+        synthesis=[f"@@FILE guide.md\nUnverified lead: {_PUBLIC_URL}\n@@END"],
+    )
+    case.approve("author")
+    final = case.wait("partial_success")
+    assert case.counts() == {"planning": 1, "draft": 2, "synthesis": 1}
+    assert case.queries == ["asters"]
+    (receipt,) = final["evidence"]
+    assert receipt["ok"] and receipt["stage_id"] == "draft"
+    statuses = [r["status"] for r in receipt["external_sources"]]
+    assert statuses == ["snippet"] * len(results)
+    assert "Do not repeat the request" in case.prompt("draft", 1)
+    assert "one minimal public query" not in case.prompt("draft", 1)
+    assert final["quality"]["evidence_gaps"] == [
+        {"step_id": "draft", "stage_id": "draft", "reason": "no_page_content"}
+    ]
+    assert final["quality"]["artifact"]["citations"] == [
+        {"url": _PUBLIC_URL, "status": "unverified", "operation_ids": []}
+    ]
+
+
+@pytest.mark.parametrize("search_on_revision", [False, True])
+def test_public_evidence_revision_inherits_or_fills_its_own_gap(
+    tmp_path, search_on_revision
+):
+    feedback = {"kind": "revision", "target_step": "draft", "text": "Cite a source."}
+    draft = [{"text": "Consider asters."}]
+    revision = [{"text": f"Asters support pollinators. Source: {_PUBLIC_URL}"}]
+    (revision if search_on_revision else draft).insert(0, _SEARCH_CALL)
+    case = _EvidenceScenario(
+        tmp_path,
+        {**PARALLEL, "steps": [_PUBLIC_STEP, PARALLEL["steps"][1]]},
+        results=[_PUBLIC_PAGE],
+        draft=draft,
+        plants=[{"text": "Consider perennials.", "messages": [feedback]}],
+        revision=revision,
+        synthesis=[
+            f"@@FILE guide.md\nAsters support pollinators. {_PUBLIC_URL}\n@@END"
+        ],
+    )
+    case.approve("author")
+    final = case.wait()
+    amended = next(s for s in final["stages"] if s["kind"] == "revision")
+    assert amended["replaces"] == "draft"
+    assert case.queries == ["asters"]
+    (receipt,) = final["evidence"]
+    assert receipt["role"] == "author" and receipt["ok"]
+    assert receipt["stage_id"] == (amended["id"] if search_on_revision else "draft")
+    assert "deepseek.search" not in case.prompt("plants")
+    assert "one minimal public query" in case.prompt("draft")
+    assert ("one minimal public query" in case.prompt("revision")) == search_on_revision
+    assert "Cite the exact retrieved URLs" in case.prompt("revision", -1)
+    assert receipt["operation_id"] in case.prompt("revision", -1)
+    assert "missing public evidence" not in case.prompt("synthesis")
+    assert "evidence_gaps" not in final["quality"]
+    assert final["quality"]["artifact"]["citations"] == [
+        {
+            "url": _PUBLIC_URL,
+            "status": "retrieved",
+            "operation_ids": [receipt["operation_id"]],
+        }
+    ]
+
+
+def test_public_evidence_is_step_scoped_even_for_the_same_role(tmp_path):
+    other = {**_PUBLIC_STEP, "id": "other", "task": "Check planting depth."}
+    case = _EvidenceScenario(
+        tmp_path,
+        {**SINGLE, "steps": [_PUBLIC_STEP, other]},
+        results=[_PUBLIC_PAGE],
+        draft=[_SEARCH_CALL, {"text": "Asters support pollinators."}],
+        other=[{"text": "Planting depth unknown."}],
+    )
+    case.approve("author")
+    final = case.wait("partial_success")
+    assert case.queries == ["asters"]
+    (receipt,) = final["evidence"]
+    assert receipt["stage_id"] == "draft" and receipt["role"] == "author"
+    assert receipt["operation_id"] not in case.prompt("other")
+    assert final["quality"]["evidence_gaps"] == [
+        {"step_id": "other", "stage_id": "other", "reason": "not_retrieved"}
+    ]
+
+
 def test_long_literal_repair_and_continuation_preserve_exact_inert_source(tmp_path):
     code = r"""<script>const label = 'a "quote"'; const path = "a\\b";</script>"""
     action = '{"tool_calls":[{"name":"file.write","arguments":{}}]}'
@@ -627,6 +812,187 @@ def test_retry_only_synthesis_preserves_review_of_unchanged_work(tmp_path):
     assert case.counts() == {"planning": 1, "draft": 1, "review": 1, "synthesis": 2}
     assert complete["quality"]["review"] == PLANTS_SELECTED
     assert previous(case.calls["synthesis"][0]) == previous(case.calls["synthesis"][1])
+
+
+@pytest.mark.parametrize("action", ["retry", "resume"])
+def test_planning_retry_regenerates_but_resume_keeps_the_saved_offset(tmp_path, action):
+    raw = json.dumps(SINGLE)
+    prefix = raw[: raw.index('": "draft"')]
+    marker = f"@@CONTINUE {len(prefix.encode())}"
+    answer = SINGLE if action == "retry" else marker + "\n" + raw[len(prefix) :]
+    case = Scenario(
+        tmp_path,
+        planning=[_completion_with_limit(prefix), "unpositioned suffix", answer],
+    )
+    case.runs.configure({**_DEEPSEEK, "max_output_tokens": 3072})
+    case.start(preview=True)
+    failed = case.wait("failed")
+    assert failed["issue"]["code"] == "invalid_continuation"
+    assert case.counts() == {"planning": 2}
+    case.restart()
+    case.runs.configure(_DEEPSEEK)
+    args = {"step_id": failed["issue"]["step_id"]} if action == "retry" else {}
+    assert case.control(action, **args)[0]
+    preview = case.wait("awaiting_confirmation")
+    item = preview["stages"][0]
+    assert case.counts() == {"planning": 3}
+    assert item["status"] == "succeeded" and len(item["receipts"]) == 3
+    assert item["receipts"][0]["max_output_tokens"] == 3072
+    request = case.calls["planning"][-1]
+    assert "unpositioned suffix" not in json.dumps(request)
+    if action == "retry":
+        assert request["max_tokens"] == 8192
+        assert item["prior_checkpoints"] == [prefix]
+        assert all(m["role"] != "assistant" for m in request["messages"])
+        assert marker not in json.dumps(request)
+    else:
+        assert request["max_tokens"] == 16384
+        assert request["messages"][-2]["content"] == prefix
+        assert request["messages"][-1]["content"].endswith(marker)
+
+
+@pytest.mark.parametrize("action", ["retry", "resume"])
+def test_bad_seam_needs_explicit_recovery_at_the_same_byte_offset(tmp_path, action):
+    prefix = "@@WORK\nCafé garden: asters,"
+    rejected = ", discard this unpositioned text.\n@@END"
+    marker = f"@@CONTINUE {len(prefix.encode())}"
+    case = Scenario(
+        tmp_path,
+        plan={**SINGLE, "long_form": True},
+        draft=[
+            _completion_with_limit(prefix),
+            rejected,
+            marker + "\n thyme.\n@@END",
+        ],
+    )
+    case.start(max_calls=5)
+    failed = case.wait("failed")
+    assert failed["issue"]["code"] == "invalid_continuation"
+    assert failed["calls"] == 3 and case.runs.download(case.run_id) is None
+    draft = _by_id(failed, "draft")
+    assert draft["checkpoint"] == prefix
+    attempt = draft["attempts"][-1]["reply_id"]
+    assert (
+        tmp_path / case.run_id / (attempt + ".txt")
+    ).read_bytes() == rejected.encode()
+    case.restart()
+    assert case.control(action, **({"step_id": "draft"} if action == "retry" else {}))[
+        0
+    ]
+    final = case.wait()
+    assert final["calls"] == 5 and case.counts() == {
+        "planning": 1,
+        "draft": 3,
+        "synthesis": 1,
+    }
+    assert _by_id(final, "draft")["reply"]["text"] == "Café garden: asters, thyme."
+    messages = case.calls["draft"][-1]["messages"]
+    assert messages[-2] == {"role": "assistant", "content": prefix}
+    assert messages[-1]["content"].endswith(marker)
+    assert "failed position validation" in messages[0]["content"]
+    assert "unpositioned text" not in json.dumps(messages)
+    assert "failed position validation" not in json.dumps(case.calls["synthesis"])
+
+
+_NESTED_FILE = (
+    "@@FILE guide.md\n# Café garden — rejected draft\n"
+    "@@FILE appendix.md\nUnfinished appendix material"
+)
+
+
+@pytest.mark.parametrize("legacy", [False, True], ids=["fresh", "legacy-retry"])
+def test_nested_synthesis_regenerates_only_the_file_and_logs_rejects(
+    tmp_path, monkeypatch, legacy
+):
+    suffix = "Unpositioned continuation.\n@@END"
+    script = [_completion_with_limit(_NESTED_FILE), FINAL]
+    if legacy:
+        script.insert(1, suffix)
+    case = Scenario(
+        tmp_path,
+        draft=[{"text": "Plant asters."}],
+        review=[PLANTS_SELECTED],
+        synthesis=script,
+    )
+    if legacy:
+        # Reproduce the old checkpoint and real request ledger in this test's
+        # temporary run. Only the old host tried to continue a broken file.
+        with monkeypatch.context() as old:
+            old.setattr(
+                "macp.workspace.live_segments.invalid_artifact_prefix", lambda *_: False
+            )
+            case.start(quality_review=True, max_calls=6)
+            failed = case.wait("failed")
+        assert failed["issue"]["code"] == "invalid_continuation"
+        before = _by_id(failed, failed["issue"]["step_id"])
+        assert before["checkpoint"] == _NESTED_FILE
+        assert failed["calls"] == 5 and case.runs.download(case.run_id) is None
+        case.restart()
+        assert case.control("retry", step_id=before["id"])[0]
+    else:
+        case.start(quality_review=True, max_calls=5)
+    final = case.wait()
+    synthesis = final["stages"][-1]
+    if legacy:
+        assert final["stages"][:-1] == failed["stages"][:-1]
+        assert synthesis["attempts"][0] == before["attempts"][0]
+        assert synthesis["receipts"][:-1] == before["receipts"]
+    assert case.counts() == {
+        "planning": 1,
+        "draft": 1,
+        "review": 1,
+        "synthesis": len(script),
+    }
+    assert final["calls"] == 3 + len(script)
+    assert len(synthesis["receipts"]) == len(script)
+    assert not synthesis.get("checkpoint") and synthesis["repairs"] == 1
+    assert synthesis["diagnostics"][-1]["code"] == "invalid_artifact"
+    calls = case.calls["synthesis"]
+    assert previous(calls[0]) == previous(calls[-1])
+    messages = calls[-1]["messages"]
+    assert all(m["role"] != "assistant" for m in messages)
+    assert "Regenerate" in messages[0]["content"]
+    for marker in ("@@CONTINUE", "rejected draft", "appendix.md", "Unpositioned"):
+        assert marker not in json.dumps(messages)
+    attempts = synthesis["attempts"]
+    saved = [
+        (tmp_path / case.run_id / (a["reply_id"] + ".txt")).read_bytes()
+        for a in attempts
+    ]
+    expected = [suffix, _NESTED_FILE, FINAL] if legacy else [_NESTED_FILE, FINAL]
+    assert saved == [text.encode() for text in expected]
+    assert attempts[-1]["purpose"] == "retry"
+    assert final["artifact"]["source_reply_id"] == attempts[-1]["reply_id"]
+    assert case.runs.download(case.run_id) == (
+        "guide.md",
+        b"Plant a pollinator border.",
+    )
+
+
+@pytest.mark.parametrize("unknown", [False, True], ids=["stalled", "unknown-send"])
+def test_nested_synthesis_stops_at_repair_limit_or_unknown_delivery(tmp_path, unknown):
+    def broken():
+        return _completion_with_limit(_NESTED_FILE)
+
+    script = [broken, httpx.ReadTimeout("No confirmation")] if unknown else [broken] * 3
+    case = Scenario(tmp_path, synthesis=[*script, FINAL])
+    case.start()
+    failed = case.wait("blocked" if unknown else "failed")
+    assert case.counts() == {"planning": 1, "draft": 1, "synthesis": len(script)}
+    assert failed["calls"] == 2 + len(script)
+    item = _by_id(failed, failed["issue"]["step_id"])
+    assert not item.get("checkpoint") and case.runs.download(case.run_id) is None
+    assert len(item["receipts"]) == len(script)
+    if unknown:
+        assert item["error"] == "provider_outcome_unknown"
+        assert item["receipt"]["outcome"] == "send_unknown"
+        case.restart()
+        with pytest.raises(RunProblem, match="unknown_delivery"):
+            case.control("retry", step_id=item["id"])
+        assert len(case.calls["synthesis"]) == 2
+    else:
+        assert item["error"] == "invalid_artifact" and item["repairs"] == 2
+        assert len(item["attempts"]) == 3
 
 
 def test_malformed_work_is_repaired_then_retried_locally_with_receipts(tmp_path):
@@ -1265,7 +1631,7 @@ def test_retry_uses_current_deepseek_capability_on_a_legacy_checkpoint(tmp_path,
 
 @pytest.mark.parametrize("bound", ["max_output_tokens", "max_context_tokens"])
 def test_deepseek_explicit_retry_cannot_override_configured_limits(tmp_path, bound):
-    cap = 8500 if bound == "max_output_tokens" else 12000
+    cap = 16000 if bound == "max_output_tokens" else 20000
     case = Scenario(tmp_path, draft=[_completion_with_limit(), {"text": "Asters."}])
     case.runs.configure({**_DEEPSEEK, bound: cap})
     case.start()

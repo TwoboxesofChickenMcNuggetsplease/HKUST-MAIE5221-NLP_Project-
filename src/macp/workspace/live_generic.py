@@ -40,6 +40,7 @@ from macp.workspace.live_records import (
     _TurnError,
     _write_new,
     reserved_calls,
+    verify_products,
 )
 from macp.workspace.live_session import SessionStore
 from macp.workspace.live_team import stage
@@ -93,7 +94,7 @@ def _consent(state: dict) -> bytes:
     )
 
 
-def _check_checkpoint(state: dict) -> list[tuple[dict, str]]:
+def _check_checkpoint(folder: Path, state: dict) -> list[tuple[dict, str]]:
     """Validate the saved products before resuming a checkpoint."""
     try:
         check_saved_writes(state)
@@ -102,6 +103,20 @@ def _check_checkpoint(state: dict) -> list[tuple[dict, str]]:
             409, "invalid_checkpoint", "A saved run file does not match its receipt."
         ) from None
     stages = state["stages"]
+    try:
+        verify_products(folder, state)
+    except (
+        OSError,
+        ValueError,
+        TypeError,
+        KeyError,
+        IndexError,
+        AttributeError,
+        RuntimeError,
+    ):
+        raise RunProblem(
+            409, "invalid_checkpoint", "A saved product does not match its raw reply."
+        ) from None
     succeeded = {s["id"]: s for s in stages if s["status"] == "succeeded"}
     repairs = []
     for item in succeeded.values():
@@ -220,8 +235,30 @@ def _recover(state: dict, action: str, step_id: str | None, acknowledge: bool) -
         ):
             item["purpose"] = "length_retry"
         item["status"] = "pending"
-        item.pop("error", None)
+        error = item.pop("error", None)
         item.pop("correction", None)
+        if (
+            action == "retry"
+            and item["kind"] == "planning"
+            and error == "invalid_continuation"
+            and item.get("checkpoint")
+        ):
+            # No plan was admitted. An explicit step retry can use the current
+            # planning budget without forcing another join in a broken JSON key.
+            item.setdefault("prior_checkpoints", []).append(item.pop("checkpoint"))
+            item["purpose"] = "retry"
+            item["correction"] = (
+                "Return one compact, complete plan from the original inputs. "
+                "Do not continue a fragment or include a position marker."
+            )
+        elif error == "invalid_continuation" and item.get("checkpoint"):
+            # Give an explicit retry new guidance, never the rejected suffix.
+            item["correction"] = (
+                "The previous fragment failed position validation. Copy the required "
+                "first line exactly. The saved prefix already includes its final "
+                "punctuation. Start the suffix AFTER that character; do not repeat "
+                "a separator, quote or partial word already present."
+            )
         item["repairs"] = 0
         if item["reply"]:
             item.setdefault("prior_replies", []).append(item.pop("reply"))
@@ -772,7 +809,7 @@ class LiveGenericRuns:
                         "Tool consent no longer matches this checkpoint.",
                     ) from None
             self._check_budget(folder, state)
-            repairs = _check_checkpoint(state)
+            repairs = _check_checkpoint(folder, state)
             legacy_pause = status == "waiting_for_user" and action == "resume"
             if status not in _RECOVERABLE and not legacy_pause:
                 raise RunProblem(409, "not_recoverable", "This run cannot resume.")
@@ -865,8 +902,19 @@ class LiveGenericRuns:
         )
         for entry in state["stages"]:
             if entry["status"] in {"running", "retrying"} or entry is item:
-                entry["status"] = state["status"]
-                entry["error"] = code
+                # A coordinator failure can interrupt receipt collection for
+                # parallel sends. Keep their journals and require a specific
+                # acknowledgement even when the run-level error is local.
+                receipt = entry.get("receipt") or {}
+                if code in {"local_storage_error", "harness_error"} and (
+                    entry.get("generation_id")
+                    or receipt.get("outcome") == "send_unknown"
+                    or receipt.get("error_type") in _UNCERTAIN
+                ):
+                    entry.update(status="blocked", error="provider_outcome_unknown")
+                else:
+                    entry["status"] = state["status"]
+                    entry["error"] = code
             elif entry["status"] == "pending":
                 entry["status"] = "skipped"
         with self._lock:

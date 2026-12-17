@@ -327,6 +327,12 @@ async function exerciseSearchPermissions(page, origin) {
     assert.equal(await remote.count(), eligible ? plan.plan.roles.length : 0);
     assert.equal(await field('deepseek-search-note').isVisible(), eligible);
   }
+  const research = plan.plan.steps.map((step, index) =>
+    index ? step : {...step, needs_public_evidence: true});
+  await showSnapshot({...plan, plan: {...plan.plan, steps: research}});
+  await field('permission-summary').click();
+  assert((await field('tool-grants').innerText()).includes('Public sources required for: ' + research[0].id));
+  assert.equal(await page.locator('#tool-grants input:checked').count(), 0);
   await page.reload({waitUntil: 'domcontentloaded'});
   await preview.waitFor();
   await field('permission-summary').click();
@@ -384,6 +390,15 @@ async function exerciseSearchPermissions(page, origin) {
   const evidence = await field('evidence').innerText();
   assert(evidence.includes('Search snippet only · https://example.invalid/snippet · ' + retrieved_at));
   assert(evidence.includes('Page excerpt · https://example.invalid/page · ' + retrieved_at));
+  await showSnapshot({...completed, status: 'partial_success', quality: {
+    ...completed.quality,
+    artifact: {...completed.quality.artifact, checks: {sum_conflict_lines: [4, 9]}},
+    evidence_gaps: [{step_id: 'review', reason: 'no_page_content'}, {step_id: 'draft', reason: 'not_retrieved'}],
+  }});
+  assert.match(await field('quality-findings').textContent(), /review: The lookup returned no usable page text/);
+  assert.match(await field('quality-findings').textContent(), /draft: No page retrieval was recorded/);
+  assert.match(await field('quality-findings').textContent(), /Check the arithmetic on these lines: 4, 9/);
+  assert.match(await field('download').textContent(), /partial/);
 }
 
 async function exercise(browser, origin) {

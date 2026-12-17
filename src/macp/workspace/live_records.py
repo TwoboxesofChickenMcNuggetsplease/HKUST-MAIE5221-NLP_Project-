@@ -8,6 +8,9 @@ import re
 from datetime import UTC, datetime
 from pathlib import Path
 
+from macp.workspace.live_plan import Plan
+from macp.workspace.live_team import Team
+
 _UNCERTAIN = {
     "provider_outcome_unknown",
     "provider_timeout",
@@ -115,6 +118,121 @@ def _event(folder: Path, event: str, **fields) -> None:
         log.write((json.dumps(entry, ensure_ascii=False) + "\n").encode("utf-8"))
 
 
+def recorded_reply(folder: Path, step: dict) -> str:
+    """Read only a run-owned reply and bind it to the accepted raw attempt."""
+    reply_id = step["reply"]["id"]
+    if not re.fullmatch(r"reply_[a-f0-9]{32}", reply_id):
+        raise ValueError("Invalid reply ID.")
+    data = _owned(folder / (reply_id + ".txt")).read_bytes()
+    if "attempts" in step:
+        last = step["attempts"][-1]
+        if last["reply_id"] != reply_id or last["sha256"] != _digest(data):
+            raise ValueError("Inconsistent reply attempt.")
+    return data.decode()
+
+
+def verify_products(folder: Path, state: dict, *, copied: bool = False) -> None:
+    """Replay product parsing, never tools or model calls, before reuse."""
+    stages = state["stages"]
+    products = [
+        s
+        for s in stages
+        if s["kind"] in {"work", "revision"} and s["status"] == "succeeded"
+    ]
+    # Runs predating raw attempt records cannot contain edits or copy directives.
+    if not products or not (
+        copied or any("attempts" in s or "edit_base" in s for s in stages)
+    ):
+        return
+    team = Team(
+        Plan.model_validate(state["plan"]), state["question"], state["identities"]
+    )
+    base = state.get("context", {}).get("artifact")
+    latest = {}
+    for step in products:
+        key = step.get("replaces", step["id"])
+        original = ""
+        if step["kind"] == "revision":
+            previous = latest[key]
+            if (
+                step["depends_on"][0] != previous["id"]
+                or step["read_reply_ids"][0] != previous["reply"]["id"]
+            ):
+                raise ValueError("Inconsistent revision input.")
+            original = previous["reply"]["text"]
+        reply = step["reply"]
+        if not step.get("attempts"):
+            raise ValueError("Missing product attempt.")
+        raw = recorded_reply(folder, step)
+        decision = team.receive(step, reply["id"], raw, original, prior_file=base)
+        if (
+            decision.kind != "product"
+            or decision.text != reply["text"]
+            or _digest(decision.text.encode()) != reply["sha256"]
+        ):
+            raise ValueError("Inconsistent saved product.")
+        if decision.prior_edits:
+            if step.get("edit_base") != {
+                "version": base["version"],
+                "sha256": base["sha256"],
+            }:
+                raise ValueError("Inconsistent edit base.")
+        elif "edit_base" in step:
+            raise ValueError("Unexpected edit base.")
+        latest[key] = step
+
+
+def can_copy_product(state: dict) -> bool:
+    """A missing or disputed component needs explicit synthesis and disclosure."""
+    plan, quality = state["plan"], state["quality"]
+    review = quality.get("review", {})
+    return bool(
+        plan.get("long_form")
+        and (plan.get("output") or {}).get("extension")
+        and not quality.get("omissions")
+        and not quality.get("evidence_gaps")
+        and not review.get("conflicts")
+        and all(c["status"] == "met" for c in review.get("criteria", []))
+    )
+
+
+def resolve_artifact(raw: str, state: dict, synthesis: dict) -> tuple[str, bytes]:
+    """Materialize only a full file block or an exact current synthesis input."""
+    if not raw.startswith("@@COPY"):
+        return _artifact(raw)
+    match = re.fullmatch(r"@@COPY ([a-zA-Z][a-zA-Z0-9_-]{0,63})(?:\r?\n)?", raw)
+    if not match or not can_copy_product(state):
+        raise ValueError(
+            "Return one full @@FILE block, or an eligible @@COPY step_id alone."
+        )
+    key = match[1]
+    latest = next(
+        (
+            s
+            for s in reversed(state["stages"])
+            if s["kind"] in {"work", "revision"}
+            and s["status"] == "succeeded"
+            and s.get("replaces", s["id"]) == key
+        ),
+        None,
+    )
+    if (
+        not latest
+        or key not in {s["id"] for s in state["plan"]["steps"]}
+        or synthesis.get("sources", {}).get(key) != latest["id"]
+        or latest["id"] not in synthesis["depends_on"]
+    ):
+        raise ValueError("Copy only a complete product using its original step ID.")
+    reply = latest["reply"]
+    index = synthesis["depends_on"].index(latest["id"])
+    if synthesis["read_reply_ids"][index : index + 1] != [reply["id"]] or _digest(
+        reply["text"].encode()
+    ) != reply.get("sha256"):
+        raise ValueError("The selected step does not match the synthesis input.")
+    extension = state["plan"]["output"]["extension"]
+    return _artifact(f"@@FILE answer.{extension}\n{reply['text']}\r\n@@END")
+
+
 def _artifact(text: str) -> tuple[str, bytes]:
     header, first_break, rest = text.partition("\n")
     match = _FILE_HEADER.fullmatch(header.removesuffix("\r"))
@@ -126,7 +244,7 @@ def _artifact(text: str) -> tuple[str, bytes]:
         or marker != "@@END"
         or not content.strip()
         or _DEVICE.fullmatch(match[1].split(".")[0])
-        or re.search(r"(?m)^@@(?:FILE(?:\s|$)|END\s*$)", content)
+        or re.search(r"(?m)^[ \t]*@@(?:(?:FILE|WORK|COPY)(?:\s|$)|END\s*$)", content)
     ):
         raise ValueError("Invalid candidate file block.")
     return match[1], content.removesuffix("\r").encode("utf-8")

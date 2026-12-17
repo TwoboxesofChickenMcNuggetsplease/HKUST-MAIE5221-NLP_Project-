@@ -32,10 +32,18 @@ from macp.workspace.live_quality import (
     check_saved_writes,
     inspect_artifact,
     parse_review,
+    public_evidence_gaps,
+    retrieved_sources,
     stage_evidence,
     text_measurements,
 )
-from macp.workspace.live_records import _artifact, _digest, _json
+from macp.workspace.live_records import (
+    _digest,
+    _json,
+    recorded_reply,
+    resolve_artifact,
+    verify_products,
+)
 from macp.workspace.live_session import (
     SessionStore,
     _metadata,
@@ -43,6 +51,7 @@ from macp.workspace.live_session import (
     _team,
     selected_input,
 )
+from macp.workspace.live_tool_adapters import ApprovedPages
 from macp.workspace.live_tools import TOOL_NAMES, ToolAudit, ToolExecution
 
 _STOPPED = {"failed", "blocked"}
@@ -252,12 +261,6 @@ def _receipts(folder: Path, state: dict) -> dict:
     }
 
 
-def _raw(folder: Path, stage: dict) -> str:
-    reply_id = stage["reply"]["id"]
-    _require(re.fullmatch(r"reply_[a-f0-9]{32}", reply_id))
-    return _owned_bytes(folder / (reply_id + ".txt")).decode()
-
-
 def _published_file(root: Path, state: dict) -> tuple[dict, dict]:
     """Check the exact publication, independently of the quality of its contents."""
     metadata = _metadata(state)
@@ -270,11 +273,19 @@ def _published_file(root: Path, state: dict) -> tuple[dict, dict]:
     _require(synthesis["status"] == "succeeded")
     reply = synthesis["reply"]
     _require(reply["id"] == state["artifact"]["source_reply_id"])
-    raw = _raw(folder, synthesis)
+    raw = recorded_reply(folder, synthesis)
     _require(raw == reply["text"])
     if "sha256" in reply:
         _require(reply["sha256"] == _digest(raw.encode()))
-    original, body = _artifact(raw)
+    original, body = resolve_artifact(raw, state, synthesis)
+    copied = raw.startswith("@@COPY")
+    if (
+        copied
+        or "attempts" in synthesis
+        or any("edit_base" in s for s in state["stages"])
+    ):
+        _require(synthesis.get("attempts"))
+    verify_products(folder, state, copied=copied)
     published = metadata["filename"]
     # The host may avoid a collision by changing the stem, never the format.
     _require(body == data and Path(original).suffix == Path(published).suffix)
@@ -285,7 +296,7 @@ def _published_file(root: Path, state: dict) -> tuple[dict, dict]:
     return {**metadata, "text": state["answer"]}, synthesis
 
 
-def _delivery(root: Path, state: dict, plan: Plan) -> dict:
+def _delivery(root: Path, state: dict, plan: Plan) -> tuple[dict, list[dict]]:
     artifact, synthesis = _published_file(root, state)
     evidence = stage_evidence(state, synthesis)
     check_claims(artifact["text"], evidence)
@@ -293,7 +304,22 @@ def _delivery(root: Path, state: dict, plan: Plan) -> dict:
         artifact["filename"], artifact["text"], evidence, plan.output
     )
     _require(result["valid"])
-    return artifact
+    return {**artifact, "checks": result["checks"]}, evidence
+
+
+def _retrieved_count(state: dict, evidence: list[dict]) -> int:
+    """Count distinct page reads within the destinations bound to user consent."""
+    approved = ApprovedPages(state.get("web_sources", [])).pages
+    pages = [e for e in evidence if e["tool_name"] in {"web.read", "web.search"}]
+    urls = set(approved).intersection(retrieved_sources(pages))
+    # Provider search is a separate grant; its results need no local page list.
+    if state["provider"]["base_url"] in {
+        "https://api.deepseek.com",
+        "https://api.deepseek.com/v1",
+    }:
+        search = [e for e in evidence if e["tool_name"] == "deepseek.search"]
+        urls.update(retrieved_sources(search))
+    return len(urls)
 
 
 def _continuity(store: SessionStore, state: dict, plan: Plan) -> int | None:
@@ -408,13 +434,16 @@ def _review(folder: Path, state: dict, plan: Plan) -> dict:
     ]
     _require(quality.get("omissions", []) == omissions)
     report = {"review": "not_requested", "omissions": len(omissions)}
+    gaps = public_evidence_gaps(state, {s.id: s for s in plan.steps}, latest)
+    if gaps:
+        report["evidence_gaps"] = len(gaps)
     if state.get("limits", {}).get("quality_review"):
         (review,) = reviews
         _require(review["depends_on"] == sources)
         if review["status"] != "succeeded":
             _require("review" not in quality)
             return {**report, "review": "omitted"}
-        result = parse_review(_raw(folder, review), plan, len(plan.steps))
+        result = parse_review(recorded_reply(folder, review), plan, len(plan.steps))
         check_review_claims(result, stage_evidence(state, review))
         _require(result == quality["review"] == json.loads(review["reply"]["text"]))
         gaps = sum(c["status"] != "met" for c in result["criteria"])
@@ -439,6 +468,7 @@ def audit_run(
     require_review: bool = False,
     expected_output: OutputRequirements | None = None,
     required_tools: set[str] | frozenset[str] = frozenset(),
+    require_retrieved: bool = False,
 ) -> dict:
     """Return only allowlisted metadata and diagnostic codes, never saved content."""
     report = {"ok": False}
@@ -477,16 +507,14 @@ def audit_run(
             else parse_skill(state["skill"])
         )
         options = state.get("planning_options", {})
-        raw_plan = _raw(folder, planning)
+        raw_plan = recorded_reply(folder, planning)
         plan = parse_plan(raw_plan, skill, **options)
-        if "attempts" in planning:
-            accepted = planning["attempts"][-1]
-            _require(accepted["reply_id"] == planning["reply"]["id"])
-            _require(accepted["sha256"] == _digest(raw_plan.encode()))
         if "initial_plan" in state:
             _require(plan == Plan.model_validate(state["initial_plan"]))
             (initial,) = (s for s in state["stages"] if s.get("replanned"))
-            proposal = parse_review(_raw(folder, initial), plan, options["max_steps"])
+            proposal = parse_review(
+                recorded_reply(folder, initial), plan, options["max_steps"]
+            )
             _require(proposal == state["quality"]["initial_review"])
             plan = Plan.model_validate(
                 {
@@ -530,7 +558,9 @@ def audit_run(
             )
             return report
         section = "artifact"
-        artifact = _delivery(store.root, state, plan)
+        artifact, evidence = _delivery(store.root, state, plan)
+        if conflicts := artifact["checks"].get("sum_conflict_lines"):
+            report["sum_conflict_lines"] = conflicts
         report["artifact_sha256"] = _digest(artifact["text"].encode())
         section = "review"
         report.update(_review(folder, state, plan))
@@ -543,19 +573,23 @@ def audit_run(
             require_review and report["review"] != "met"
         ):
             issues.append("review")
+        section = "evidence_gaps"
+        gaps = state.get("quality", {}).get("evidence_gaps", [])
+        _require(isinstance(gaps, list) and all(isinstance(g, dict) for g in gaps))
+        if gaps or report.get("evidence_gaps"):
+            report["evidence_gaps"] = max(len(gaps), report.get("evidence_gaps", 0))
+            issues.append("evidence_gaps")
         # Independently supplied requirements must not be silently skipped
         # just because the planner omitted them or this is an older run.
+        section = "output"
         if expected_output:
             report["extension"] = artifact["filename"].rsplit(".", 1)[-1]
             if expected_output.min_words or expected_output.max_words:
                 report["words"] = len(artifact["text"].split())
                 if "text.analyze" in required_tools:
-                    synthesis = next(
-                        s for s in state["stages"] if s["kind"] == "synthesis"
-                    )
-                    matched = text_measurements(
-                        artifact["text"], stage_evidence(state, synthesis)
-                    )["text_analysis_ids"]
+                    matched = text_measurements(artifact["text"], evidence)[
+                        "text_analysis_ids"
+                    ]
                     report["measured_final_text"] = bool(matched)
                     if not matched:
                         issues.append("unmeasured_text")
@@ -568,6 +602,11 @@ def audit_run(
         if missing := required_tools.difference(report["observed_tools"]):
             report["missing_tools"] = sorted(missing)
             issues.append("tools")
+        if require_retrieved:
+            section = "retrieval"
+            report["retrieved_sources"] = _retrieved_count(state, evidence)
+            if not report["retrieved_sources"]:
+                issues.append("retrieval")
         report.update(ok=not issues, issues=issues)
     except Exception:  # noqa: BLE001 - never echo input, provider errors or paths
         report["issues"] = [section]
@@ -628,6 +667,13 @@ def main(argv: list[str] | None = None) -> int:
         metavar=("RUN_ID", "NAME"),
         help="Require an observed successful tool operation for this run. Repeatable.",
     )
+    parser.add_argument(
+        "--require-retrieved",
+        action="append",
+        default=[],
+        metavar="RUN_ID",
+        help="Require retrieved public page text, not search snippets. Repeat per run.",
+    )
     for option in ("--document", "--question"):
         parser.add_argument(
             option,
@@ -672,6 +718,10 @@ def main(argv: list[str] | None = None) -> int:
         if key not in inputs or name not in TOOL_NAMES:
             parser.error("Unknown run or tool.")
         inputs[key].setdefault("required_tools", set()).add(name)
+    for key in args.require_retrieved:
+        if key not in inputs or "require_retrieved" in inputs[key]:
+            parser.error("Unknown run or duplicate retrieval requirement.")
+        inputs[key]["require_retrieved"] = True
     results = [
         audit_run(
             args.root,

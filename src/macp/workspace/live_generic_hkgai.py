@@ -63,12 +63,14 @@ MAX_GENERIC_OUTPUT_TOKENS = 65536
 MAX_GENERIC_REQUEST_BYTES = 1024 * 1024
 MAX_GENERIC_CONTEXT_TOKENS = 2_000_000
 _DEFAULT_CONTEXT_TOKENS = 131072
-_DEFAULT_OUTPUT_CAP = 16384
+_DEFAULT_OUTPUT_CAP = 32768
+# Requested completion space (ordinary, long form), before the operator's
+# output cap and available context. This includes any non-visible reasoning.
 _OUTPUT_BUDGETS = {
-    "planning": 3072,
-    "work": 6144,
-    "revision": 8192,
-    "synthesis": 12288,
+    "planning": (8192, 9216),
+    "work": (12288, 32768),
+    "revision": (16384, 40960),
+    "synthesis": (24576, 49152),
 }
 # Visible tokens per reply (ordinary, long-form). Leave headroom in the
 # separate API budget for providers that also count reasoning tokens.
@@ -384,18 +386,11 @@ class GenericProvider:
             raise ValueError("Complexity must be an integer from 1 through 5.")
         if type(long_form) is not bool:
             raise ValueError("long_form must be a boolean.")
-        base = _OUTPUT_BUDGETS[kind]
-        bonus = 512 * (complexity - 1)
-        if long_form:
-            bonus += {
-                "planning": 1024,
-                "work": 4096,
-                "revision": 4096,
-                "synthesis": 20480,
-            }[kind]
+        ordinary, extended = _OUTPUT_BUDGETS[kind]
+        budget = (extended if long_form else ordinary) + 512 * (complexity - 1)
         if purpose == "continue":
-            return min(MAX_GENERIC_OUTPUT_TOKENS, 2 * (base + bonus))
-        return base + bonus
+            budget *= 2
+        return min(MAX_GENERIC_OUTPUT_TOKENS, budget)
 
     def _payload(
         self,

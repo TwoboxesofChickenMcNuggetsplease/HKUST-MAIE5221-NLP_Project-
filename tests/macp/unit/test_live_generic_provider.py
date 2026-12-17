@@ -256,6 +256,58 @@ def test_invalid_or_misrouted_reasoning_settings_never_dispatch(changes):
 
 
 @no_network
+@pytest.mark.parametrize(
+    "gateway,options",
+    [
+        (CONFIG["base_url"], {}),
+        (CONFIG["base_url"], {"thinking": {"type": "disabled"}}),
+        (HKCHAT_BASE_URL, {}),
+        (COURSE_BASE_URL, {}),
+    ],
+)
+def test_stage_headroom_reaches_the_wire_without_lengthening_the_visible_reply(
+    gateway, options
+):
+    sent = []
+
+    def handle(request):
+        sent.append(json.loads(request.content))
+        return completion("OK")
+
+    config = {**CONFIG, "base_url": gateway, **options}
+    provider = GenericProvider(
+        httpx.MockTransport(handle),
+        config=GenericConfig(**{**config, "max_output_tokens": 65536}),
+    )
+    for stage, normal, extended, visible, long_visible in [
+        ("planning", 8192, 9216, 1500, 1500),
+        ("work", 12288, 32768, 1500, 4500),
+        ("revision", 16384, 40960, 1000, 2000),
+        ("synthesis", 24576, 49152, 3000, 6000),
+    ]:
+        for long_form in (False, True):
+            _, receipt = provider.send(**TURN, kind=stage, long_form=long_form)
+            payload = sent[-1]
+            expected = extended if long_form else normal
+            limit = long_visible if long_form else visible
+            assert payload["max_tokens"] == receipt["max_output_tokens"] == expected
+            assert (
+                f"at most {limit} visible tokens" in payload["messages"][0]["content"]
+            )
+            if gateway != CONFIG["base_url"]:
+                assert not _reasoning(payload)
+    for bound, expected in [(None, 32768), (16384, 16384), (65536, 65536)]:
+        capped = GenericProvider(
+            httpx.MockTransport(handle),
+            config=GenericConfig(**{**config, "max_output_tokens": bound}),
+        )
+        _, receipt = capped.send(
+            **TURN, kind="synthesis", long_form=True, purpose="continue", prefix="Part"
+        )
+        assert sent[-1]["max_tokens"] == receipt["max_output_tokens"] == expected
+
+
+@no_network
 def test_stage_budgets_respond_to_complexity_format_and_operator_cap():
     sent = []
 
@@ -263,7 +315,7 @@ def test_stage_budgets_respond_to_complexity_format_and_operator_cap():
         sent.append(json.loads(request.content)["max_tokens"])
         return completion("OK")
 
-    settings = GenericConfig(**{**CONFIG, "max_output_tokens": 36000})
+    settings = GenericConfig(**{**CONFIG, "max_output_tokens": 54000})
     provider = GenericProvider(httpx.MockTransport(handle), config=settings)
     for kind in ("planning", "work", "revision", "synthesis"):
         _, receipt = provider.send(**TURN, kind=kind)
@@ -272,8 +324,8 @@ def test_stage_budgets_respond_to_complexity_format_and_operator_cap():
     provider.send(**TURN, kind="synthesis", complexity=4)
     provider.send(**TURN, kind="synthesis", complexity=4, long_form=True)
     provider.send(**TURN, kind="synthesis", long_form=True, purpose="continue")
-    assert sent[3] < sent[4] < sent[5] < sent[6] == 36000
-    assert settings.max_output_tokens == 36000
+    assert sent[3] < sent[4] < sent[5] < sent[6] == 54000
+    assert settings.max_output_tokens == 54000
     with pytest.raises(ValueError):
         ProviderConfig(**{**CONFIG, "max_output_tokens": 36000})
     for invalid in (

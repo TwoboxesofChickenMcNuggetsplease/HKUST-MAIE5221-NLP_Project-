@@ -110,6 +110,78 @@ def test_split_literal_blocks_preserve_whitespace_and_do_not_reopen(kind):
     assert "First café." not in prompt
 
 
+_PAGE_START = (
+    "@@FILE dashboard.html\r\n<!doctype html>\r\n"
+    "<html><body><h1>Café usage — daily overview</h1>\r\n"
+    + ("<div>Average: 26 °C</div>\r\n" * 50)
+)
+
+
+@pytest.mark.parametrize("header", ["@@FILE dashboard.html", "  @@WORK"])
+@pytest.mark.parametrize("legacy", [False, True])
+def test_malformed_synthesis_prefix_is_never_checkpointed_or_continued(header, legacy):
+    broken = _PAGE_START + header + "\r\n<html><body><script>function draw() {"
+    calls = []
+
+    def handle(request):
+        calls.append(request)
+        assert len(calls) == 1 and not legacy
+        return completion(broken, "length")
+
+    def admit():
+        assert not calls and not legacy, "Reserved a continuation of a broken file."
+        return True
+
+    result = run(
+        handle,
+        kind="synthesis",
+        prefix=broken if legacy else "",
+        admit=admit,
+        on_fragment=lambda *_: pytest.fail("Saved a broken checkpoint."),
+    )
+    assert result.error == "invalid_artifact" and result.text is None
+    assert result.rejected == broken and not result.checkpoint
+    assert len(result.receipts) == len(calls) == (0 if legacy else 1)
+
+
+def test_nested_header_after_valid_offset_rejects_the_full_incomplete_file():
+    suffix = "<section>Details</section>\n@@FILE details.html\n<html>\n"
+    replies = iter(
+        [
+            completion(_PAGE_START, "length"),
+            completion(at(_PAGE_START) + "\n" + suffix + "@@MORE"),
+        ]
+    )
+    saved = []
+    result = run(
+        lambda _: next(replies),
+        kind="synthesis",
+        long_form=True,
+        on_fragment=lambda text, _: saved.append(text),
+    )
+    assert result.error == "invalid_artifact" and result.text is None
+    assert result.rejected == _PAGE_START + suffix and not result.checkpoint
+    assert saved == [_PAGE_START] and len(result.receipts) == 2
+
+
+def test_complete_synthesis_still_reaches_the_ordinary_artifact_validator():
+    raw = _PAGE_START + "@@FILE second.html\n</body></html>\n@@END"
+    result = run(lambda _: completion(raw), kind="synthesis")
+    assert result.text == raw and result.error is None
+    assert not result.rejected and not result.checkpoint
+
+
+def test_work_is_not_reclassified_as_a_malformed_synthesis_on_unknown_delivery():
+    prefix = _PAGE_START + "@@FILE second.html\n"
+
+    def handle(_):
+        raise httpx.ReadTimeout("Unknown delivery.")
+
+    result = run(handle, kind="work", prefix=prefix)
+    assert result.text is None and result.checkpoint == prefix
+    assert len(result.receipts) == 1 and result.receipts[0]["outcome"] == "send_unknown"
+
+
 @pytest.mark.parametrize(
     "suffix",
     [

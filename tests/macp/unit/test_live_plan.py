@@ -53,6 +53,20 @@ def document(fmt: str, text: str) -> dict:
     return {"format": fmt, "content": text}
 
 
+def test_public_evidence_is_a_strict_per_step_requirement_not_a_grant():
+    data = proposal()
+    research = data["steps"][1]
+    research["needs_public_evidence"] = True
+    plan = parse_plan(json.dumps(data), None)
+    assert plan.model_dump()["steps"] == data["steps"]
+    assert [step.needs_public_evidence for step in plan.steps] == [False, True, False]
+    assert "needs_public_evidence" in planning_prompt(None)
+    for invalid in ("yes", 1, None, {"grant": "web.read"}):
+        research["needs_public_evidence"] = invalid
+        with pytest.raises(ValueError):
+            parse_plan(json.dumps(data), None)
+
+
 @pytest.mark.parametrize("name,count", [("software", 3), ("newsroom", 2), ("fund", 5)])
 def test_examples_are_plain_editable_documents(name, count):
     sample = json.loads((_EXAMPLES / f"{name}.json").read_bytes())

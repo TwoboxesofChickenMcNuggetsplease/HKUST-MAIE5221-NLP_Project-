@@ -5,6 +5,7 @@ from uuid import uuid4
 
 import pytest
 
+from macp.workspace.live_deepseek import _results
 from macp.workspace.live_plan import Plan
 from macp.workspace.live_quality import (
     check_claims,
@@ -135,6 +136,12 @@ def test_review_cannot_exceed_three_corrections(plan, review):
         "I have searched public archives.",
         "Our team browsed this report.",
         "No tests passed, but we visited a site.",
+        "Until yesterday I visited the site.",
+        "Until I checked the website, I did not know.",
+        "Unless the text is verified from the source, do not quote it. I read the website.",
+        "Hold until checked against sources, but we visited the page.",
+        "Unless otherwise stated, facts were verified from the website.",
+        "Until verified against sources and I visited the site.",
         "I did not test the script; however, I ran the tests.",
         "I did not check these pages, but I checked the website.",
         "These facts are confirmed.",
@@ -190,6 +197,9 @@ def test_unsupported_claims_require_matching_evidence(claim):
     [
         "I did not access or test the site. The claims remain unverified.",
         "These values were not verified against public sources.",
+        "Use no direct quotation unless exact wording is verified from the live page.",
+        "Keep the details out of the article until checked against primary sources.",
+        "Do not publish until the draft is independently verified against public sources.",
         "We have not visited the page.",
         "An outside team tested the software.",
         "If all tests passed, release the build.",
@@ -459,6 +469,42 @@ def test_observed_web_result_matches_only_the_retrieved_page(monkeypatch):
         "links.txt", "https://private@example.org/two?secret#private", [record]
     )
     assert report["citations"][0]["url"] == second
+
+
+def test_search_and_read_requires_content_for_the_named_page():
+    page = "https://example.org/page"
+    lead = "https://example.org/lead"
+
+    def search(*, query):
+        rows = [{"url": lead, "snippet": "Summary."}]
+        if query == "full":
+            rows.append({"url": page, "content": "Page text."})
+        return _results(bytearray(json.dumps({"results": rows}).encode()))
+
+    registry = workbench_tools(
+        uuid4().hex, {"agent": ["deepseek.search"]}, deepseek_search=search
+    )
+
+    def receipt(query):
+        return registry.dispatch(
+            "agent", "deepseek.search", {"query": query}, stage_id="lookup"
+        ).as_evidence()
+
+    snippet, full = receipt("snippet"), receipt("full")
+    claim = "We searched the web and read the page at "
+    denial = f"No page content was retrieved from {lead}"
+    check_claims(denial + ".", [])
+    check_claims(denial + ".", [snippet])
+    check_claims(f"{claim}{page}.", [full])
+    check_claims(f"{denial} and we read {page}.", [full])
+    with pytest.raises(ValueError, match="page retrieval"):
+        check_claims(f"{claim}{lead}.", [snippet])
+    with pytest.raises(ValueError, match="URL"):
+        check_claims(f"{claim}{lead}.", [full])
+    with pytest.raises(ValueError, match="page retrieval"):
+        check_claims(f"{denial} and we visited {page}.", [snippet])
+    with pytest.raises(ValueError, match="URL"):
+        check_claims(f"{denial} and we read {lead}.", [full])
 
 
 def test_only_intact_successful_host_records_can_support_a_citation(monkeypatch):

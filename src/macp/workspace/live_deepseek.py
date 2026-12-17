@@ -19,7 +19,9 @@ _MAX_BYTES = 1024 * 1024
 
 
 def _field(row: dict, name: str) -> str:
-    value = row.get(name, "")
+    value = row.get(name)
+    if value is None:
+        return ""
     if not isinstance(value, str):
         raise TypeError("Malformed search result.")
     return " ".join(value.split())
@@ -33,7 +35,6 @@ def _results(body: bytearray) -> str:
     rows = data["results"]
     if len(rows) > _RESULTS:
         raise ValueError("Unexpected result count.")
-    sources, excerpts = [], []
     # Reserve space before adding excerpts. With at most three matches every
     # counter stays one digit; no rejected URL, title or text is retained.
     dropped = {
@@ -48,8 +49,8 @@ def _results(body: bytearray) -> str:
         "matches": len(rows),
         "usable": 0,
         "dropped": dropped,
-        "sources": sources,
-        "excerpts": excerpts,
+        "sources": [],
+        "excerpts": [],
     }
     received = datetime.now(UTC).isoformat()
     for row in rows:
@@ -71,26 +72,39 @@ def _results(body: bytearray) -> str:
         if not text:
             dropped["empty_text"] += 1
             continue
-        if any(source["url"] == url for source in sources):
+        # Preserve provider order, but let page text replace an earlier snippet.
+        # Stage both lists together so an oversized upgrade leaves the pair intact.
+        sources = result["sources"].copy()
+        excerpts = result["excerpts"].copy()
+        index = next((i for i, item in enumerate(sources) if item["url"] == url), None)
+        if index is not None and (
+            not content or sources[index]["status"] == "retrieved"
+        ):
             dropped["duplicate_url"] += 1
             continue
-        sources.append(
-            {
-                "url": url,
-                "title": _field(row, "title")[:120],
-                "status": "retrieved" if content else "snippet",
-                "retrieved_at": received,
-                "sha256": _sha(text),
-            }
-        )
-        excerpts.append(text[:750])
+        source = {
+            "url": url,
+            "title": _field(row, "title")[:120],
+            "status": "retrieved" if content else "snippet",
+            "retrieved_at": received,
+            "sha256": _sha(text),
+        }
+        if index is None:
+            sources.append(source)
+            excerpts.append(text[:750])
+        else:
+            sources[index] = source
+            excerpts[index] = text[:750]
         # Keep valid JSON even when a URL is long or text needs escaping.
-        if len(_json(result)) > MAX_STREAM_CHARS:
-            sources.pop()
-            excerpts.pop()
+        candidate = {**result, "sources": sources, "excerpts": excerpts}
+        if len(_json(candidate)) > MAX_STREAM_CHARS:
             dropped["over_budget"] += 1
+            continue
+        if index is not None:
+            dropped["duplicate_url"] += 1
+        result = candidate
     # Usable results include snippets. Only a retrieved source has page text.
-    result["usable"] = len(sources)
+    result["usable"] = len(result["sources"])
     return _json(result)
 
 

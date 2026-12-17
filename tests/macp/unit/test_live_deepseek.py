@@ -218,6 +218,64 @@ def test_search_skips_unsafe_and_duplicate_urls_without_visiting_them():
     )
 
 
+@pytest.mark.parametrize("page_first", [False, True])
+def test_duplicate_url_prefers_page_evidence_and_keeps_source_order(page_first):
+    page = {**PAGE, "content": "page text", "title": "Full page"}
+    other = {"url": URL + "/other", "snippet": "other text"}
+    results = [page, other, PAGE] if page_first else [PAGE, other, page]
+    row = _search(_registry(lambda _: httpx.Response(200, json={"results": results})))
+    output = json.loads(row["output"])
+    assert output["matches"] == 3 and output["usable"] == 2
+    assert output["dropped"]["duplicate_url"] == sum(output["dropped"].values()) == 1
+    assert output["excerpts"] == ["page text", "other text"]
+    first, second = row["external_sources"]
+    assert first["url"] == URL and first["title"] == "Full page"
+    assert first["status"] == "retrieved"
+    assert first["sha256"] == hashlib.sha256(b"page text").hexdigest()
+    assert second["url"] == other["url"] and second["status"] == "snippet"
+    check_claims(f"We read {URL}.", [row])
+
+
+def test_oversize_duplicate_page_preserves_the_unverified_snippet():
+    results = [PAGE, {**PAGE, "content": "\x01" * 750, "title": "Too large"}]
+    row = _search(_registry(lambda _: httpx.Response(200, json={"results": results})))
+    assert row["ok"] and len(row["output"]) <= MAX_STREAM_CHARS
+    output = json.loads(row["output"])
+    assert output["matches"] == 2 and output["usable"] == 1
+    assert output["dropped"]["over_budget"] == sum(output["dropped"].values()) == 1
+    assert output["excerpts"] == ["short"]
+    (source,) = row["external_sources"]
+    assert source["status"] == "snippet" and source["title"] == "Page"
+    assert source["sha256"] == hashlib.sha256(b"short").hexdigest()
+    with pytest.raises(ValueError):
+        check_claims(f"We read {URL}.", [row])
+
+
+def test_null_fields_follow_the_same_fallbacks_as_absent_fields():
+    results = [
+        {**PAGE, "content": None, "summary": None},
+        {"url": URL + "/page", "content": "page text", "title": None},
+        {"url": URL + "/empty", "snippet": None},
+    ]
+    row = _search(_registry(lambda _: httpx.Response(200, json={"results": results})))
+    assert row["ok"]
+    output = json.loads(row["output"])
+    assert output["matches"] == 3 and output["usable"] == 2
+    assert output["dropped"]["empty_text"] == sum(output["dropped"].values()) == 1
+    assert output["excerpts"] == ["summary only", "page text"]
+    first, second = output["sources"]
+    assert first["status"] == "snippet"
+    assert second["status"] == "retrieved" and second["title"] == ""
+
+
+@pytest.mark.parametrize("value", [False, 0, [], {}])
+def test_null_handling_does_not_coerce_other_non_string_values(value):
+    results = [{**PAGE, "content": value}]
+    row = _search(_registry(lambda _: httpx.Response(200, json={"results": results})))
+    assert not row["ok"] and row["error_code"] == "SEARCH_INVALID_RESPONSE"
+    assert not row["external_sources"]
+
+
 def test_all_search_matches_filtered_exposes_only_counts_not_page_evidence():
     results = [
         {"title": "discarded title", "content": "discarded content"},

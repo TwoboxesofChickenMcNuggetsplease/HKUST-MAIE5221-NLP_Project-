@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import re
 from collections import defaultdict
@@ -64,6 +65,10 @@ class _Patch(_Strict):
     messages: list = Field(default_factory=list)
 
 
+class _PriorPatch(_Strict):
+    prior_edits: list[_Change] = Field(min_length=1, max_length=16)
+
+
 @dataclass
 class Decision:
     """Exactly one action. No model-supplied identity or authority is trusted."""
@@ -73,6 +78,7 @@ class Decision:
     text: str = ""
     private_note: str = ""
     warnings: tuple[str, ...] = ()
+    prior_edits: bool = False
 
 
 def _validation_error(exc: ValidationError) -> str:
@@ -103,10 +109,32 @@ def _patched(original: str, edits: list[_Change]) -> str:
     cursor = 0
     for start, end, replacement in sorted(spans):
         if start < cursor:
-            raise ValueError("Revision edits overlap.")
+            raise ValueError("Edits overlap.")
         result.extend((original[cursor:start], replacement))
         cursor = end
     return "".join([*result, original[cursor:]])
+
+
+def _prior_product(prior_file: dict | None, edits: list[_Change]) -> str:
+    """Apply a work delta only to the host-selected, intact session download."""
+    if (
+        not isinstance(prior_file, dict)
+        or not isinstance(prior_file.get("text"), str)
+        or not prior_file["text"]
+    ):
+        raise ValueError("prior_edits requires a selected prior file.")
+    original = prior_file["text"]
+    data = original.encode("utf-8")
+    if (
+        type(prior_file.get("bytes")) is not int
+        or prior_file["bytes"] != len(data)
+        or prior_file.get("sha256") != hashlib.sha256(data).hexdigest()
+    ):
+        raise ValueError("The selected prior file failed its integrity check.")
+    updated = _patched(original, edits)
+    if updated == original or any(edit.find == edit.replace for edit in edits):
+        raise ValueError("prior_edits must change the file without no-op edits.")
+    return updated
 
 
 def _data(value: object) -> str:
@@ -259,7 +287,13 @@ class Team:
         ]
 
     def receive(
-        self, source: dict, reply_id: str, raw: str, original: str = ""
+        self,
+        source: dict,
+        reply_id: str,
+        raw: str,
+        original: str = "",
+        *,
+        prior_file: dict | None = None,
     ) -> Decision:
         """Validate the product strictly; quarantine bad side messages individually."""
         revision = source["kind"] == "revision"
@@ -283,6 +317,12 @@ class Team:
                 }
             # Never coerce non-string text, unknown fields, actions or recipients.
             side = data.pop("messages", [])
+            prior_edits = "prior_edits" in data
+            if prior_edits:
+                if source["kind"] != "work":
+                    raise ValueError("Only work steps may return prior_edits.")
+                edits = _PriorPatch.model_validate(data).prior_edits
+                data = {"text": _prior_product(prior_file, edits)}
             product = WorkProduct.model_validate(data)
         except ValidationError as exc:
             raise ValueError(_validation_error(exc)) from None
@@ -326,7 +366,12 @@ class Team:
                 }
             )
         return Decision(
-            "product", messages, product.text, product.private_note, tuple(warnings)
+            "product",
+            messages,
+            product.text,
+            product.private_note,
+            tuple(warnings),
+            prior_edits=prior_edits,
         )
 
     def revisions(
@@ -385,9 +430,11 @@ class Team:
         filename = f"answer.{suffix or 'md'}"
         return f"""Synthesize the final answer as the orchestrator. {_RULES}
 Use the latest version of each step, reconcile disagreements and cover every acceptance criterion.
+Recompute totals from components and apply any corrections to every table, formula and summary.
 Address peer questions and unresolved limitations. Deliver the answer itself, not a status report.
 Return exactly one complete file block. First line: @@FILE {filename}
 Next lines: full answer. Final line: @@END
+Never start a second file or work block. Embed supporting material in the single file.
 Use the user's requested format if supported (md, txt, html, json, csv, tsv, svg); otherwise use
 Markdown. Use a simple ASCII filename. Honor the output extension in the brief when set;
 otherwise adapt the example header to the requested format. No commentary or wrapper fences.

@@ -11,7 +11,7 @@ from macp.workspace.live_generic_hkgai import GenericProvider
 MAX_SEGMENTS = 4
 _MORE = re.compile(r"(?m)^@@MORE[ \t]*(?:\r?\n)?\Z")
 _CONTROL = re.compile(r"(?m)^[ \t]*@@(?:CONTINUE|MORE)(?:\s|$)")
-_OPEN = re.compile(r"(?m)^[ \t]*@@(?:WORK|FILE)(?:\s|$)")
+_OPEN = re.compile(r"(?m)^[ \t]*@@(WORK|FILE)(?:\s|$)")
 _END = re.compile(r"(?m)^@@END\r?$")
 _INSTRUCTIONS = (
     "\nIf the response needs multiple parts, stop at a safe line boundary and "
@@ -35,6 +35,18 @@ class Generation:
 
 def _position(prefix: str) -> str:
     return f"@@CONTINUE {len(prefix.encode('utf-8'))}"
+
+
+def invalid_artifact_prefix(kind: str, prefix: str) -> bool:
+    """A suffix cannot repair a second block inside an unfinished file."""
+    if kind != "synthesis":
+        return False
+    first = _OPEN.match(prefix)
+    return (
+        first is not None
+        and first[1] == "FILE"
+        and _OPEN.search(prefix, first.end()) is not None
+    )
 
 
 def _continuation_prompt(system: str, prefix: str) -> str:
@@ -106,6 +118,8 @@ def generate(
         system += _INSTRUCTIONS
     if client.contains_credential(prefix):
         return Generation(receipts, error="reply_contains_credential")
+    if invalid_artifact_prefix(kind, prefix):
+        return Generation(receipts, error="invalid_artifact", rejected=prefix)
     for _ in range(MAX_SEGMENTS):
         if admit is not None and not admit():
             return Generation(
@@ -136,6 +150,9 @@ def generate(
         candidate = prefix + suffix
         if client.contains_credential(candidate):
             return Generation(receipts, error="reply_contains_credential")
+        incomplete = marker is not None or receipt["finish_reason"] == "length"
+        if incomplete and invalid_artifact_prefix(kind, candidate):
+            return Generation(receipts, error="invalid_artifact", rejected=candidate)
         if (
             not suffix.strip()
             or _CONTROL.search(candidate)

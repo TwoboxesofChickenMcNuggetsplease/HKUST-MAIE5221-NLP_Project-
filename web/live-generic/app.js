@@ -742,6 +742,11 @@ function renderPermissions(run) {
   $("tool-grants").replaceChildren(...run.plan.roles.map(role => {
     const group = create("fieldset");
     group.append(create("legend", role.name + " · " + role.id));
+    const research = run.plan.steps.filter(step => step.role === role.id && step.needs_public_evidence);
+    if (research.length) {
+      group.append(create("p", "Public sources required for: " + research.map(step => step.id).join(", ") +
+        ". Without page content, the delivery will be marked partial.", "muted"));
+    }
     const tools = create("div", "", "fields");
     for (const [name, description] of toolNames) {
       if (name === "deepseek.search" && !deepSeekSearch) continue;
@@ -816,9 +821,14 @@ function renderEvidence(run, names) {
 }
 
 function renderQuality(run) {
-  const {initial_review: initial, review, artifact, omissions = []} = run.quality || {};
-  $("quality").hidden = !initial && !review && !artifact && !omissions.length;
+  const {initial_review: initial, review, artifact, omissions = [], evidence_gaps: gaps = []} = run.quality || {};
+  $("quality").hidden = !initial && !review && !artifact && !omissions.length && !gaps.length;
   const findings = [];
+  for (const gap of gaps) {
+    const reason = gap.reason === "no_page_content" ?
+      "The lookup returned no usable page text." : "No page retrieval was recorded.";
+    findings.push("Missing public evidence for " + gap.step_id + ": " + reason);
+  }
   for (const gap of omissions) {
     findings.push("Missing step " + gap.step_id + ": " + gap.error +
       (gap.fallback ? ". Earlier result retained: " + gap.fallback : ""));
@@ -838,6 +848,10 @@ function renderQuality(run) {
   if (artifact) {
     findings.push(artifact.message);
     const checks = artifact.checks;
+    if (checks?.sum_conflict_lines?.length) {
+      findings.push("Check the arithmetic on these lines: " + checks.sum_conflict_lines.join(", ") +
+        ". The terms do not add up to the same total.");
+    }
     if (Number.isInteger(checks?.words)) findings.push("Final file: " + checks.words + " words.");
     if (Array.isArray(checks?.text_analysis_ids)) {
       findings.push(checks.text_analysis_ids.length ?

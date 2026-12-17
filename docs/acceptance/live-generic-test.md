@@ -141,7 +141,7 @@ structured blocks and inconsistent rosters are rejected locally.
 | `max_calls` | 72 | 1-128 reserved model calls per run |
 | `quality_review` | false | Boolean |
 | `output_extension` | Auto (omit) | `md`, `txt`, `html`, `json`, `csv`, `tsv` or `svg` |
-| `max_output_tokens` | 16,384 | 1-65,536 per model response |
+| `max_output_tokens` | 32,768 | 1-65,536 per model response |
 | `max_request_bytes` | 262,144 | 1,024-1,048,576 serialized bytes |
 | `max_context_tokens` | 131,072 | 1,024-2,000,000 tokens |
 | `thinking.type` (DeepSeek only) | `enabled` | `enabled` or `disabled` |
@@ -151,15 +151,27 @@ The first six options apply to a task. The others are provider settings,
 not guarantees about a particular gateway. Check **Model settings** and use
 limits the provider supports. The default request body cap is 256 KiB.
 
-Each system prompt also limits the visible output of **one reply or segment**.
-The same rule applies to repairs, retries, tool follow-ups and continuations.
+DeepSeek and HKGAI share the generic workbench's stage budgets. The API
+limit (`max_tokens`) covers a whole completion, including any reasoning.
+The system prompt separately limits visible text in **one reply or segment**.
 
-| Stage | Ordinary tokens | Long-form tokens |
-| --- | ---: | ---: |
-| Planning and review | 1,500 | 1,500 |
-| Work | 1,500 | 4,500 |
-| Revision | 1,000 | 2,000 |
-| Synthesis | 3,000 | 6,000 |
+| Stage | Ordinary API | Long-form API | Ordinary visible | Long-form visible |
+| --- | ---: | ---: | ---: | ---: |
+| Planning and review | 8,192 | 9,216 | 1,500 | 1,500 |
+| Work | 12,288 | 32,768 | 1,500 | 4,500 |
+| Revision | 16,384 | 40,960 | 1,000 | 2,000 |
+| Synthesis | 24,576 | 49,152 | 3,000 | 6,000 |
+
+Initial planning uses the ordinary column because there is no accepted
+plan yet. Review uses the accepted plan's long-form flag. The API budget
+adds 512 per complexity level above the first (up to 2,048 extra).
+Continuations request twice this amount. All calls are bounded by the
+configured output cap and remaining context. For example, at complexity
+two with a 65,536 cap and enough context, long-form work requests 33,280
+tokens; with a 16,384 cap it requests 16,384. No configured cap is raised
+automatically. Extra headroom is not a minimum generation length. Restart
+the generic server after a code update; settings saved in memory do not
+survive a restart.
 
 The prompt uses the smaller of this limit and the actual request budget
 after accounting for context. This is a model instruction, not a cut to
@@ -193,6 +205,15 @@ judgment, not independent verification. Synthesis combines the latest
 available versions into one `@@FILE answer.md` ... `@@END` block.
 Supported final extensions: `.md`, `.txt`, `.html`, `.json`, `.csv`, `.tsv`,
 `.svg`. Structural checks do not establish correctness, safety or usability.
+
+For a long-form plan with a specified extension, the orchestrator can
+instead return a single line, `@@COPY step_id`, if the step already contains
+the entire final file. The host resolves the original step ID to the latest
+successful version actually read by synthesis. It checks the reply ID and
+digest, then applies the usual file, format, claim and quality checks. This
+cannot select a path, a prior task or a superseded reply. Omissions, evidence
+gaps or unresolved review findings disable copying. The saved model reply is
+the original directive. The download contains the exact product bytes.
 
 The host only collapses identical repeated top-level `long_form` booleans
 in model plans. Conflicting values and all other duplicate keys are rejected.
@@ -250,6 +271,10 @@ attempts. Plan review and tool authorization are unchanged.
   `POST /v1/tools/search`. It does not enable automatic model-side browsing.
   The host never follows result links, redirects or retries a failed HTTP
   request. No results is a search, not a page retrieval.
+  The receipt separates raw matches from usable results and counts missing
+  or unsafe URLs, missing text, duplicates and results over the output budget.
+  For one URL, page text can replace a snippet if the updated result fits.
+  No dropped link or rejected text is included in these counters.
   **Search snippet only** is a lead. **Page excerpt** requires nonempty
   page content returned by the provider. Check the exact URL, time, text
   and receipt before relying on it. Only plain HTTPS page addresses are
@@ -265,6 +290,42 @@ attempts. Plan review and tool authorization are unchanged.
   & evidence** or the exported record. Missing, denied or failed calls do
   not support claims of verification. Check claims against actual evidence;
   automatic claim checks cannot catch every misleading assertion.
+
+For an optional isolated browser image, review the Dockerfile and build
+only from its directory, with no project data or credentials in the build
+context. The build needs network access; subsequent test jobs do not.
+
+```powershell
+docker build -t macp-live-browser:local sandbox/live-generic-browser
+docker image inspect macp-live-browser:local --format '{{json .RepoDigests}}'
+```
+
+Choose the exact locally approved `name@sha256:...` entry returned by
+inspection, not a tag, a digest from another build or a guessed value.
+If none is available, leave execution disabled. In the shell launching a
+new server set `$env:MACP_WORKBENCH_IMAGE` to that full reference. Existing
+servers do not inherit it. A role still needs a separate explicit tool grant.
+The repository browser fixture below exercises the workbench UI, not any
+generated HTML. To assess a generated application, test its interactions
+in a separate approved sandbox and check the result against the task.
+
+The planner can set `needs_public_evidence: true` on a research step. This
+is a requirement, never a grant. Plan review identifies the corresponding
+role. Only authorized operations can be requested, and only a page excerpt
+with an intact receipt from this step or its revision chain satisfies the
+retrieval check. Without one, the host records `quality.evidence_gaps` and
+marks the file partial even if model review was positive. An unrelated
+step's search is not a substitute. Retrieval does not certify relevance,
+accuracy or completeness. The host does not initiate paid searches by itself.
+Stating that a page could not be retrieved or should be checked before
+publication is not a claim of access. A claim of both searching and reading
+a named page needs evidence of the search and content for that URL.
+
+For Markdown and plain text, **Quality checks** can flag contradictory
+additive equations by line number. This is a narrow advisory check, not a
+spreadsheet or prose verifier. It skips fenced code and ambiguous expressions.
+An example of incorrect math can be intentional: the host neither rewrites
+the answer nor spends another model call on this warning.
 
 ### Sessions and data handling
 
@@ -283,6 +344,16 @@ legacy decisions to the planner and subsequent stages. These are historical
 inputs, not new authorizations. A download name is not a virtual file path.
 A failed or cancelled follow-up stays visible without adding memory or files.
 
+When a file version is selected, a work step may return
+`{"prior_edits":[{"find":"unique phrase","replace":"new phrase"}]}`
+with optional peer messages. The host checks the base byte count and SHA-256.
+All 1-16 matches must be exact, unique and non-overlapping in that original
+file. Empty or ineffective change sets are invalid. No earlier replacement
+can create a target for a later one. This creates an in-memory work product;
+it never changes the prior file or grants write access. Downstream steps
+receive the full result. Ordinary revision `edits` still apply only to the
+first input of that revision.
+
 Treat the server as a private, single-user workspace. Loopback checks and
 session separation are not authentication or encryption. Local records and
 exports may contain user inputs, role notes, tool outputs and prior work.
@@ -292,6 +363,9 @@ state directory or raw exports.
 ### Failures, recovery and downloads
 
 - The host records credential-screened attempts before schema validation.
+  For current checkpoints, resumption and publication audits reconstruct
+  accepted products from the saved raw attempts, checking reply IDs,
+  digests, edit bases and revision inputs without repeating tool calls.
   It accepts a whole fenced JSON object and normalizes unambiguous trailing
   commas or literal line breaks in strings. Invalid side messages are
   diagnosed separately where valid work can be retained. Eligible schema
@@ -307,6 +381,18 @@ state directory or raw exports.
   observed length stop or long-form `@@MORE` marker can trigger continuation
   (up to four segments per generation). The host checks the byte offset or
   exact overlap before joining. Incomplete segments are not final files.
+  After a bad join, **Resume** asks for a position-correct suffix from the
+  saved prefix. **Retry step** does the same for existing assignments.
+  For a failed initial plan only, **Retry step** archives the prefix and
+  requests a fresh plan under the current budget. It does not bypass plan
+  validation, preview or tool consent. The rejected suffix stays
+  in the local history, not in the prompt. A shared punctuation mark alone
+  is never enough to join two segments.
+  A second file or work header inside an unfinished file cannot be fixed
+  by a suffix. The host saves the rejected prefix and regenerates only
+  synthesis under the existing repair and total call limits. This also
+  applies on explicitly resuming an older invalid checkpoint. Unknown
+  delivery still needs step-specific acknowledgment.
   A conservative context estimate or byte limit can block a call before
   sending it; required dependencies are not silently trimmed.
 - Planning, repairs, continuations, tool follow-ups, reviews and synthesis
@@ -517,15 +603,24 @@ draft, even one of the same length, fails with `unmeasured_text`. When
 checking a revision, the earlier version must be intact, not necessarily
 correct. Each version still receives its own assessment.
 
+Use `--require-retrieved RUN_ID` to independently require at least one
+distinct public page with content in the successful stages of a run.
+An observed search with only snippets can pass `--require-tool` and still
+fail `retrieval`. The verifier also recomputes marked research gaps from
+the latest versions, whether or not the run snapshot reports them.
+
 The verifier also checks the recorded plan and receipts for failed or
 blocked runs. Check `length_stops`, `empty_length_stops`, `skipped_stages`
 and `tool_failures`. Missing usage is unknown, not zero. These diagnostics
-do not qualify a failed run as delivered.
+do not qualify a failed run as delivered. Inspect any `sum_conflict_lines`
+even if the structural audit passed; line numbers start at one.
 
 The verifier checks recorded HTTPS receipts, usage, plan, review, artifact
 bytes and session continuity. It reconciles tool results with recorded
 grants and the event journal. Compare `observed_tools` with the expected
-operations. Check that new runs neither pause for clarification nor record
+operations. For copied files and cross-task edits, the verifier reconstructs
+the products from saved replies and checks their hashes without executing
+the contents. Check that new runs neither pause for clarification nor record
 user decisions. Offline mocks, partial results and inconsistent evidence
 do not pass. These records are local, not provider-signed attestations.
 
