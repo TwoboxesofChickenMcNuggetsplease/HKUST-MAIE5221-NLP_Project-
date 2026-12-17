@@ -1,5 +1,6 @@
 """Run-local model selection, bounded wire context and safe evidence."""
 
+import hashlib
 import json
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
@@ -11,10 +12,16 @@ import httpx
 import pytest
 
 from macp.workspace.live_generic import LiveGenericRuns
-from macp.workspace.live_generic_hkgai import HKCHAT_BASE_URL, GenericProvider
+from macp.workspace.live_generic_hkgai import (
+    HKCHAT_BASE_URL,
+    GenericConfig,
+    GenericProvider,
+    _GenericReceipt,
+)
 from macp.workspace.midtest_b_adapter import COURSE_BASE_URL
 from macp.workspace.midtest_b_receipt import COURSE_MODEL
 from macp.workspace.midtest_provider import ProviderConfig, ProviderOriginDenied
+from scripts.check_live_generic_acceptance import audit_run
 from scripts.live_generic_server import LiveGenericServer
 
 no_network = pytest.mark.usefixtures("week02_no_network")
@@ -46,6 +53,386 @@ def completion(text):
     )
 
 
+def _reasoning(settings):
+    return {k: settings[k] for k in ("thinking", "reasoning_effort") if k in settings}
+
+
+def _metered(text, details, finish="stop", completed=222):
+    return httpx.Response(
+        200,
+        json={
+            "choices": [
+                {
+                    "finish_reason": finish,
+                    "message": {"content": text, "reasoning_content": SECRET},
+                }
+            ],
+            "usage": {
+                "prompt_tokens": 20,
+                "completion_tokens": completed,
+                "total_tokens": 242,
+                "completion_tokens_details": details,
+            },
+        },
+    )
+
+
+@no_network
+@pytest.mark.parametrize(
+    "text,finish,count,error",
+    [
+        ("Done.", "stop", 0, None),
+        ("A fragment", "length", 120, "truncated_reply"),
+        ("", "length", 222, "empty_reply"),
+    ],
+)
+def test_deepseek_records_only_the_reasoning_count(text, finish, count, error):
+    details = {"reasoning_tokens": count, "private_metadata": SECRET}
+    provider = GenericProvider(
+        httpx.MockTransport(lambda _: _metered(text, details, finish)),
+        config=GenericConfig(**CONFIG),
+    )
+    candidate, receipt = provider.send(**TURN)
+    assert candidate == (text or None)
+    assert receipt["error_type"] == error
+    assert receipt["reasoning_tokens"] == count
+    assert receipt["usage"] == {
+        "prompt_tokens": 20,
+        "completion_tokens": 222,
+        "total_tokens": 242,
+    }
+    assert SECRET not in json.dumps(receipt)
+    with pytest.raises(ValueError):
+        _GenericReceipt.model_validate({**receipt, "reasoning_tokens": 223})
+
+
+@no_network
+@pytest.mark.parametrize(
+    "base,details,completed",
+    [
+        (HKCHAT_BASE_URL, {"reasoning_tokens": 1}, 222),
+        (COURSE_BASE_URL, {"reasoning_tokens": 1}, 222),
+        (CONFIG["base_url"], {"reasoning_tokens": 1}, None),
+        (CONFIG["base_url"], [], 222),
+        (CONFIG["base_url"], {}, 222),
+        *[
+            (CONFIG["base_url"], {"reasoning_tokens": value}, 222)
+            for value in (None, True, -1, 223, 1.0, "1", {"value": 1})
+        ],
+    ],
+)
+def test_untrusted_or_unavailable_reasoning_usage_keeps_legacy_receipt(
+    base, details, completed
+):
+    provider = GenericProvider(
+        httpx.MockTransport(lambda _: _metered("OK", details, completed=completed)),
+        config=GenericConfig(**{**CONFIG, "base_url": base}),
+    )
+    text, receipt = provider.send(**TURN)
+    assert text == "OK" and "reasoning_tokens" not in receipt
+    assert _GenericReceipt.model_validate(receipt).reasoning_tokens is None
+
+
+@no_network
+def test_deepseek_empty_output_journal_counts_usage_once(tmp_path):
+    runs = LiveGenericRuns(
+        tmp_path,
+        transport=httpx.MockTransport(
+            lambda _: _metered("", {"reasoning_tokens": 222}, "length")
+        ),
+    )
+    runs.configure(CONFIG)
+    run_id = uuid4().hex
+    runs.submit(run_id, "Write a brief.")
+    deadline = monotonic() + 6
+    while (state := runs.status(run_id))["status"] in {"planning", "queued"}:
+        assert monotonic() < deadline
+        sleep(0.01)
+    assert state["status"] == "failed" and state["calls"] == 1
+    assert state["stages"][0]["receipt"]["reasoning_tokens"] == 222
+    report = audit_run(tmp_path, run_id)
+    assert report["empty_length_stops"] == 1
+    assert report["usage"] == {
+        "prompt_tokens": 20,
+        "completion_tokens": 222,
+        "total_tokens": 242,
+    }
+    _, export = runs.attachment(run_id, "export")
+    assert SECRET.encode() not in export and b"reasoning_content" not in export
+    for path in (tmp_path / run_id).iterdir():
+        if path.is_file():
+            assert SECRET.encode() not in path.read_bytes()
+
+
+@no_network
+@pytest.mark.parametrize(
+    "base,options,effort,purpose",
+    [
+        ("https://api.deepseek.com", {}, "low", "initial"),
+        ("https://api.deepseek.com/v1", {}, "low", "continue"),
+        (
+            CONFIG["base_url"],
+            {"thinking": {"type": "enabled"}, "reasoning_effort": "high"},
+            "high",
+            "repair",
+        ),
+        ("https://api.deepseek.com/", {"reasoning_effort": "max"}, "max", "tool"),
+        (CONFIG["base_url"], {"thinking": {"type": "disabled"}}, None, "retry"),
+    ],
+)
+def test_deepseek_reasoning_matches_frozen_public_settings(
+    base, options, effort, purpose
+):
+    sent = []
+
+    def handle(request):
+        sent.append(json.loads(request.content))
+        return completion("Ready.")
+
+    settings = GenericConfig(**{**CONFIG, "base_url": base, **options})
+    provider = GenericProvider(httpx.MockTransport(handle), config=settings)
+    expected = {"thinking": {"type": "enabled" if effort else "disabled"}}
+    if effort:
+        expected["reasoning_effort"] = effort
+    public = provider.public_config()
+    assert _reasoning(public) == expected
+    public["thinking"]["type"] = "tampered"
+    assert _reasoning(provider.public_config()) == expected
+    text, receipt = provider.send(
+        **TURN, purpose=purpose, prefix="Partial." if purpose == "continue" else ""
+    )
+    assert text == "Ready." and len(sent) == receipt["request_attempts"] == 1
+    assert _reasoning(sent[0]) == expected
+    assert "chat_template_kwargs" not in sent[0]
+    assert SECRET not in json.dumps([public, sent, receipt])
+
+
+@no_network
+@pytest.mark.parametrize(
+    "settings",
+    [
+        ProviderConfig(**CONFIG),
+        GenericConfig(**{**CONFIG, "base_url": COURSE_BASE_URL}),
+        GenericConfig(**{**CONFIG, "base_url": HKCHAT_BASE_URL}),
+    ],
+)
+def test_legacy_and_other_gateway_requests_have_no_deepseek_controls(settings):
+    sent = []
+
+    def handle(request):
+        sent.append(json.loads(request.content))
+        return completion("OK")
+
+    provider = GenericProvider(httpx.MockTransport(handle), config=settings)
+    assert not _reasoning(provider.public_config())
+    provider.send(**TURN)
+    assert len(sent) == 1 and not _reasoning(sent[0])
+
+
+@no_network
+@pytest.mark.parametrize(
+    "changes",
+    [
+        {"thinking": {"type": "disabled"}, "reasoning_effort": "low"},
+        {"thinking": {"type": "enabled", "extra": "untrusted"}},
+        {"thinking": {"type": "other"}},
+        {"thinking": True},
+        {"reasoning_effort": "medium"},
+        {"reasoning_effort": {"value": "high"}},
+        {"extra_body": {"model": "override"}},
+        {"base_url": HKCHAT_BASE_URL, "reasoning_effort": "low"},
+        {"base_url": HKCHAT_BASE_URL, "thinking": {"type": "disabled"}},
+        {"base_url": COURSE_BASE_URL, "reasoning_effort": "max"},
+        {"base_url": COURSE_BASE_URL, "thinking": {"type": "enabled"}},
+    ],
+)
+def test_invalid_or_misrouted_reasoning_settings_never_dispatch(changes):
+    with pytest.raises(ValueError) as exc:
+        GenericProvider(
+            httpx.MockTransport(lambda _: pytest.fail("Unexpected dispatch.")),
+            config=GenericConfig(**{**CONFIG, **changes}),
+        )
+    assert SECRET not in str(exc.value)
+
+
+@no_network
+def test_stage_budgets_respond_to_complexity_format_and_operator_cap():
+    sent = []
+
+    def handle(request):
+        sent.append(json.loads(request.content)["max_tokens"])
+        return completion("OK")
+
+    settings = GenericConfig(**{**CONFIG, "max_output_tokens": 36000})
+    provider = GenericProvider(httpx.MockTransport(handle), config=settings)
+    for kind in ("planning", "work", "revision", "synthesis"):
+        _, receipt = provider.send(**TURN, kind=kind)
+        assert sent[-1] == receipt["max_output_tokens"]
+    assert sent[0] < sent[1] < sent[2] < sent[3]
+    provider.send(**TURN, kind="synthesis", complexity=4)
+    provider.send(**TURN, kind="synthesis", complexity=4, long_form=True)
+    provider.send(**TURN, kind="synthesis", long_form=True, purpose="continue")
+    assert sent[3] < sent[4] < sent[5] < sent[6] == 36000
+    assert settings.max_output_tokens == 36000
+    with pytest.raises(ValueError):
+        ProviderConfig(**{**CONFIG, "max_output_tokens": 36000})
+    for invalid in (
+        {"max_output_tokens": 65537},
+        {"max_request_bytes": 1048577},
+        {"max_context_tokens": 1023},
+    ):
+        with pytest.raises(ValueError):
+            GenericConfig(**{**CONFIG, **invalid})
+
+
+@no_network
+@pytest.mark.parametrize(
+    "kind,purpose,long_form,limit",
+    [
+        ("planning", "initial", False, 1500),
+        ("planning", "repair", True, 1500),
+        ("work", "tool", False, 1500),
+        ("work", "retry", True, 4500),
+        ("revision", "repair", False, 1000),
+        ("revision", "initial", True, 2000),
+        ("synthesis", "initial", False, 3000),
+        ("synthesis", "continue", True, 6000),
+    ],
+)
+def test_reply_limit_is_per_call_and_part_of_the_signed_prompt(
+    kind, purpose, long_form, limit
+):
+    sent = []
+
+    def handle(request):
+        sent.append(json.loads(request.content))
+        return completion("OK")
+
+    provider = GenericProvider(httpx.MockTransport(handle))
+    turn = {**TURN, "system": "Stage heading.\nOriginal rules.\nFinal marker."}
+    _, receipt = provider.send(
+        **turn, kind=kind, purpose=purpose, long_form=long_form, complexity=5
+    )
+    payload = sent[0]
+    assert payload["max_tokens"] == receipt["max_output_tokens"] > limit
+    system, history, question = payload["messages"]
+    prompt = system["content"]
+    assert system["role"] == "system" and prompt.startswith("Stage heading.\n")
+    assert prompt.count("Reply limit:") == 1
+    assert f"at most {limit} visible tokens" in prompt
+    assert prompt.endswith("\nOriginal rules.\nFinal marker.")
+    assert receipt["role_prompt_sha256"] == hashlib.sha256(prompt.encode()).hexdigest()
+    assert "Reply limit:" not in history["content"]
+    assert question["content"] == turn["question"]
+
+
+@no_network
+def test_context_limit_reduces_generation_or_fails_before_sending():
+    sent = []
+
+    def handle(request):
+        sent.append(json.loads(request.content))
+        return completion("OK")
+
+    settings = GenericConfig(
+        **{**CONFIG, "max_context_tokens": 2048, "max_output_tokens": 8192}
+    )
+    provider = GenericProvider(httpx.MockTransport(handle), config=settings)
+    _, receipt = provider.send(**TURN, kind="synthesis")
+    assert 0 < receipt["max_output_tokens"] == sent[0]["max_tokens"] < 2048
+    prompt = sent[0]["messages"][0]["content"]
+    assert f"at most {sent[0]['max_tokens']} visible tokens" in prompt
+    assert receipt["role_prompt_sha256"] == hashlib.sha256(prompt.encode()).hexdigest()
+    assert sent[0]["messages"][-1]["content"] == TURN["question"]
+    too_big = {**TURN, "previous": [{**PRIOR, "text": "x" * 2000}]}
+    text, receipt = provider.send(**too_big)
+    assert len(sent) == 1 and text is None
+    assert receipt["error_type"] == "context_too_large"
+    assert receipt["request_attempts"] == 0
+
+
+@no_network
+def test_generic_request_limit_preserves_large_history_without_slicing():
+    sent = []
+    history = [{**PRIOR, "text": "x" * 70000}]
+
+    def handle(request):
+        sent.append(json.loads(request.content)["messages"][1]["content"])
+        return completion("OK")
+
+    provider = GenericProvider(
+        httpx.MockTransport(handle), config=GenericConfig(**CONFIG)
+    )
+    _, receipt = provider.send(**{**TURN, "previous": history})
+    assert receipt["error_type"] is None
+    assert json.loads(sent[0].split("\n", 1)[1])["authorized_group_history"] == history
+
+
+@no_network
+@pytest.mark.parametrize(
+    "fragment, error",
+    [
+        ("A complete section and a par", "truncated_reply"),
+        ("Echo " + SECRET, "reply_contains_credential"),
+        ("Echo " + SECRET.replace("s", r"\u0073"), "reply_contains_credential"),
+        ("", "empty_reply"),
+        (None, "empty_reply"),
+        ("broken\ud800", "invalid_provider_response"),
+    ],
+)
+def test_only_safe_length_fragments_are_available_for_continuation(fragment, error):
+    sent = []
+
+    def handle(request):
+        sent.append(request.url)
+        data = {
+            "choices": [{"finish_reason": "length", "message": {"content": fragment}}],
+            "usage": {"completion_tokens": 222, "prompt_tokens": 20},
+        }
+        return httpx.Response(200, content=json.dumps(data).encode())
+
+    provider = GenericProvider(
+        httpx.MockTransport(handle), config=GenericConfig(**CONFIG)
+    )
+    candidate, receipt = provider.send(**TURN)
+    assert len(sent) == receipt["request_attempts"] == 1
+    assert receipt["error_type"] == error
+    assert receipt["outcome"] == "http_response"
+    assert receipt["reply_chars"] == 0 and receipt["finish_reason"] == "length"
+    assert receipt["usage"]["completion_tokens"] == 222
+    assert SECRET not in json.dumps(receipt)
+    if error == "truncated_reply":
+        assert candidate == fragment and receipt["partial_chars"] == len(fragment)
+    else:
+        assert candidate is None and receipt["partial_chars"] == 0
+
+
+@no_network
+@pytest.mark.parametrize(
+    "error, outcome",
+    [
+        (httpx.ReadTimeout, "send_unknown"),
+        (httpx.WriteError, "send_unknown"),
+        (httpx.ConnectTimeout, "connect_not_sent"),
+        (httpx.ConnectError, "connect_not_sent"),
+    ],
+)
+def test_transport_errors_never_replay_or_expose_exception_data(error, outcome):
+    sent = []
+
+    def handle(request):
+        sent.append(request.url)
+        raise error(SECRET)
+
+    provider = GenericProvider(
+        httpx.MockTransport(handle), config=GenericConfig(**CONFIG)
+    )
+    text, receipt = provider.send(**TURN, purpose="continue")
+    assert text is None and receipt["outcome"] == outcome
+    assert len(sent) == receipt["request_attempts"] == 1
+    assert SECRET not in json.dumps(receipt)
+
+
 @no_network
 def test_parallel_calls_keep_exact_history_and_settings(monkeypatch):
     monkeypatch.setattr(
@@ -69,7 +456,8 @@ def test_parallel_calls_keep_exact_history_and_settings(monkeypatch):
         assert json.loads(context["content"].split("\n", 1)[1]) == {
             "authorized_group_history": TURN["previous"]
         }
-        return completion("Answer from " + prompt["content"])
+        assert "at most 222 visible tokens" in prompt["content"]
+        return completion("Answer from " + prompt["content"].splitlines()[0])
 
     provider = GenericProvider(
         httpx.MockTransport(handle), config=ProviderConfig(**CONFIG)
@@ -293,6 +681,63 @@ def test_provider_http_rejects_cross_site_and_invalid_writes(tmp_path):
             assert SECRET not in result.text and OTHER["api_key"] not in result.text
             assert client.get(SETTINGS).json() == saved
         assert not calls and not list(tmp_path.iterdir())
+
+
+def test_deepseek_preview_keeps_reasoning_when_same_gateway_is_reconfigured(tmp_path):
+    enabled = {"thinking": {"type": "enabled"}, "reasoning_effort": "high"}
+    disabled = {"thinking": {"type": "disabled"}}
+    plan = {
+        "intent": "Write a title.",
+        "deliverable": "Text",
+        "acceptance": ["One title."],
+        "roles": [{"id": "writer", "name": "Writer", "responsibility": "Write."}],
+        "steps": [{"id": "draft", "role": "writer", "task": "Draft a title."}],
+    }
+    responses = [
+        json.dumps(plan),
+        '{"text":"Spring"}',
+        "@@FILE title.txt\nSpring\n@@END",
+    ]
+    sent = []
+
+    def handle(request):
+        sent.append(_reasoning(json.loads(request.content)))
+        return completion(responses[(len(sent) - 1) % len(responses)])
+
+    def wait(route, status):
+        deadline = monotonic() + 6
+        while monotonic() < deadline:
+            state = client.get(route).json()
+            assert state["status"] not in {"failed", "blocked"}, state["issue"]
+            if state["status"] == status:
+                return _reasoning(state["provider"])
+            sleep(0.01)
+        pytest.fail(f"Run did not reach {status}")
+
+    with loopback(tmp_path, handle) as (client, origin):
+        headers = {**origin, **CSRF}
+        saved = client.post(SETTINGS, headers=headers, json={**CONFIG, **enabled})
+        assert saved.status_code == 200 and _reasoning(saved.json()) == enabled
+        rejected = client.post(
+            SETTINGS, headers=headers, json={**CONFIG, **enabled, **disabled}
+        )
+        assert rejected.status_code == 400 and SECRET not in rejected.text
+        assert client.get(SETTINGS).json() == saved.json() and not sent
+        first = {"run_id": uuid4().hex, "question": "First title", "preview": True}
+        route = "/api/runs/" + first["run_id"]
+        assert client.post("/api/runs", headers=origin, json=first).status_code == 202
+        assert wait(route, "awaiting_confirmation") == enabled
+        updated = client.post(SETTINGS, headers=headers, json={**CONFIG, **disabled})
+        assert updated.status_code == 200 and _reasoning(updated.json()) == disabled
+        assert sent == [enabled]
+        assert (
+            client.post(route + "/confirm", headers=origin, json={}).status_code == 202
+        )
+        assert wait(route, "succeeded") == enabled
+        second = {"run_id": uuid4().hex, "question": "Next title"}
+        assert client.post("/api/runs", headers=origin, json=second).status_code == 202
+        assert wait("/api/runs/" + second["run_id"], "succeeded") == disabled
+    assert sent == [enabled] * 3 + [disabled] * 3
 
 
 @pytest.mark.parametrize("gateway", [HKCHAT_BASE_URL, COURSE_BASE_URL])

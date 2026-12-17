@@ -313,7 +313,8 @@ def test_transport_block_retains_completed_stages_without_retry(
     ],
 )
 def test_malformed_synthesis_artifact_is_not_a_success(tmp_path, bad):
-    replies = iter((json.dumps(SINGLE), json.dumps(WORK["signs"]), bad))
+    # All three attempts violate the envelope. No attempt may write a file.
+    replies = iter((json.dumps(SINGLE), json.dumps(WORK["signs"]), bad, bad, bad))
     runs = LiveGenericRuns(
         tmp_path, transport=httpx.MockTransport(lambda _: completion(next(replies)))
     )
@@ -321,6 +322,8 @@ def test_malformed_synthesis_artifact_is_not_a_success(tmp_path, bad):
     runs.submit(run_id, QUESTION)
     state = terminal(runs, run_id)
     assert state["status"] == "failed" and state["issue"]["code"] == "invalid_artifact"
+    assert len(state["stages"][-1]["receipts"]) == 3
+    assert not (tmp_path / run_id / "artifact").exists()
     assert (
         state["stages"][-1]["status"] == "failed"
         and state["stages"][-1]["reply"]["text"] == bad
@@ -469,6 +472,105 @@ def test_all_examples_use_the_same_dynamic_runner(tmp_path, server_for):
     assert counts == {"software": 3, "newsroom": 2, "fund": 5}
 
 
+def test_hybrid_extensions_require_review_and_bind_the_limits(tmp_path, server_for):
+    mock = TactileLibraryMock()
+    runs = LiveGenericRuns(tmp_path, transport=httpx.MockTransport(mock))
+    server = server_for(runs)
+    guidance = "Retain the original terminology."
+    doc = {"version": 1, "roles": PLAN["roles"][:1], "guidance": guidance}
+    body = {
+        "run_id": uuid4().hex,
+        "question": QUESTION,
+        "skill": {"format": "json", "content": json.dumps(doc)},
+        "hybrid": True,
+        "max_roles": 2,
+        "max_steps": 3,
+    }
+    route = f"/api/runs/{body['run_id']}"
+    assert request(server, "POST", "/api/runs", body)[0] == 202
+    state = wait_for(
+        lambda: runs.status(body["run_id"]),
+        lambda s: s["status"] == "awaiting_confirmation",
+    )
+    assert state["source"] == "hybrid" and len(mock.payloads) == 1
+    assert state["plan"]["roles"][0] == doc["roles"][0]
+    assert len(state["plan"]["roles"]) == 2
+    assert "1-2 roles and 1-3 steps" in mock.payloads[0]["messages"][0]["content"]
+    assert request(server, "POST", "/api/runs", body)[0] == 200
+    for delta in (
+        {"hybrid": False},
+        {"max_roles": 3},
+        {"max_steps": 4},
+        {"output_extension": "html"},
+    ):
+        assert request(server, "POST", "/api/runs", {**body, **delta})[0] == 409
+    assert len(mock.payloads) == 1
+    assert request(server, "POST", route + "/confirm", {})[0] == 202
+    assert terminal(runs, body["run_id"])["status"] == "succeeded"
+    assert all(guidance in req["messages"][0]["content"] for req in mock.payloads)
+
+
+def test_requested_format_applies_through_synthesis_and_download(tmp_path, server_for):
+    calls = []
+
+    def provider(req):
+        prompt = json.loads(req.content)["messages"][0]["content"]
+        step = assignment(prompt)
+        calls.append(step)
+        if step == "planning":
+            assert '"extension":"html"' in prompt
+            return completion(json.dumps(SINGLE))
+        if step == "synthesis":
+            assert "@@FILE answer.html" in prompt
+            if calls.count(step) == 1:
+                return completion("@@FILE answer.md\nSource listing.\n@@END")
+            return completion(
+                "@@FILE answer.html\n<html><body>Map</body></html>\n@@END"
+            )
+        return completion(json.dumps({"text": "Produce an indoor map."}))
+
+    runs = LiveGenericRuns(tmp_path, transport=httpx.MockTransport(provider))
+    server = server_for(runs)
+    body = {"run_id": uuid4().hex, "question": QUESTION, "output_extension": "html"}
+    assert request(server, "POST", "/api/runs", body)[0] == 202
+    state = terminal(runs, body["run_id"])
+    assert state["status"] == "succeeded"
+    assert state["planning_options"]["output_extension"] == "html"
+    assert state["plan"]["output"]["extension"] == "html"
+    assert calls == ["planning", SINGLE["steps"][0]["id"], "synthesis", "synthesis"]
+    assert runs.download(body["run_id"]) == (
+        "answer.html",
+        b"<html><body>Map</body></html>",
+    )
+    assert request(server, "POST", "/api/runs", body)[0] == 200
+    other = {**body, "output_extension": "md"}
+    assert request(server, "POST", "/api/runs", other)[0] == 409
+    assert len(calls) == 4
+
+
+def test_invalid_planning_options_never_create_a_run(tmp_path):
+    mock = TactileLibraryMock()
+    runs = LiveGenericRuns(tmp_path, transport=httpx.MockTransport(mock))
+    skill = {
+        "format": "json",
+        "content": json.dumps({"version": 1, "roles": PLAN["roles"]}),
+    }
+    for options in (
+        {"hybrid": True},
+        {"hybrid": "false", "skill": skill},
+        {"hybrid": True, "skill": {"format": "markdown", "content": "Only prose."}},
+        {"max_roles": True},
+        {"output_extension": ".html"},
+        {"output_extension": ["html"]},
+        {"max_steps": 13},
+        {"max_steps": 1, "skill": skill},
+        {"max_roles": 1, "skill": skill},
+    ):
+        with pytest.raises(RunProblem, match="invalid_planning_options"):
+            runs.submit(uuid4().hex, QUESTION, **options)
+    assert not mock.payloads and not list(tmp_path.iterdir())
+
+
 def test_parallel_limit_and_out_of_order_dependencies(tmp_path):
     lock = Lock()
     release = Event()
@@ -579,6 +681,14 @@ def test_oversize_synthesis_preserves_all_work_without_sending_a_partial_prompt(
         return completion(json.dumps({"text": "x" * 6000}))
 
     runs = LiveGenericRuns(tmp_path, transport=httpx.MockTransport(provider))
+    runs.configure(
+        {
+            "base_url": "https://test-new-api.hkchat.app/v1",
+            "model": "test-model",
+            "api_key": "offline-only-placeholder",
+            "max_request_bytes": 65536,
+        }
+    )
     run_id = uuid4().hex
     runs.submit(run_id, QUESTION)
     state = terminal(runs, run_id)
@@ -593,19 +703,29 @@ def test_oversize_synthesis_preserves_all_work_without_sending_a_partial_prompt(
 
 
 @pytest.mark.parametrize("target", ["signs", "unknown"])
-def test_invalid_peer_target_stops_before_synthesis(tmp_path, target):
+def test_invalid_peer_target_is_quarantined_without_losing_work(tmp_path, target):
     message = {"kind": "question", "target_step": target, "text": "What is missing?"}
-    replies = iter((SINGLE, {"text": "Draft", "messages": [message]}))
+    replies = iter(
+        (
+            json.dumps(SINGLE),
+            json.dumps({"text": "Draft", "messages": [message]}),
+            "@@FILE answer.md\nUsable draft.\n@@END",
+        )
+    )
     runs = LiveGenericRuns(
         tmp_path,
-        transport=httpx.MockTransport(lambda _: completion(json.dumps(next(replies)))),
+        transport=httpx.MockTransport(lambda _: completion(next(replies))),
     )
     run_id = uuid4().hex
     runs.submit(run_id, QUESTION)
     state = terminal(runs, run_id)
-    assert state["issue"]["code"] == "invalid_work"
-    assert not state["messages"] and state["answer"] is None
-    assert [s["kind"] for s in state["stages"]] == ["planning", "work"]
+    assert state["status"] == "succeeded" and not state["messages"]
+    assert [s["kind"] for s in state["stages"]] == ["planning", "work", "synthesis"]
+    product = state["stages"][1]
+    assert product["reply"]["text"] == "Draft"
+    assert product["diagnostics"][0]["code"] == "message_rejected"
+    assert "target_step" in product["diagnostics"][0]["message"]
+    assert state["stages"][-1]["read_reply_ids"] == [product["reply"]["id"]]
 
 
 def test_question_and_revision_coalesce_into_one_targeted_response(tmp_path):

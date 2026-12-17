@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import sys
+from collections import Counter
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from threading import Thread
@@ -144,13 +145,84 @@ def completion(text: str) -> httpx.Response:
     )
 
 
+class ControlsMock(TactileLibraryMock):
+    """Exercise additional browser controls on the same loopback-only transport."""
+
+    def __init__(self) -> None:
+        super().__init__(delay=0.25)
+        self.attempts: Counter[tuple[str, str]] = Counter()
+
+    def __call__(self, request: httpx.Request) -> httpx.Response:
+        messages = json.loads(request.content)["messages"]
+        question = messages[-1]["content"]
+        if not question.startswith("Offline controls: "):
+            return super().__call__(request)
+        case = question.removeprefix("Offline controls: ")
+        system = messages[0]["content"]
+        if system.startswith("Review the latest"):
+            return completion(
+                json.dumps(
+                    {
+                        "criteria": [
+                            {"index": i, "status": "met", "reason": criterion}
+                            for i, criterion in enumerate(PLAN["acceptance"])
+                        ],
+                        "conflicts": [],
+                        "additional_steps": [],
+                    }
+                )
+            )
+        step = assignment(system)
+        self.attempts[case, step] += 1
+        attempt = self.attempts[case, step]
+        if step == "planning":
+            if case == "automatic":
+                return completion(json.dumps({**PLAN, "output": {"extension": "html"}}))
+            if case == "partial":
+                steps = [*PLAN["steps"][:2], {**PLAN["steps"][2], "optional": True}]
+                return completion(json.dumps({**PLAN, "steps": steps}))
+            return completion(json.dumps(PLAN))
+        if step == "synthesis":
+            return completion(FINAL)
+        if step == "signs" and attempt == 1:
+            if case == "unknown":
+                raise httpx.ReadTimeout("No response", request=request)
+            if case == "resume":
+                raise httpx.ConnectError("Not sent", request=request)
+        if step == "signs" and case == "automatic" and attempt == 1:
+            return completion(
+                json.dumps(
+                    {
+                        "tool_calls": [
+                            {
+                                "name": "data.analyze",
+                                "arguments": {"values": [1, 2, 3]},
+                            },
+                            {
+                                "name": "file.write",
+                                "arguments": {
+                                    "filename": "signs.txt",
+                                    "content": WORK["signs"]["text"],
+                                },
+                            },
+                        ]
+                    }
+                )
+            )
+        if step == "check":
+            if case == "partial" and attempt == 1:
+                raise httpx.ConnectError("Optional step unavailable", request=request)
+            return completion(json.dumps({"text": "The route includes tactile signs."}))
+        return completion(json.dumps(WORK[step]))
+
+
 if __name__ == "__main__":
     state_root = ROOT / ".macp"
     state_root.mkdir(exist_ok=True)
     with TemporaryDirectory(
         prefix="live-generic-browser-", dir=state_root
     ) as temporary:
-        browser_mock = TactileLibraryMock(delay=0.25)
+        browser_mock = ControlsMock()
         runs = LiveGenericRuns(
             Path(temporary), transport=httpx.MockTransport(browser_mock)
         )

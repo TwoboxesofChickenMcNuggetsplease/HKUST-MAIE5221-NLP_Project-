@@ -2,64 +2,53 @@
 
 from __future__ import annotations
 
-import hashlib
 import json
 import re
 import threading
-from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
-from datetime import UTC, datetime
 from pathlib import Path
 from uuid import uuid4
 
 import httpx
 
-from macp.workspace.live_generic_hkgai import MAX_QUESTION_BYTES, GenericProvider
+from macp.workspace.live_execution import Execution
+from macp.workspace.live_generic_hkgai import (
+    MAX_QUESTION_BYTES,
+    GenericConfig,
+    GenericProvider,
+)
 from macp.workspace.live_plan import (
-    Plan,
+    MAX_ROLES,
+    MAX_STEPS,
+    OutputExtension,
     Skill,
-    parse_plan,
     parse_skill,
     planning_prompt,
+    validate_planning_options,
 )
-from macp.workspace.live_team import MAX_PARALLEL, Team, stage
-from macp.workspace.midtest_provider import ProviderConfig, ProviderOriginDenied
+from macp.workspace.live_quality import check_claims, check_saved_writes, stage_evidence
+from macp.workspace.live_records import (
+    _BLOCKED,
+    _DEVICE,
+    _FILENAME,
+    _ISSUES,
+    _UNCERTAIN,
+    _digest,
+    _event,
+    _json,
+    _now,
+    _owned,
+    _TurnError,
+    _write_new,
+    reserved_calls,
+)
+from macp.workspace.live_session import SessionStore
+from macp.workspace.live_team import stage
+from macp.workspace.live_tools import validate_tool_grants, workbench_tools
+from macp.workspace.midtest_provider import ProviderOriginDenied
 
 RUN_ID = re.compile(r"[a-f0-9]{32}")
 _ACTIVE = {"queued", "planning", "running"}
-_FILENAME = r"[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}\.(?:md|txt|html|json|csv|tsv|svg)"
-_FILE_HEADER = re.compile(r"@@FILE (" + _FILENAME + r")")
-_DEVICE = re.compile(r"(?:con|prn|aux|nul|com[1-9]|lpt[1-9])", re.IGNORECASE)
-_ISSUES = {
-    "missing_hkgai_api_key": "No model credential found. Open Model settings to configure a provider.",
-    "invalid_hkgai_api_key": "Invalid HKGAI credential format. Check the server settings.",
-    "provider_auth_error": "The provider rejected the credential. Check Model settings.",
-    "provider_connect_error": "Could not connect to the provider. This request was not sent.",
-    "provider_connect_timeout": "Connection timed out. This request was not sent.",
-    "provider_outcome_unknown": "Delivery is unknown. No automatic retry was attempted.",
-    "request_too_large": "The complete request exceeds 64 KiB. No context was dropped.",
-    "provider_rate_limited": "Provider rate limit reached. The request was not repeated.",
-    "provider_timeout": "Completion is unknown after a timeout. No resend was attempted.",
-    "provider_transport_error": "Provider response interrupted. No resend was attempted.",
-    "truncated_reply": "The response was truncated. Earlier work remains available.",
-    "credential_in_input": "A possible credential was detected. The request was not sent.",
-    "reply_contains_credential": "A possible credential was detected. The reply was discarded.",
-    "invalid_plan": "The proposed team or dependency plan is invalid.",
-    "invalid_work": "Expected a nonempty work product and valid messages to other team members.",
-    "invalid_artifact": "The final response did not contain one valid file block.",
-    "run_interrupted": "This run or preview expired after interruption. It will not be replayed.",
-    "local_storage_error": "Could not save this run. No file will be made available.",
-    "harness_error": "The workbench stopped after an internal error. No automatic retry.",
-}
-_BLOCKED = {
-    "missing_hkgai_api_key",
-    "invalid_hkgai_api_key",
-    "provider_auth_error",
-    "provider_connect_error",
-    "provider_connect_timeout",
-    "provider_timeout",
-    "provider_transport_error",
-    "provider_outcome_unknown",
-}
+_RECOVERABLE = {"blocked", "failed", "partial_success"}
 
 
 class RunProblem(Exception):
@@ -70,39 +59,6 @@ class RunProblem(Exception):
         self.status = status
         self.code = code
         self.message = message
-
-
-class _TurnError(Exception):
-    """An admitted step failed. Only sanitized codes and parser hints cross the API."""
-
-    def __init__(self, item: dict, code: str, detail: str = "") -> None:
-        super().__init__(code)
-        self.item = item
-        self.code = code
-        self.detail = detail
-
-
-def _now() -> str:
-    return datetime.now(UTC).isoformat(timespec="milliseconds")
-
-
-def _digest(data: bytes) -> str:
-    return hashlib.sha256(data).hexdigest()
-
-
-def _json(data: dict) -> bytes:
-    return (json.dumps(data, ensure_ascii=False, indent=2) + "\n").encode("utf-8")
-
-
-def _write_new(path: Path, data: bytes) -> None:
-    with path.open("xb") as stream:
-        stream.write(data)
-
-
-def _event(folder: Path, event: str, **fields) -> None:
-    entry = {"time": _now(), "event": event, "run_id": folder.name, **fields}
-    with (folder / "events.jsonl").open("ab") as log:
-        log.write((json.dumps(entry, ensure_ascii=False) + "\n").encode("utf-8"))
 
 
 def _question_bytes(question: object) -> bytes:
@@ -123,21 +79,164 @@ def _question_bytes(question: object) -> bytes:
     )
 
 
-def _artifact(text: str) -> tuple[str, bytes]:
-    header, first_break, rest = text.partition("\n")
-    match = _FILE_HEADER.fullmatch(header.removesuffix("\r"))
-    content, last_break, marker = rest.rstrip("\r\n").rpartition("\n")
-    if (
-        not first_break
-        or not match
-        or not last_break
-        or marker != "@@END"
-        or not content.strip()
-        or _DEVICE.fullmatch(match[1].split(".")[0])
-        or re.search(r"(?m)^@@(?:FILE(?:\s|$)|END\s*$)", content)
+def _consent(state: dict) -> bytes:
+    """Bind a confirmed tool grant to the approved run, team and destinations."""
+    return _json(
+        {
+            "run_id": state["run_id"],
+            "question_sha256": state["question_sha256"],
+            "base_url": state["provider"]["base_url"],
+            "roles": state["plan"]["roles"],
+            "tool_grants": state.get("tool_grants"),
+            "web_sources": state.get("web_sources"),
+        }
+    )
+
+
+def _check_checkpoint(state: dict) -> list[tuple[dict, str]]:
+    """Validate the saved products before resuming a checkpoint."""
+    try:
+        check_saved_writes(state)
+    except (KeyError, TypeError, ValueError, RecursionError):
+        raise RunProblem(
+            409, "invalid_checkpoint", "A saved run file does not match its receipt."
+        ) from None
+    stages = state["stages"]
+    succeeded = {s["id"]: s for s in stages if s["status"] == "succeeded"}
+    repairs = []
+    for item in succeeded.values():
+        reply = item.get("reply")
+        if (
+            not reply
+            or _digest(reply["text"].encode())
+            != reply.get("sha256", _digest(reply["text"].encode()))
+            or any(dep not in succeeded for dep in item["depends_on"])
+            or item["read_reply_ids"]
+            != [succeeded[k]["reply"]["id"] for k in item["depends_on"]]
+        ):
+            raise RunProblem(
+                409,
+                "invalid_checkpoint",
+                "A saved output or dependency failed its integrity check.",
+            )
+        if item["kind"] not in {"work", "revision"}:
+            continue
+        try:
+            check_claims(reply["text"], stage_evidence(state, item))
+        except ValueError as exc:
+            # Older hosts admitted claims that current evidence rules reject.
+            # Only reopen an isolated, observed response before revision rounds.
+            affected = [item, *(s for s in stages if item["id"] in s["depends_on"])]
+            if (
+                item.get("repairs", 0) >= 2
+                or any(s["kind"] not in {"work", "planning"} for s in stages)
+                or any(s["status"] == "succeeded" for s in affected[1:])
+                or any(
+                    s.get("checkpoint")
+                    or s.get("generation_id")
+                    or s.get("tool_rounds")
+                    or s.get("error") in _UNCERTAIN
+                    or (s.get("receipt") or {}).get("outcome") == "send_unknown"
+                    or stage_evidence(state, s)
+                    for s in affected
+                )
+            ):
+                raise RunProblem(
+                    409,
+                    "invalid_checkpoint",
+                    "A saved claim lacks evidence and cannot be safely replayed. "
+                    "Inspect the prior outputs and start a new task.",
+                ) from None
+            repairs.append((item, str(exc)))
+    return repairs
+
+
+def _reopen_product(folder: Path, state: dict, item: dict, detail: str) -> None:
+    """Preserve history while excluding superseded work from future handoffs."""
+    prior = item["reply"]
+    item.setdefault("prior_replies", []).append(prior)
+    item["reply"] = None
+    item.pop("private_note", None)
+    for message in state["messages"].copy():
+        if message["reply_id"] == prior["id"]:
+            state.setdefault("prior_messages", []).append(message)
+            state["messages"].remove(message)
+    note = {"code": "unsupported_claim", "message": detail}
+    item.setdefault("diagnostics", []).append(note)
+    _event(folder, "diagnostic", step_id=item["id"], **note)
+    Execution.prepare_repair(item, _json({"text": prior["text"]}).decode(), detail)
+
+
+def _recover(state: dict, action: str, step_id: str | None, acknowledge: bool) -> None:
+    failed = {
+        s["id"]: s for s in state["stages"] if s["status"] in {"failed", "blocked"}
+    }
+    if action == "retry" and (not isinstance(step_id, str) or step_id not in failed):
+        raise RunProblem(409, "not_failed", "Retry a failed step only.")
+    selected = [failed[step_id]] if action == "retry" else list(failed.values())
+    if (action != "retry" or not acknowledge) and any(
+        s.get("error", (state["issue"] or {}).get("code")) in _UNCERTAIN
+        or (s.get("receipt") or {}).get("outcome") == "send_unknown"
+        for s in selected
     ):
-        raise ValueError("Invalid candidate file block.")
-    return match[1], content.removesuffix("\r").encode("utf-8")
+        raise RunProblem(
+            409,
+            "unknown_delivery",
+            "Check possible duplicate charges and acknowledge this specific step before retrying.",
+        )
+    if any(item["kind"] in {"work", "revision"} for item in selected):
+        # The review and final answer consume the latest *available* version
+        # of every step, including any previously missing optional work.
+        for item in state["stages"]:
+            if item["kind"] in {"review", "synthesis"} and not item.get("replanned"):
+                if item["id"] in failed and item not in selected:
+                    raise RunProblem(
+                        409,
+                        "downstream_blocked",
+                        "Resolve the failed review or synthesis before changing its inputs.",
+                    )
+                if item["status"] == "succeeded":
+                    selected.append(item)
+                item.pop("checkpoint", None)
+                item.pop("generation_id", None)
+        state.get("quality", {}).pop("review", None)
+        state.get("quality", {}).pop("artifact", None)
+    for item in selected:
+        # A user retry of a known empty length stop is not a schema retry.
+        # Never carry this one-shot budget into a later Resume or downstream work.
+        if item.get("purpose") == "length_retry":
+            item.pop("purpose")
+        last = item.get("receipt") or {}
+        if (
+            action == "retry"
+            and "thinking" in state["provider"]
+            and item["id"] == step_id
+            and item.get("error") in {"output_limit_no_text", "empty_reply"}
+            and last.get("outcome") == "http_response"
+            and last.get("http_status") == 200
+            and last.get("error_type") == "empty_reply"
+            and last.get("finish_reason") == "length"
+            and not item.get("checkpoint")
+        ):
+            item["purpose"] = "length_retry"
+        item["status"] = "pending"
+        item.pop("error", None)
+        item.pop("correction", None)
+        item["repairs"] = 0
+        if item["reply"]:
+            item.setdefault("prior_replies", []).append(item.pop("reply"))
+            item["reply"] = None
+    for item in state["stages"]:
+        if item["status"] == "skipped":
+            item["status"] = "pending"
+    if state["artifact"]:
+        # A degraded delivery is immutable; a new synthesis must consume the
+        # recovered version, not reuse the earlier fallback.
+        state.setdefault("prior_deliveries", []).append(state["artifact"])
+    if not selected and not any(s["status"] == "pending" for s in state["stages"]):
+        raise RunProblem(
+            409, "not_failed", "There is no failed or unfinished step to resume."
+        )
 
 
 class LiveGenericRuns:
@@ -154,6 +253,7 @@ class LiveGenericRuns:
         self._revision = uuid4().hex
         self._lock = threading.RLock()
         self._active_id: str | None = None
+        self._cancel = threading.Event()
         # Paused plans keep their original client in memory, never credentials on disk.
         self._pending: dict[str, tuple[GenericProvider, str]] = {}
         self._unsaved_failures: dict[str, dict] = {}
@@ -165,7 +265,7 @@ class LiveGenericRuns:
     def configure(self, body: dict) -> dict:
         try:
             client = GenericProvider(
-                self._transport, config=ProviderConfig.model_validate(body)
+                self._transport, config=GenericConfig.model_validate(body)
             )
         except ProviderOriginDenied:
             raise RunProblem(
@@ -177,7 +277,7 @@ class LiveGenericRuns:
             raise RunProblem(
                 400,
                 "invalid_configuration",
-                "Check the endpoint, model, key and token limit.",
+                "Check the gateway, model, key, thinking settings and limits.",
             ) from None
         with self._lock:
             self._client = client
@@ -198,7 +298,7 @@ class LiveGenericRuns:
 
     def _save(self, folder: Path, state: dict) -> None:
         with self._lock:
-            transient = folder / "run.pending"
+            transient = _owned(folder / "run.pending")
             transient.write_bytes(_json(state))
             transient.replace(folder / "run.json")
             if state["status"] not in _ACTIVE and self._active_id == folder.name:
@@ -206,7 +306,12 @@ class LiveGenericRuns:
 
     def _read(self, folder: Path) -> dict:
         try:
-            return json.loads((folder / "run.json").read_bytes())
+            path = _owned(folder / "run.json")
+            if path.resolve() == path:
+                state = json.loads(path.read_bytes())
+                if isinstance(state, dict) and state.get("run_id") == folder.name:
+                    return state
+            raise ValueError("Unsafe run record.")
         except (OSError, ValueError):
             raise RunProblem(
                 409,
@@ -220,6 +325,21 @@ class LiveGenericRuns:
                 409, "workbench_busy", "Wait for the active run to finish."
             )
 
+    @staticmethod
+    def _check_budget(folder: Path, state: dict) -> None:
+        try:
+            used = reserved_calls(folder, state)
+        except OSError:
+            raise RunProblem(
+                409, "invalid_checkpoint", "Cannot verify the saved call budget."
+            ) from None
+        if used >= state.get("limits", {}).get("max_calls", 72):
+            raise RunProblem(
+                409,
+                "request_budget_exhausted",
+                "No calls remain. Inspect the existing work or start a new task with a larger budget.",
+            )
+
     def submit(
         self,
         run_id: str,
@@ -228,15 +348,70 @@ class LiveGenericRuns:
         skill: dict | None = None,
         preview: bool = False,
         provider_revision: str | None = None,
+        hybrid: bool = False,
+        max_roles: int = MAX_ROLES,
+        max_steps: int = MAX_STEPS,
+        output_extension: OutputExtension | None = None,
+        session_id: str | None = None,
+        artifact_version: int | None = None,
+        max_calls: int = 72,
+        max_rounds: int = 2,
+        quality_review: bool = False,
     ) -> tuple[bool, dict]:
         original = _question_bytes(question)
         folder = self._folder(run_id)
         if type(preview) is not bool:
             raise RunProblem(400, "invalid_preview", "Preview must be a boolean.")
+        if (
+            type(max_calls) is not int
+            or not 1 <= max_calls <= 128
+            or type(max_rounds) is not int
+            or not 0 <= max_rounds <= 3
+            or type(quality_review) is not bool
+        ):
+            raise RunProblem(
+                400,
+                "invalid_limits",
+                "Use 1-128 calls, 0-3 rounds and a boolean review flag.",
+            )
+        limits = {
+            "max_calls": max_calls,
+            "max_rounds": max_rounds,
+            "quality_review": quality_review,
+        }
+        if (
+            session_id is not None
+            and (
+                not isinstance(session_id, str)
+                or not RUN_ID.fullmatch(session_id)
+                or skill is not None
+                or hybrid
+                or session_id == run_id
+            )
+        ) or (
+            artifact_version is not None
+            and (
+                not session_id
+                or type(artifact_version) is not int
+                or artifact_version < 1
+            )
+        ):
+            raise RunProblem(
+                400,
+                "invalid_session",
+                "Continue an existing session without redefining its team.",
+            )
         try:
             parsed = parse_skill(skill)
         except ValueError as exc:
             raise RunProblem(400, "invalid_skill", str(exc)) from None
+        options = {"hybrid": hybrid, "max_roles": max_roles, "max_steps": max_steps}
+        if output_extension is not None:
+            options["output_extension"] = output_extension
+        try:
+            validate_planning_options(parsed, **options)
+        except ValueError as exc:
+            raise RunProblem(400, "invalid_planning_options", str(exc)) from None
         with self._lock:
             if folder.exists():
                 saved = self._status(folder)
@@ -244,6 +419,22 @@ class LiveGenericRuns:
                     saved.get("question_sha256") != _digest(original)
                     or saved.get("skill") != skill
                     or saved.get("preview", False) != preview
+                    or saved.get("session_id", run_id) != (session_id or run_id)
+                    or saved.get("artifact_version") != artifact_version
+                    or saved.get(
+                        "limits",
+                        {"max_calls": 72, "max_rounds": 2, "quality_review": False},
+                    )
+                    != limits
+                    or saved.get(
+                        "planning_options",
+                        {
+                            "hybrid": False,
+                            "max_roles": MAX_ROLES,
+                            "max_steps": MAX_STEPS,
+                        },
+                    )
+                    != options
                 ):
                     raise RunProblem(
                         409, "run_id_conflict", "This ID already has different inputs."
@@ -257,6 +448,26 @@ class LiveGenericRuns:
                     "Model settings changed. Review the current provider before submitting again.",
                 )
             client = self._client
+            context = {}
+            if session_id:
+                try:
+                    context = SessionStore(
+                        self.root, contains_credential=client.contains_credential
+                    ).continue_from(session_id, artifact_version)
+                    parsed = Skill.model_validate(context["team"])
+                    validate_planning_options(parsed, **options)
+                except ValueError:
+                    raise RunProblem(
+                        409,
+                        "invalid_session",
+                        "Check the saved team, session status, limits and selected version.",
+                    ) from None
+                if context["base_url"] != client.public_config()["base_url"]:
+                    raise RunProblem(
+                        409,
+                        "provider_changed",
+                        "Use the original session gateway to protect its context.",
+                    )
             if client.contains_credential(question):
                 raise RunProblem(
                     400,
@@ -265,7 +476,7 @@ class LiveGenericRuns:
                 )
             if skill and (
                 client.contains_credential(skill["content"])
-                or client.contains_credential(planning_prompt(parsed))
+                or client.contains_credential(planning_prompt(parsed, **options))
             ):
                 raise RunProblem(
                     400,
@@ -275,15 +486,26 @@ class LiveGenericRuns:
             folder.mkdir(parents=True, exist_ok=False)
             _write_new(folder / "question.txt", original)
             provider = client.public_config()
-            source = (
-                "auto"
-                if parsed is None
-                else "extracted"
-                if isinstance(parsed, str)
-                else "document"
-            )
+            source = "auto"
+            if isinstance(parsed, Skill):
+                source = "hybrid" if hybrid else "document"
+            elif isinstance(parsed, str):
+                source = "extracted"
+            if session_id:
+                source = "session"
             state = {
                 "run_id": run_id,
+                "session_id": session_id or run_id,
+                "version": context.get("version", 1),
+                "artifact_version": artifact_version,
+                "identities": context.pop("identities", {}),
+                "files": context.pop("files", {}),
+                "context": context,
+                "confirmed": False,
+                "limits": limits,
+                "calls": 0,
+                "evidence": [],
+                "quality": {},
                 "mode": provider["mode"],
                 "provider": provider,
                 "status": "queued",
@@ -293,6 +515,10 @@ class LiveGenericRuns:
                 "question": question,
                 "skill": skill,
                 "source": source,
+                "supplied_role_ids": [r.id for r in parsed.roles]
+                if isinstance(parsed, Skill)
+                else [],
+                "planning_options": options,
                 "preview": preview,
                 "issue": None,
                 "artifact": None,
@@ -321,6 +547,7 @@ class LiveGenericRuns:
         skill: Skill | str | None,
     ) -> tuple[bool, dict]:
         state["status"] = "queued"
+        self._cancel = threading.Event()
         self._save(folder, state)
         self._active_id = folder.name
         try:
@@ -333,7 +560,13 @@ class LiveGenericRuns:
             self._stop(folder, state, "harness_error")
         return True, self._read(folder)
 
-    def confirm(self, run_id: str) -> tuple[bool, dict]:
+    def confirm(
+        self,
+        run_id: str,
+        *,
+        tool_grants: dict | None = None,
+        web_sources: list[str] | None = None,
+    ) -> tuple[bool, dict]:
         folder = self._folder(run_id)
         with self._lock:
             if not folder.is_dir():
@@ -346,13 +579,39 @@ class LiveGenericRuns:
                     )
                 return False, state
             self._check_idle()
-            client, fingerprint = self._pending.pop(run_id)
+            client, fingerprint = self._pending[run_id]
             if fingerprint != _digest(_json(state)):
                 self._stop(folder, state, "run_interrupted")
                 raise RunProblem(
                     409, "plan_changed", "Preview changed. Create a new plan."
                 )
-            _event(folder, "plan_confirmed")
+            self._check_budget(folder, state)
+            try:
+                if web_sources is not None and not isinstance(web_sources, list):
+                    raise ValueError("Expected an approved source list.")
+                grants = validate_tool_grants(
+                    tool_grants, [r["id"] for r in state["plan"]["roles"]]
+                )
+                workbench_tools(
+                    run_id,
+                    grants,
+                    web_sources=web_sources,
+                    deepseek_search=client.deepseek_search,
+                    contains_credential=client.contains_credential,
+                )
+            except (TypeError, ValueError):
+                raise RunProblem(
+                    400,
+                    "invalid_grants",
+                    "Check role permissions and approved public HTTPS pages.",
+                ) from None
+            self._pending.pop(run_id)
+            state.update(
+                confirmed=True, tool_grants=grants, web_sources=web_sources or []
+            )
+            if grants:
+                _write_new(folder / "consent.json", _consent(state))
+            _event(folder, "plan_confirmed", tool_grants=grants)
             return self._launch(folder, state, client, None)
 
     def _status(self, folder: Path) -> dict:
@@ -373,20 +632,211 @@ class LiveGenericRuns:
         with self._lock:
             return self._status(folder) if folder.is_dir() else None
 
+    def history(self) -> list[dict]:
+        with self._lock:
+            return SessionStore(
+                self.root, contains_credential=self._client.contains_credential
+            ).history()
+
+    def attachment(
+        self, run_id: str, kind: str, key: str = ""
+    ) -> tuple[str, bytes] | None:
+        """Export only known entries, never a path supplied by an agent or browser."""
+        with self._lock:
+            state = self.status(run_id)
+            if not state:
+                return None
+            if kind == "steps" and re.fullmatch(r"[a-zA-Z][a-zA-Z0-9_-]{0,63}", key):
+                step = next((s for s in state["stages"] if s["id"] == key), None)
+                if step and step["status"] == "succeeded" and step["reply"]:
+                    reply = step["reply"]
+                    data = reply["text"].encode()
+                    if reply.get("sha256", _digest(data)) == _digest(data):
+                        return f"step-{key}.txt", data
+            if (
+                kind == "files"
+                and re.fullmatch(
+                    r"[A-Za-z0-9][A-Za-z0-9_-]{0,63}\.[A-Za-z0-9]{1,12}", key
+                )
+                and key in state.get("files", {})
+                and not _DEVICE.fullmatch(key.partition(".")[0])
+            ):
+                return key, state["files"][key].encode()
+            if kind == "export" and not key:
+                path = _owned(self._folder(run_id) / "events.jsonl")
+                if not path.is_file():
+                    return None
+                events = [json.loads(line) for line in path.read_bytes().splitlines()]
+                return f"collaboration-{run_id}.json", _json(
+                    {"run": state, "events": events}
+                )
+        return None
+
+    def _cancelled(self, folder: Path, state: dict) -> None:
+        with self._lock:
+            for step in state["stages"]:
+                if step["status"] in {
+                    "running",
+                    "retrying",
+                    "pending",
+                    "waiting_for_user",
+                }:
+                    step["status"] = "cancelled"
+            self._pending.pop(folder.name, None)
+            state.update(
+                status="cancelled", finished_at=_now(), answer=None, artifact=None
+            )
+            _event(folder, "run_cancelled")
+            self._save(folder, state)
+
+    def control(
+        self,
+        run_id: str,
+        action: str,
+        *,
+        step_id: str | None = None,
+        acknowledge_unknown: bool = False,
+        provider_revision: str | None = None,
+    ) -> tuple[bool, dict]:
+        """Only explicit control operations can wake a durable checkpoint."""
+        folder = self._folder(run_id)
+        with self._lock:
+            state = self.status(run_id)
+            if not state:
+                raise RunProblem(404, "not_found", "No matching run.")
+            status = state["status"]
+            if action == "cancel":
+                if status in _ACTIVE:
+                    self._cancel.set()
+                    state["cancel_requested"] = True
+                    _event(folder, "cancel_requested")
+                    self._save(folder, state)
+                elif status in {"awaiting_confirmation", "waiting_for_user"}:
+                    self._cancelled(folder, state)
+                return False, state
+            if (
+                action not in {"retry", "resume"}
+                or type(acknowledge_unknown) is not bool
+            ):
+                raise RunProblem(
+                    400, "invalid_action", "Choose an available run action."
+                )
+            if status in _ACTIVE or status in {"cancelled", "succeeded"}:
+                return False, state
+            self._check_idle()
+            if status == "awaiting_confirmation" or (
+                state["plan"]
+                and not state.get("confirmed")
+                and (state["preview"] or state["source"] in {"extracted", "hybrid"})
+            ):
+                raise RunProblem(
+                    409,
+                    "review_required",
+                    "Confirm the original plan or create a fresh preview.",
+                )
+            if provider_revision is not None and provider_revision != self._revision:
+                raise RunProblem(
+                    409,
+                    "provider_changed",
+                    "Refresh the current model settings before resuming.",
+                )
+            client = self._client
+            cfg = client.public_config()
+            if any(state["provider"][k] != cfg[k] for k in ("base_url", "model")) or (
+                (cfg["mode"] == "offline") != (state["mode"] == "offline")
+            ):
+                raise RunProblem(
+                    409,
+                    "provider_changed",
+                    "Restore the original gateway and model before continuing.",
+                )
+            if not any(s["head_id"] == run_id for s in self.history()):
+                raise RunProblem(
+                    409,
+                    "stale_version",
+                    "Only the latest task in a session may resume.",
+                )
+            if _digest(state["question"].encode()) != state["question_sha256"]:
+                raise RunProblem(
+                    409, "input_changed", "Task input integrity check failed."
+                )
+            if state.get("tool_grants"):
+                try:
+                    consent = _owned(folder / "consent.json").read_bytes()
+                    if not state.get("confirmed") or consent != _consent(state):
+                        raise ValueError
+                except (OSError, ValueError, TypeError, KeyError):
+                    raise RunProblem(
+                        409,
+                        "invalid_checkpoint",
+                        "Tool consent no longer matches this checkpoint.",
+                    ) from None
+            self._check_budget(folder, state)
+            repairs = _check_checkpoint(state)
+            legacy_pause = status == "waiting_for_user" and action == "resume"
+            if status not in _RECOVERABLE and not legacy_pause:
+                raise RunProblem(409, "not_recoverable", "This run cannot resume.")
+            # Retire old pauses only on an explicit resume. Never simulate a user reply.
+            if legacy_pause:
+                for item in state["stages"]:
+                    if item["status"] == "waiting_for_user":
+                        item["status"] = "pending"
+                for question in state.get("questions", []):
+                    if question["status"] == "pending":
+                        question.update(
+                            status="skipped", answer=None, resolved_at=_now()
+                        )
+            # Older DeepSeek checkpoints predate thinking controls. The gateway
+            # and model were verified above; use the active limits for this retry.
+            state["provider"] = cfg
+            _recover(state, action, step_id, acknowledge_unknown)
+            if legacy_pause:
+                _event(folder, "legacy_pause_closed")
+            for item, detail in repairs:
+                _reopen_product(folder, state, item, detail)
+            state.update(issue=None, finished_at=None, answer=None, artifact=None)
+            state.pop("cancel_requested", None)
+            _event(
+                folder,
+                "user_action",
+                action=action,
+                step_id=step_id,
+                acknowledge_unknown=acknowledge_unknown,
+            )
+            skill = None
+            if state["plan"] is None:
+                context = state.get("context", {})
+                skill = (
+                    Skill.model_validate(context["team"])
+                    if context
+                    else parse_skill(state["skill"])
+                )
+            return self._launch(folder, state, client, skill)
+
     def download(self, run_id: str) -> tuple[str, bytes] | None:
         folder = self._folder(run_id)
         with self._lock:
             if not folder.is_dir():
                 return None
             state = self._status(folder)
-            metadata = state["artifact"] if state["status"] == "succeeded" else None
+            metadata = (
+                state["artifact"]
+                if state["status"] in {"succeeded", "partial_success"}
+                else None
+            )
             if not metadata:
                 return None
             filename = metadata["filename"]
-            if not re.fullmatch(_FILENAME, filename):
+            if not re.fullmatch(_FILENAME, filename) or _DEVICE.fullmatch(
+                filename.partition(".")[0]
+            ):
                 return None
             path = folder / "artifact" / filename
-            if path.resolve() != path or not path.is_file():
+            if (
+                path.resolve() != path
+                or not path.is_file()
+                or path.stat().st_nlink != 1
+            ):
                 return None
             data = path.read_bytes()
             return (filename, data) if _digest(data) == metadata["sha256"] else None
@@ -414,8 +864,9 @@ class LiveGenericRuns:
             },
         )
         for entry in state["stages"]:
-            if entry["status"] == "running" or entry is item:
+            if entry["status"] in {"running", "retrying"} or entry is item:
                 entry["status"] = state["status"]
+                entry["error"] = code
             elif entry["status"] == "pending":
                 entry["status"] = "skipped"
         with self._lock:
@@ -435,12 +886,15 @@ class LiveGenericRuns:
         client: GenericProvider,
         skill: Skill | str | None,
     ) -> None:
-        run = _Execution(self, folder, state, client)
         try:
+            run = Execution(self, folder, state, client, self._cancel)
             if state["plan"] is None:
                 run.plan(skill)
-                if state["preview"] or state["source"] == "extracted":
+                if state["preview"] or state["source"] in {"extracted", "hybrid"}:
                     with self._lock:
+                        if self._cancel.is_set():
+                            self._cancelled(folder, state)
+                            return
                         state["status"] = "awaiting_confirmation"
                         # Bound the number of paused clients retained by this process.
                         if len(self._pending) >= 8:
@@ -449,248 +903,14 @@ class LiveGenericRuns:
                         _event(folder, "awaiting_confirmation")
                         self._save(folder, state)
                     return
+                state["confirmed"] = True
             run.perform()
         except _TurnError as exc:
-            self._stop(folder, state, exc.code, exc.item, exc.detail)
+            if self._cancel.is_set():
+                self._cancelled(folder, state)
+            else:
+                self._stop(folder, state, exc.code, exc.item, exc.detail)
         except OSError:
             self._stop(folder, state, "local_storage_error")
         except Exception:  # noqa: BLE001 - keep provider and OS details out of public state.
             self._stop(folder, state, "harness_error")
-
-
-class _Execution:
-    """Only this coordinator writes state. Pool workers make isolated requests."""
-
-    def __init__(
-        self, owner: LiveGenericRuns, folder: Path, state: dict, client: GenericProvider
-    ):
-        self.owner = owner
-        self.folder = folder
-        self.state = state
-        self.client = client
-
-    def _save(self) -> None:
-        self.owner._save(self.folder, self.state)
-
-    def _assign(self, item: dict, inputs: list[dict]) -> list[dict[str, str]]:
-        history = []
-        for prior in inputs:
-            reply = prior["reply"]
-            history.append(
-                {
-                    "role": prior["role"],
-                    "step_id": prior["id"],
-                    "reply_id": reply["id"],
-                    "text": reply["text"],
-                }
-            )
-            if item["kind"] == "work":
-                self.state["messages"].append(
-                    {
-                        "kind": "handoff",
-                        "from": prior["role"],
-                        "to": item["role"],
-                        "step_id": prior["id"],
-                        "target_step": item["id"],
-                        "reply_id": reply["id"],
-                        "text": reply["text"],
-                    }
-                )
-        item.update(status="running", read_reply_ids=[x["reply_id"] for x in history])
-        _event(
-            self.folder,
-            "step_assigned",
-            step_id=item["id"],
-            role=item["role"],
-            kind=item["kind"],
-            read_reply_ids=item["read_reply_ids"],
-        )
-        self._save()
-        return history
-
-    def _send(
-        self, item: dict, system: str, history: list[dict[str, str]]
-    ) -> tuple[str | None, dict]:
-        try:
-            return self.client.send(
-                role=item["role"],
-                system=system,
-                question=self.state["question"],
-                previous=history,
-            )
-        except Exception:  # noqa: BLE001 - a transport exception cannot establish delivery.
-            raise _TurnError(item, "provider_outcome_unknown") from None
-
-    def _receive(self, item: dict, result: tuple[str | None, dict]) -> str:
-        raw, receipt = result
-        item["receipt"] = receipt
-        _event(self.folder, "provider_receipt", step_id=item["id"], receipt=receipt)
-        if raw is None:
-            code = receipt["error_type"] or "invalid_provider_response"
-            if receipt["http_status"] in (401, 403):
-                code = "provider_auth_error"
-            elif receipt["outcome"] == "send_unknown":
-                code = "provider_outcome_unknown"
-            raise _TurnError(item, code)
-        return raw
-
-    def _record(self, item: dict, reply_id: str, raw: str, text: str) -> None:
-        filename = f"{reply_id}.txt"
-        _write_new(self.folder / filename, raw.encode("utf-8"))
-        item["reply"] = {"id": reply_id, "text": text}
-        _event(
-            self.folder,
-            "reply_saved",
-            step_id=item["id"],
-            role=item["role"],
-            reply_id=reply_id,
-            file=filename,
-        )
-
-    def plan(self, skill: Skill | str | None) -> None:
-        item = self.state["stages"][0]
-        self.state["status"] = "planning"
-        history = self._assign(item, [])
-        raw = self._receive(item, self._send(item, planning_prompt(skill), history))
-        try:
-            plan = parse_plan(raw, skill)
-        except ValueError as exc:
-            raise _TurnError(item, "invalid_plan", str(exc)) from None
-        if self.client.contains_credential(plan.model_dump_json()):
-            raise _TurnError(item, "reply_contains_credential")
-        self._record(item, f"reply_{uuid4().hex}", raw, plan.intent)
-        item["status"] = "succeeded"
-        self.state["plan"] = plan.model_dump(mode="json")
-        self.state["stages"].extend(Team.work(plan))
-        _event(
-            self.folder,
-            "plan_admitted",
-            roles=[r.id for r in plan.roles],
-            steps=[s.id for s in plan.steps],
-        )
-
-    def _finish_work(self, team: Team, item: dict, raw: str) -> None:
-        reply_id = f"reply_{uuid4().hex}"
-        messages = []
-        if item["kind"] == "work":
-            try:
-                text, messages = team.receive(item, reply_id, raw)
-            except ValueError:
-                raise _TurnError(item, "invalid_work") from None
-            if self.client.contains_credential(text) or any(
-                self.client.contains_credential(m["text"]) for m in messages
-            ):
-                raise _TurnError(item, "reply_contains_credential")
-        else:
-            text = raw
-            # A single product can ask two questions about the same step. Route
-            # one full response per requesting product, not per message.
-            requests = {
-                m["reply_id"]: m
-                for m in self.state["messages"]
-                if m["kind"] in ("feedback", "question", "revision")
-            }
-            for source_id in item["responds_to"]:
-                request = requests[source_id]
-                messages.append(
-                    {
-                        "kind": "response",
-                        "from": item["role"],
-                        "to": request["from"],
-                        "step_id": item["id"],
-                        "target_step": request["step_id"],
-                        "reply_id": reply_id,
-                        "in_reply_to": source_id,
-                        "text": text,
-                    }
-                )
-        self._record(item, reply_id, raw, text)
-        self.state["messages"].extend(messages)
-        for message in messages:
-            _event(
-                self.folder,
-                "peer_message",
-                **{k: v for k, v in message.items() if k != "text"},
-            )
-        item["status"] = "succeeded"
-
-    def _batch(self, team: Team, pending: list[dict]) -> None:
-        index = {entry["id"]: entry for entry in self.state["stages"]}
-        active = {}
-        failure = None
-        with ThreadPoolExecutor(max_workers=MAX_PARALLEL) as pool:
-            while pending or active:
-                for item in pending.copy():
-                    if failure or len(active) == MAX_PARALLEL:
-                        break
-                    inputs = [index[key] for key in item["depends_on"]]
-                    if not all(source["status"] == "succeeded" for source in inputs):
-                        continue
-                    pending.remove(item)
-                    prompt = team.prompt(item, self.state["messages"])
-                    history = self._assign(item, inputs)
-                    active[pool.submit(self._send, item, prompt, history)] = item
-                if not active:
-                    if failure:
-                        raise failure
-                    raise RuntimeError("No ready step in an admitted plan.")
-                done, _ = wait(active, return_when=FIRST_COMPLETED)
-                for future in done:
-                    item = active.pop(future)
-                    try:
-                        raw = self._receive(item, future.result())
-                        self._finish_work(team, item, raw)
-                    except _TurnError as exc:
-                        # Stop admitting new work, but retain receipts for in-flight calls.
-                        item["status"] = "blocked" if exc.code in _BLOCKED else "failed"
-                        item["error"] = exc.code
-                        # An uncertain send must stay visible even if another worker
-                        # already returned an invalid product in the same batch.
-                        if failure is None or exc.code == "provider_outcome_unknown":
-                            failure = exc
-                    self._save()
-                if failure and not active:
-                    raise failure
-
-    def perform(self) -> None:
-        state = self.state
-        state["status"] = "running"
-        team = Team(Plan.model_validate(state["plan"]), state["question"])
-        self._batch(team, [s for s in state["stages"] if s["kind"] == "work"])
-        revisions = team.revisions(state["messages"])
-        if revisions:
-            state["stages"].extend(revisions)
-            self._batch(team, revisions.copy())
-        item = team.synthesis(revisions)
-        index = {s["id"]: s for s in state["stages"]}
-        state["stages"].append(item)
-        history = self._assign(item, [index[key] for key in item["depends_on"]])
-        raw = self._receive(
-            item, self._send(item, team.prompt(item, state["messages"]), history)
-        )
-        reply_id = f"reply_{uuid4().hex}"
-        self._record(item, reply_id, raw, raw)
-        try:
-            name, data = _artifact(raw)
-        except ValueError:
-            raise _TurnError(item, "invalid_artifact") from None
-        artifact_dir = self.folder / "artifact"
-        artifact_dir.mkdir()
-        _write_new(artifact_dir / name, data)
-        delivery = {
-            "filename": name,
-            "bytes": len(data),
-            "sha256": _digest(data),
-            "source_reply_id": reply_id,
-            "download_url": f"/api/runs/{self.folder.name}/download",
-        }
-        _event(self.folder, "candidate_exported", step_id=item["id"], **delivery)
-        item["status"] = "succeeded"
-        state.update(
-            status="succeeded",
-            answer=data.decode("utf-8"),
-            artifact=delivery,
-            finished_at=_now(),
-        )
-        _event(self.folder, "run_completed", source_reply_id=reply_id)
-        self._save()

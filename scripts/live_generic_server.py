@@ -25,8 +25,38 @@ from macp.workspace.live_plan import MAX_SKILL_BYTES, Skill, parse_skill
 HOST = "127.0.0.1"
 PORT = 8773
 _MAX_POST_BYTES = 6 * (MAX_QUESTION_BYTES + MAX_SKILL_BYTES) + 1024
-_RUN_PATH = re.compile(rf"/api/runs/({RUN_ID.pattern})(/download)?")
-_CONFIRM_PATH = re.compile(rf"/api/runs/({RUN_ID.pattern})/confirm")
+_RUN_PREFIX = rf"/api/runs/(?P<run_id>{RUN_ID.pattern})"
+_RUN_PATH = re.compile(
+    _RUN_PREFIX
+    + r"(?:/(?P<kind>download|export)"
+    + r"|/steps/(?P<step>[A-Za-z][A-Za-z0-9_-]{0,63})"
+    + r"|/files/(?P<file>[A-Za-z0-9][A-Za-z0-9_-]{0,63}\.[A-Za-z0-9]{1,12}))?"
+)
+_SUBMIT_FIELDS = {
+    "question",
+    "run_id",
+    "skill",
+    "preview",
+    "provider_revision",
+    "hybrid",
+    "max_roles",
+    "max_steps",
+    "output_extension",
+    "max_rounds",
+    "max_calls",
+    "quality_review",
+    "session_id",
+    "artifact_version",
+}
+_ACTION_FIELDS = {
+    # Required keys and permitted extras. Never forward arbitrary keyword arguments.
+    "confirm": (set(), {"tool_grants", "web_sources"}),
+    "cancel": (set(), set()),
+    "resume": (set(), {"provider_revision"}),
+    "retry": ({"step_id"}, {"provider_revision", "acknowledge_unknown"}),
+}
+_ACTION_PATH = re.compile(_RUN_PREFIX + "/(" + "|".join(_ACTION_FIELDS) + ")")
+_ATTACHMENT_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,127}\.[A-Za-z0-9]{1,12}")
 _ASSETS = {
     "/": ("workbench.html", "text/html; charset=utf-8"),
     "/app.js": ("app.js", "text/javascript; charset=utf-8"),
@@ -36,6 +66,13 @@ _CSP = (
     "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; "
     "font-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'"
 )
+
+
+def _unique_fields(pairs: list[tuple[str, object]]) -> dict:
+    fields = dict(pairs)
+    if len(fields) != len(pairs):
+        raise ValueError("Duplicate request fields.")
+    return fields
 
 
 def _examples() -> list[dict]:
@@ -137,18 +174,31 @@ class WorkbenchHandler(BaseHTTPRequestHandler):
         if self.path == "/api/provider-config":
             self._reply_json(200, self.server.runs.configuration())
             return
-        match = _RUN_PATH.fullmatch(self.path)
         try:
-            if match is not None and match[2]:
-                download = self.server.runs.download(match[1])
-                if download is not None:
+            runs = self.server.runs
+            if self.path == "/api/sessions":
+                self._reply_json(200, {"sessions": runs.history()})
+                return
+            match = _RUN_PATH.fullmatch(self.path)
+            if match is not None:
+                run_id = match["run_id"]
+                if match["kind"] == "download":
+                    download = runs.download(run_id)
+                elif match["kind"] == "export":
+                    download = runs.attachment(run_id, "export")
+                elif match["step"]:
+                    download = runs.attachment(run_id, "steps", match["step"])
+                elif match["file"]:
+                    download = runs.attachment(run_id, "files", match["file"])
+                else:
+                    result = runs.status(run_id)
+                    if result is not None:
+                        self._reply_json(200, result)
+                        return
+                    download = None
+                if download is not None and _ATTACHMENT_NAME.fullmatch(download[0]):
                     filename, data = download
                     self._send(200, "application/octet-stream", data, filename=filename)
-                    return
-            elif match is not None:
-                result = self.server.runs.status(match[1])
-                if result is not None:
-                    self._reply_json(200, result)
                     return
         except RunProblem as exc:
             self._problem(exc.status, exc.code, exc.message)
@@ -160,9 +210,7 @@ class WorkbenchHandler(BaseHTTPRequestHandler):
                 "Could not read the local run record. Nothing was resubmitted.",
             )
             return
-        self._problem(
-            404, "not_found", "No matching run or final candidate file is available."
-        )
+        self._problem(404, "not_found", "No matching run or attachment is available.")
 
     do_HEAD = do_GET
 
@@ -209,8 +257,8 @@ class WorkbenchHandler(BaseHTTPRequestHandler):
             return
         if not self._local(write=True):
             return
-        confirm = _CONFIRM_PATH.fullmatch(self.path)
-        if not confirm and self.path not in ("/api/runs", "/api/provider-config"):
+        operation = _ACTION_PATH.fullmatch(self.path)
+        if not operation and self.path not in ("/api/runs", "/api/provider-config"):
             self._problem(404, "not_found", "This route is not supported.")
             return
         if self.path == "/api/provider-config" and self.headers.get_all(
@@ -224,7 +272,7 @@ class WorkbenchHandler(BaseHTTPRequestHandler):
             self._problem(415, "json_required", "The request must be JSON.")
             return
         try:
-            body = json.loads(raw.decode("utf-8"))
+            body = json.loads(raw.decode("utf-8"), object_pairs_hook=_unique_fields)
         except (ValueError, RecursionError):
             self._problem(400, "invalid_json", "Could not read the UTF-8 JSON input.")
             return
@@ -235,15 +283,19 @@ class WorkbenchHandler(BaseHTTPRequestHandler):
             if self.path == "/api/provider-config":
                 self._reply_json(200, self.server.runs.configure(body))
                 return
-            if confirm and not body:
-                started, state = self.server.runs.confirm(confirm[1])
-            elif not confirm and {"question", "run_id"} <= body.keys() <= {
-                "question",
-                "run_id",
-                "skill",
-                "preview",
-                "provider_revision",
-            }:
+            if operation:
+                run_id, action = operation.groups()
+                required, optional = _ACTION_FIELDS[action]
+                if not required <= body.keys() <= required | optional:
+                    self._problem(
+                        400, "invalid_fields", "Invalid fields for this operation."
+                    )
+                    return
+                if action == "confirm":
+                    started, state = self.server.runs.confirm(run_id, **body)
+                else:
+                    started, state = self.server.runs.control(run_id, action, **body)
+            elif {"question", "run_id"} <= body.keys() <= _SUBMIT_FIELDS:
                 started, state = self.server.runs.submit(**body)
             else:
                 self._problem(
@@ -291,10 +343,20 @@ class LiveGenericServer(ThreadingHTTPServer):
 
 
 def main() -> int:
-    argparse.ArgumentParser(description=__doc__).parse_args()
-    runs = LiveGenericRuns(PROJECT_ROOT / ".macp" / "live-generic")
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument(
+        "--port",
+        type=int,
+        default=PORT,
+        help="Loopback port. Non-default ports use a separate local run store.",
+    )
+    port = parser.parse_args().port
+    if not 1024 <= port <= 65535 or port in (8770, 8771, 8772):
+        parser.error("Choose an unreserved port from 1024 to 65535.")
+    store = "live-generic" if port == PORT else f"live-generic-{port}"
+    runs = LiveGenericRuns(PROJECT_ROOT / ".macp" / store)
     try:
-        with LiveGenericServer(runs) as server:
+        with LiveGenericServer(runs, port=port) as server:
             print(
                 f"http://{HOST}:{server.server_port}  -  MACP Multitask",
                 flush=True,
@@ -304,7 +366,7 @@ def main() -> int:
         return 0
     except OSError:
         print(
-            "Cannot start the local workbench. Check that 127.0.0.1:8773 is free and UI assets exist.",
+            f"Cannot start the local workbench. Check that {HOST}:{port} is free and UI assets exist.",
             file=sys.stderr,
         )
         return 1

@@ -3,11 +3,13 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="Plan, run and review a collaborative agent team in a local workspace.">
   <title>Multitask · MACP</title>
   <link rel="stylesheet" href="/styles.css">
   <script defer src="/app.js"></script>
 </head>
 <body>
+  <a class="skip-link" href="#main">Skip to task</a>
   <header class="masthead">
     <div class="shell row">
       <div class="brand">
@@ -22,6 +24,7 @@
       </div>
       <div class="model-tools">
         <span id="model-status" class="muted" role="status">Checking model…</span>
+        <button id="open-history" aria-haspopup="dialog">History</button>
         <button id="open-settings" aria-haspopup="dialog">
           <svg width="18" height="18" viewBox="0 0 18 18" aria-hidden="true">
             <path stroke="currentColor" stroke-width="2" d="M1 5h16M1 13h16M6 2v6m6 2v6"/>
@@ -32,7 +35,7 @@
     </div>
   </header>
 
-  <main class="shell">
+  <main id="main" class="shell" tabindex="-1">
     <noscript><p>Enable JavaScript to use the workbench.</p></noscript>
     <div id="compose" class="layout">
       <section class="panel editor" aria-labelledby="input-title">
@@ -40,13 +43,30 @@
           <h1 id="input-title">New task</h1>
           <button type="button" id="clear" class="plain" hidden>Clear</button>
         </div>
-        <p class="intro">Describe the result you need. The model will assemble a team, divide the work and combine the findings.</p>
+        <p class="intro" id="editor-intro">Describe the result you need. The model will assemble a team, divide the work and combine the findings.</p>
+        <div id="continuation" class="notice" hidden>
+          <p id="continue-context"></p>
+          <button type="button" id="leave-session" class="plain">Start a new session</button>
+        </div>
         <form id="run-form" method="post">
           <label class="row" for="question">Task description <span class="muted" id="size">0 / 16 KiB</span></label>
           <textarea id="question" required rows="6" placeholder="Example: Design an accessible wayfinding guide for a library. Include signs, routes and a review checklist." dir="auto"></textarea>
+          <div class="row">
+            <label for="output-extension">Output format</label>
+            <select id="output-extension">
+              <option value="">Auto</option>
+              <option value="html">HTML (.html)</option>
+              <option value="md">Markdown (.md)</option>
+              <option value="txt">Plain text (.txt)</option>
+              <option value="json">JSON (.json)</option>
+              <option value="csv">CSV (.csv)</option>
+              <option value="tsv">TSV (.tsv)</option>
+              <option value="svg">SVG (.svg)</option>
+            </select>
+          </div>
           <details id="skill-box">
             <summary>Skill document <span id="skill-note" class="muted">Optional</span></summary>
-            <p class="muted">Define roles and responsibilities, or leave blank for automatic selection. Free-form Markdown needs your approval before agents start.</p>
+            <p class="muted">Leave blank for automatic selection. Structured documents lock the team. Free-form Markdown needs your approval before agents start.</p>
             <div class="row">
               <select id="format" aria-label="Skill document format">
                 <option value="markdown">Markdown</option>
@@ -58,20 +78,42 @@
             </div>
             <textarea id="skill" rows="7" spellcheck="false" aria-label="Skill document" dir="auto" placeholder="Paste your document or load a UTF-8 file (up to 24 KiB)."></textarea>
             <p id="file-note" class="muted" role="status"></p>
+            <label class="choice"><input id="hybrid" type="checkbox"> Hybrid mode: keep the supplied roles and review suggested additions</label>
+            <p class="muted">Hybrid mode needs a structured document with role IDs, names and responsibilities.</p>
+          </details>
+          <details id="limits">
+            <summary>Execution limits &amp; quality review</summary>
+            <div class="fields">
+              <label>Max. agents<input id="max_roles" type="number" min="1" max="8" value="8" required></label>
+              <label>Max. steps<input id="max_steps" type="number" min="1" max="12" value="12" required></label>
+              <label>Feedback rounds<input id="max_rounds" type="number" min="0" max="3" value="2" required></label>
+              <label>Model call limit<input id="max_calls" type="number" min="1" max="128" value="72" required></label>
+            </div>
+            <label class="choice"><input type="checkbox" id="quality-review"> Ask the orchestrator to check quality and replan if needed</label>
+            <p class="muted">The budget includes planning, repairs, continuations and review. A review can use additional model calls.</p>
           </details>
           <div class="row actions">
-            <label class="choice"><input type="checkbox" id="preview"> Review plan before running</label>
+            <label class="choice"><input type="checkbox" id="preview"> Review plan &amp; grant tools before running</label>
             <button id="run-button" type="submit" class="primary">Run task</button>
           </div>
           <p id="editor-error" class="notice" role="alert" hidden></p>
+          <p class="muted"><strong id="team-mode">Auto mode</strong> · Tools are off unless you grant access to specific agents at review.</p>
           <p class="muted" id="provider-note"></p>
         </form>
       </section>
 
-      <aside class="panel examples" aria-labelledby="examples-title">
+      <aside id="samples" class="panel examples" aria-labelledby="examples-title">
         <h2 id="examples-title">Examples</h2>
         <p class="intro">Open a sample to edit its task and team. Nothing runs until you submit.</p>
         <div id="examples">Loading examples…</div>
+      </aside>
+      <aside id="session-context" class="panel" aria-labelledby="context-title" hidden>
+        <h2 id="context-title">Continuing team</h2>
+        <p id="session-team" class="intro"></p>
+        <details>
+          <summary>Prior task</summary>
+          <pre id="session-task" dir="auto"></pre>
+        </details>
       </aside>
     </div>
 
@@ -85,23 +127,45 @@
           <div class="inline">
             <button id="check-status" hidden>Check status</button>
             <button id="edit" hidden>Edit &amp; replan</button>
-            <button id="new-task" hidden>New task</button>
+            <button id="new-task" hidden>New session</button>
+            <button id="continue-task" class="primary" hidden>Continue task</button>
+            <button id="cancel-run" hidden>Cancel run</button>
+            <button id="resume" class="primary" hidden>Resume</button>
             <button id="confirm" class="primary" hidden>Confirm &amp; run</button>
           </div>
         </div>
         <p id="run-mode" class="muted"></p>
         <p id="run-message" class="notice" aria-live="polite" hidden></p>
+        <label id="uncertain" class="notice choice" hidden>
+          <input type="checkbox" id="accept-uncertainty" required>
+          A request may already have reached the provider. I understand that retrying the affected step may cause another charge.
+        </label>
         <div id="plan" hidden>
           <p id="intent"></p>
           <p><strong>Deliverable: </strong><span id="deliverable"></span></p>
           <ul id="acceptance"></ul>
+          <p id="guidance" class="muted" hidden></p>
         </div>
+        <details id="permissions" hidden>
+          <summary id="permission-summary">Tool access · None granted</summary>
+          <p class="muted">Choose tools for this run only. Tools can send results to the model. Files stay in the run volume; Python and browser tests require the isolated runner.</p>
+          <p class="muted" id="deepseek-search-note" hidden><strong>DeepSeek web search</strong> sends public search queries to the DeepSeek Search API and may incur separate charges. No page list is needed. Results may include snippets or page excerpts, not verified facts.</p>
+          <div id="tool-grants"></div>
+          <label id="page-grants" hidden>Approved web pages
+            <textarea id="web-sources" rows="3" spellcheck="false" placeholder="One public HTTPS page per line"></textarea>
+            <span class="muted">Local search fetches these pages and matches keywords on this computer. Reading returns a page excerpt. Use up to eight distinct addresses without query strings, fragments or credentials.</span>
+          </label>
+        </details>
         <details id="inputs">
           <summary>Submitted task &amp; run ID</summary>
           <p id="run-id" class="muted"></p>
           <pre id="original" dir="auto"></pre>
           <pre id="original-skill" dir="auto" hidden></pre>
         </details>
+        <div class="row">
+          <p id="total-usage" class="muted"></p>
+          <a id="export" download hidden>Export collaboration record</a>
+        </div>
       </div>
       <section id="artifact" class="panel" hidden aria-labelledby="answer-title">
         <div class="row">
@@ -112,8 +176,16 @@
           </div>
         </div>
         <p id="artifact-file" class="muted"></p>
+        <p id="artifact-check" class="muted" hidden></p>
         <p id="copy-message" role="status" class="muted"></p>
         <pre id="answer" dir="auto" tabindex="0"></pre>
+      </section>
+      <section id="graph" class="panel" hidden aria-labelledby="graph-title">
+        <div class="row">
+          <h2 id="graph-title">Dependencies</h2>
+          <span class="muted">Select a step to inspect its output. Arrows show prerequisites.</span>
+        </div>
+        <div id="dag" tabindex="0" role="group" aria-label="Task dependency graph"></div>
       </section>
       <div class="layout">
         <section class="panel" aria-labelledby="progress-title">
@@ -121,6 +193,7 @@
             <h2 id="progress-title">Execution plan</h2>
             <span id="progress" class="muted"></span>
           </div>
+          <progress id="progress-bar" max="1" value="0" aria-labelledby="progress-title"></progress>
           <ol id="stages"></ol>
         </section>
         <div class="rail">
@@ -128,6 +201,23 @@
             <h2 id="team-title">Agent team</h2>
             <p id="source" class="intro"></p>
             <ul id="team"></ul>
+          </section>
+          <section class="panel" aria-labelledby="evidence-title">
+            <h2 id="evidence-title">Tools &amp; evidence</h2>
+            <p class="intro" id="tool-note"></p>
+            <ol id="evidence"></ol>
+            <div id="files" hidden>
+              <h3>Workspace files</h3>
+              <ul id="file-list"></ul>
+            </div>
+            <details id="quality" hidden>
+              <summary>Quality checks</summary>
+              <ul id="quality-findings"></ul>
+              <details id="quality-details">
+                <summary>Check details</summary>
+                <pre id="quality-report" dir="auto"></pre>
+              </details>
+            </details>
           </section>
           <section class="panel" aria-labelledby="messages-title">
             <h2 id="messages-title">Collaboration</h2>
@@ -138,10 +228,18 @@
       </div>
     </section>
   </main>
+  <dialog id="history" aria-labelledby="history-title">
+    <div class="row">
+      <h2 id="history-title">Session history</h2>
+      <button id="close-history">Close</button>
+    </div>
+    <p class="intro" id="history-note" role="status"></p>
+    <ol id="session-list"></ol>
+  </dialog>
   <dialog aria-labelledby="settings-title" id="settings">
     <form id="settings-form" method="post" autocomplete="off">
       <h2 id="settings-title">Model settings</h2>
-      <p class="intro">Each run uses one model from start to finish. Changes apply to future runs.</p>
+      <p class="intro">An active run keeps its settings. Check the selected model before starting or resuming work.</p>
       <label>Gateway
         <select id="gateway" required aria-describedby="gateway-url">
           <option value="https://test-new-api.hkchat.app/v1">HKGAI (HKChat)</option>
@@ -153,12 +251,40 @@
       <label>Model ID
         <input type="text" id="model" spellcheck="false" maxlength="256" required>
       </label>
+      <div id="reasoning-options" hidden>
+        <div class="fields">
+          <label>Thinking
+            <select id="thinking" aria-describedby="thinking-note">
+              <option value="enabled">Enabled</option>
+              <option value="disabled">Disabled</option>
+            </select>
+          </label>
+          <label>Reasoning effort
+            <select id="reasoning-effort" aria-describedby="thinking-note">
+              <option value="low">Low</option>
+              <option value="high">High</option>
+              <option value="max">Max</option>
+            </select>
+          </label>
+        </div>
+        <p id="thinking-note" class="muted"></p>
+      </div>
       <label>API key
         <input type="password" id="key" autocomplete="new-password" maxlength="4096" spellcheck="false" required>
       </label>
-      <label>Maximum output tokens <span class="muted">Optional</span>
-        <input type="number" id="limit" min="1" max="16384" step="1" placeholder="4096">
+      <label>Maximum output tokens
+        <input type="number" id="limit" min="1" max="65536" step="1" placeholder="16384">
       </label>
+      <details>
+        <summary>Request &amp; context limits</summary>
+        <label>Maximum request bytes
+          <input type="number" id="request-limit" min="1024" max="1048576" placeholder="262144">
+        </label>
+        <label>Context window (tokens)
+          <input type="number" id="context-limit" min="1024" max="2000000" placeholder="131072">
+        </label>
+        <p class="muted">Use limits supported by your model. The workbench stops oversized requests without dropping context.</p>
+      </details>
       <p class="muted">Your new key stays in server memory until restart. Saving does not contact the provider or verify the key.</p>
       <p id="settings-error" role="alert" class="notice" hidden></p>
       <div class="inline">
