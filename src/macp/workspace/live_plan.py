@@ -601,13 +601,22 @@ Only the host can authorize tools. Do not assume evidence, completed checks, use
 Plan autonomous work. Do not schedule user consultations, requests for clarification or waiting.
 Resolve missing details with explicit, reasonable assumptions. When assumptions are prohibited,
 state what is unknown and give conditional alternatives. Do not invent authorization or facts.
+For multi-period calculations, distinguish the present from future start dates. Include each
+intervening period, the order of cash flows, fees and growth, and an independent arithmetic check.
+Preserve the user's fixed assumptions in both the calculations and the explanation. For comparisons
+check equality separately from the first whole unit at which one option becomes strictly lower.
 Return ONLY one JSON object. Write each key once, with no commentary, markdown or extra keys:
 {shape}
 {format_rule}
-For HTML, deliver one file that opens directly, with embedded styles, scripts and usage guidance.
+For HTML, set long_form true. Deliver one compact file that opens directly with embedded styles,
+scripts and brief instructions. For a local application, include repeatable rule checks using the
+same logic as the UI. Only a successful tool run can supply observed results. Do not require
+an execution receipt for a task that asks for a runnable example or instructions alone.
 Plan one implementation owner. Reviewers should return short, specific corrections, not the entire file.
 Use min_words and max_words only for
-explicit whole-document word limits in prose, not sections, dates, durations or other numbers.
+explicit whole-document word limits in prose. When a word limit applies to one section, excludes
+tables or is followed by a separate deliverable, leave both bounds null and specify the section
+limits in acceptance instead. Do not use dates, durations or other numbers as word limits.
 An exact word count sets both bounds equal. Leave unspecified bounds null. Never invent limits.
 Use 1-{max_roles} roles and 1-{max_steps} steps. IDs start with an ASCII letter, then up to 63 ASCII letters, digits, underscores or
 hyphens. Make role IDs unique and step IDs unique (ignoring case). Never assign the reserved orchestrator role.
@@ -620,7 +629,9 @@ other roles should supply focused inputs, checks or corrections. The orchestrato
 Keep independent work parallel. Include checks where useful. Set needs_public_evidence true on the
 step responsible for obtaining public sources when the task requires independent research, current
 facts or external verification. Leave it false for work using only supplied information, formatting,
-and downstream use of existing research. A requirement does not authorize any tool or disclosure.
+and downstream use of existing research. If the user prohibits browsing or limits the evidence to
+supplied materials, keep it false on every step, including fact-checking and source review.
+A requirement does not authorize any tool or disclosure.
 Mark a step optional only when its output is
 nonessential to the requested result; optional steps must be leaves with no dependents. Set long_form true for
 substantial reports, codebases, slide decks or other large deliverables that need expanded output budgets, and
@@ -768,4 +779,7 @@ def parse_plan(
             raise ValueError(
                 "The plan changed or omitted a role in the document's fixed team."
             )
+    # The literal work protocol keeps embedded HTML, CSS and JS out of JSON strings.
+    if plan.output and plan.output.extension == "html" and not plan.long_form:
+        return plan.model_copy(update={"long_form": True})
     return plan

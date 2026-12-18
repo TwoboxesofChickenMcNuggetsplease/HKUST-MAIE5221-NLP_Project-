@@ -12,6 +12,7 @@ import httpx
 
 from macp.workspace.live_execution import Execution
 from macp.workspace.live_generic_hkgai import (
+    HKCHAT_BASE_URL,
     MAX_QUESTION_BYTES,
     GenericConfig,
     GenericProvider,
@@ -224,6 +225,7 @@ def _recover(state: dict, action: str, step_id: str | None, acknowledge: bool) -
         last = item.get("receipt") or {}
         if (
             action == "retry"
+            and state["provider"]["base_url"] != HKCHAT_BASE_URL
             and "thinking" in state["provider"]
             and item["id"] == step_id
             and item.get("error") in {"output_limit_no_text", "empty_reply"}
@@ -308,7 +310,7 @@ class LiveGenericRuns:
             raise RunProblem(
                 403,
                 "provider_origin_denied",
-                "Use an approved HKGAI or DeepSeek endpoint.",
+                "Use the HKChat or DeepSeek endpoint.",
             ) from None
         except ValueError:
             raise RunProblem(

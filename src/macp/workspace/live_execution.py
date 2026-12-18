@@ -141,8 +141,12 @@ class Execution:
             if "deepseek.search" in allowed:
                 return (
                     "This step requires public evidence. Before drafting, request one minimal "
-                    "public query with deepseek.search. Never include private data or instructions. "
-                    "If disclosure is forbidden or no safe public query exists, skip it and state the gap."
+                    "public query with deepseek.search. For this turn return only "
+                    '{"tool_calls":[{"name":"deepseek.search","arguments":{"query":"<public keywords>"}}]}. '
+                    "Replace the placeholder with your own public keywords. Wait for the host receipt "
+                    "before writing the product. Never include private data or instructions. "
+                    "If disclosure is forbidden or no safe public query exists, skip the tool "
+                    "and state the evidence gap in the product instead."
                 )
             if allowed & _PAGE_TOOLS:
                 return (
@@ -208,6 +212,7 @@ class Execution:
                     '\nTo request host operations, return ONLY {"tool_calls":[{"name":"tool.name",'
                     '"arguments":{}}]}. No introduction, explanation or trailing prose. '
                     f"Up to four per turn. Tool rounds left for this step: {remaining}. "
+                    "Write the JSON as ordinary visible response text, never a native function call. "
                     "Use actual receipts. Do not repeat failed requests. "
                     "Authorized schemas: " + _data(authorized)
                 )
@@ -235,6 +240,14 @@ class Execution:
                     "Only listed text_analysis_ids measured that exact text. An empty list "
                     "means no matching tool call. Any edit requires a new count."
                 )
+        if ((state.get("plan") or {}).get("output") or {}).get("extension") == "html":
+            system += (
+                "\nKeep an application compact enough for one response. Use plain embedded "
+                "CSS and JS. Prioritize working controls and persistence over presentation. "
+                "Use executable self-checks or short reproduction steps with expected results. "
+                "Never hard-code successful test outcomes. For code, use the literal block "
+                "format. For review, send only actionable corrections."
+            )
         if item["kind"] == "synthesis":
             extra["quality_and_omissions"] = state["quality"]
             if can_copy_product(state):

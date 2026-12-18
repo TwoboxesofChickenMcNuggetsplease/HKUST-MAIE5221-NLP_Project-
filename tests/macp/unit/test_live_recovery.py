@@ -14,6 +14,7 @@ import pytest
 from live_generic_browser_fixture import assignment, completion, previous
 
 from macp.workspace.live_generic import LiveGenericRuns, RunProblem
+from macp.workspace.live_generic_hkgai import HKCHAT_BASE_URL, HKCHAT_MODEL
 
 pytestmark = pytest.mark.usefixtures("week02_no_network")
 
@@ -113,8 +114,6 @@ def _by_id(state: dict, step: str) -> dict:
 
 
 def test_search_uses_the_approved_preview_not_another_gateways_key(tmp_path):
-    from macp.workspace.live_generic_hkgai import HKCHAT_BASE_URL
-
     url = "https://example.org/gardens"
     requests = []
 
@@ -224,6 +223,41 @@ class _EvidenceScenario(Scenario):
 
     def prompt(self, step, index=0):
         return self.calls[step][index]["messages"][0]["content"]
+
+
+def test_public_evidence_accepts_search_page_with_query_and_fragment(tmp_path):
+    from scripts.check_live_generic_acceptance import audit_run
+
+    url = _PUBLIC_URL + "?article_id=7&lang=en"
+    case = _EvidenceScenario(
+        tmp_path,
+        {**SINGLE, "steps": [_PUBLIC_STEP]},
+        results=[
+            {**_PUBLIC_PAGE, "url": url + "&utm_medium=feed#planting"},
+            {"url": _PUBLIC_URL + "?token=hidden", "content": "discarded"},
+            {"url": "http://example.org/", "snippet": "discarded"},
+        ],
+        draft=[_SEARCH_CALL, {"text": f"Asters support pollinators. Source: {url}"}],
+        synthesis=[f"@@FILE guide.md\nAsters support pollinators. {url}\n@@END"],
+    )
+    case.approve("author")
+    state = case.wait()
+    assert case.queries == ["asters"]
+    assert '"name":"deepseek.search","arguments":{"query":' in case.prompt("draft")
+    assert "Cite the exact retrieved URLs" in case.prompt("draft", 1)
+    assert "evidence_gaps" not in state["quality"]
+    (event,) = state["evidence"]
+    assert json.loads(event["output"])["unsafe_url_reasons"] == {
+        "query": 1,
+        "not_https": 1,
+    }
+    assert state["quality"]["artifact"]["citations"] == [
+        {"url": url, "status": "retrieved", "operation_ids": [event["operation_id"]]}
+    ]
+    audit = audit_run(tmp_path, case.run_id, require_retrieved=True)
+    assert audit["retrieved_sources"] == 1 and audit["issues"] == ["httpx_mock"]
+    _, export = case.runs.attachment(case.run_id, "export")
+    assert not any(t in export for t in (b"token=hidden", b"discarded", b"utm_medium"))
 
 
 @pytest.mark.parametrize("grant", [False, True], ids=["no-grant", "unused-grant"])
@@ -373,13 +407,23 @@ def test_public_evidence_is_step_scoped_even_for_the_same_role(tmp_path):
     ]
 
 
-def test_long_literal_repair_and_continuation_preserve_exact_inert_source(tmp_path):
+@pytest.mark.parametrize(
+    "options", [{"long_form": True}, {"output": {"extension": "html"}}]
+)
+def test_long_literal_repair_and_continuation_preserve_exact_inert_source(
+    tmp_path, options
+):
     code = r"""<script>const label = 'a "quote"'; const path = "a\\b";</script>"""
     action = '{"tool_calls":[{"name":"file.write","arguments":{}}]}'
     prefix = f"@@WORK\n{code}\n"
     case = Scenario(
         tmp_path,
-        {**SINGLE, "long_form": True},
+        {**SINGLE, **options},
+        synthesis=[
+            "@@FILE answer.html\n<!doctype html><html><body>Ready.</body></html>\n@@END"
+            if "output" in options
+            else FINAL
+        ],
         draft=[
             '{"text":"bad "quotes""}',
             prefix + "@@MORE",
@@ -1574,14 +1618,13 @@ def _completion_with_limit(text="", reason="length"):
         ("https://api.deepseek.com", "length", "retry", 2),
         (_DEEPSEEK["base_url"], "length", "resume", 1),
         (_DEEPSEEK["base_url"], "stop", "retry", 1),
-        ("https://test-new-api.hkchat.app/v1", "length", "retry", 1),
-        ("https://api1.hkgai.net/v1", "length", "retry", 1),
+        (HKCHAT_BASE_URL, "length", "retry", 1),
     ],
 )
 def test_only_explicit_deepseek_retry_after_empty_length_increases_budget(
     tmp_path, gateway, reason, action, factor
 ):
-    config = {**_DEEPSEEK, "base_url": gateway, "model": "t2_hkgai-v3_fp8_1m_e7"}
+    config = {**_DEEPSEEK, "base_url": gateway, "model": HKCHAT_MODEL}
     case = Scenario(
         tmp_path, draft=[_completion_with_limit(reason=reason), {"text": "Asters."}]
     )
@@ -1600,9 +1643,10 @@ def test_only_explicit_deepseek_retry_after_empty_length_increases_budget(
     assert case.counts() == {"planning": 1, "draft": 2, "synthesis": 1}
     first, retried = case.calls["draft"]
     assert retried["max_tokens"] == factor * first["max_tokens"]
-    if "deepseek" not in gateway:
+    if gateway == HKCHAT_BASE_URL:
         assert first == retried
-        assert not ({"thinking", "reasoning_effort"} & retried.keys())
+        assert retried["thinking"] == {"type": "disabled"}
+        assert "reasoning_effort" not in retried
     old, new = _by_id(final, "draft")["receipts"]
     assert old == original and new["max_output_tokens"] == retried["max_tokens"]
 

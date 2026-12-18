@@ -13,6 +13,7 @@ from urllib.parse import urlsplit
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from macp.workspace.live_arithmetic import inconsistent_sums
+from macp.workspace.live_deepseek import search_result_url
 from macp.workspace.live_plan import (
     MAX_STEPS,
     OutputRequirements,
@@ -71,7 +72,8 @@ reason within 800 characters. List conflicts as short strings. Use the user's la
 Propose at most {room} necessary, distinct new assignments for unresolved issues, or [].
 Each assignment must be {{"id":"new_id","role":"existing_role_id","task":"specific corrective work",
 "depends_on":["required_step_id"],"needs_public_evidence":false}}. Mark needs_public_evidence
-true only for an assignment responsible for obtaining public sources. This grants no tools.
+true only for an assignment responsible for obtaining public sources. Keep it false for tasks
+restricted to supplied materials, including mock fact-checks. This grants no tools.
 Never request user input or wait for a decision.
 Prefer clearly labelled assumptions or conditional results for missing details.
 IDs use ASCII letters, digits, hyphens and underscores,
@@ -197,6 +199,16 @@ _TEST_PROMPT = re.compile(
     r"^(?:(?:[-*+]|\d+[.)]) )?(?:\[ \] |(?:pending|planned|todo|expected(?: result)?): "
     r"|(?:please )?(?:check|ensure|verify|confirm) that )[^,;!?]{0,80}$"
     r"|\b(?:not|never|cannot|[a-z]+n['\u2019]t) (?:yet )?confirm(?:ed)? that [^,;:!?]{0,72}$",
+    re.IGNORECASE,
+)
+# A scenario comparison describes the inputs of a projection, not a software run.
+_SCENARIO_COMPARISON = re.compile(
+    r"(?:what (?:we|i) tested[:?]?|(?:we|i) tested (?:the )?"
+    r"(?:(?:\d+|two|three|four|both) )?(?:portfolio |retirement |withdrawal )?"
+    r"(?:scenarios?|allocations?|portfolios?|combinations?)\b"
+    r"(?=[^.!?;]{0,160}\b(?:equity|portfolio|withdrawals?|retirement|base (?:case|and stress))\b)"
+    r"(?!.*\b(?:ran|tested|passed|verified|using|via|app|application|code|software|browser|"
+    r"script|tool|tests?|python|program|executed|spreadsheet)\b)[^.!?;]{0,220}[.!?;]?)",
     re.IGNORECASE,
 )
 _TEST_PENDING = re.compile(
@@ -427,11 +439,16 @@ def _retrieved(observed: list[dict]) -> dict[str, list[str]]:
                     and re.fullmatch(r"[0-9a-f]{64}", source["sha256"])
                     and source["sha256"] != hashlib.sha256(b"").hexdigest()
                 ):
+                    url = source.get("url")
                     try:
-                        _approved_target(source.get("url"))
+                        if event["tool_name"] == "deepseek.search":
+                            if search_result_url(url) != url:
+                                continue
+                        else:
+                            _approved_target(url)
                     except ValueError:
                         continue
-                    sources.setdefault(source["url"], []).append(event["operation_id"])
+                    sources.setdefault(url, []).append(event["operation_id"])
     return sources
 
 
@@ -621,6 +638,17 @@ def _check_file_writes(text: str, written: set[str]) -> None:
             )
 
 
+def _source_key(url: str, sources: dict[str, list[str]]) -> str | None:
+    """Match the full page selector, not just the path shared by multiple articles."""
+    if url in sources:
+        return url
+    try:
+        key = search_result_url(url)
+    except ValueError:
+        return None
+    return key if key in sources else None
+
+
 def check_claims(text: str, evidence: list[dict]) -> None:
     """Reject explicit unsupported action claims; do not infer that prose is true."""
     observed = _observed(evidence)
@@ -635,7 +663,7 @@ def check_claims(text: str, evidence: list[dict]) -> None:
             continue
         # Exclude only the denied retrieval and its URL, never a second assertion.
         line = _NO_PAGE_CONTENT.sub("", line)
-        unmatched = any(url.partition("#")[0] not in sources for url in _urls(line))
+        unmatched = any(_source_key(url, sources) is None for url in _urls(line))
         for name, allowed, pattern in _CLAIMS:
             for match in pattern.finditer(line):
                 prefix = line[max(0, match.start() - 96) : match.start()]
@@ -655,6 +683,8 @@ def check_claims(text: str, evidence: list[dict]) -> None:
                     and match[0].lower().startswith(("sources ", "references "))
                     and _NO_SOURCES.search(prefix)
                 ):
+                    continue
+                if name == "testing" and _SCENARIO_COMPARISON.fullmatch(line):
                     continue
                 if name in {
                     "testing",
@@ -693,7 +723,9 @@ def check_review_claims(review: dict, evidence: list[dict]) -> None:
 
 
 def _citation(url: str, sources: dict[str, list[str]]) -> dict:
-    # Never duplicate userinfo, queries or fragments into the citation record.
+    # Only a validated receipt may supply a public query parameter.
+    if key := _source_key(url, sources):
+        return {"url": key, "status": "retrieved", "operation_ids": sources[key]}
     try:
         parsed = urlsplit(url)
         public = parsed._replace(
@@ -701,12 +733,7 @@ def _citation(url: str, sources: dict[str, list[str]]) -> dict:
         ).geturl()
     except ValueError:
         public = "[invalid URL]"
-    refs = sources.get(url.partition("#")[0], [])
-    return {
-        "url": public,
-        "status": "retrieved" if refs else "unverified",
-        "operation_ids": refs,
-    }
+    return {"url": public, "status": "unverified", "operation_ids": []}
 
 
 class _Document(HTMLParser):

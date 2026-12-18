@@ -17,9 +17,8 @@ const QUESTION = 'Write a tactile wayfinding guide for a community library.\r\n'
   'Use both Braille and raised lettering; cover the entrance, service desk, and accessible restroom. Deliver one HTML file.';
 const FINAL_NAME = 'tactile-library.html';
 const HKCHAT = 'https://test-new-api.hkchat.app/v1';
-const LEGACY_HKGAI = 'https://api1.hkgai.net/v1';
 const DEEPSEEK = 'https://api.deepseek.com';
-const COURSE_MODEL = 't2_hkgai-v3_fp8_1m_e7';
+const HKCHAT_MODEL = 't2_deepseek-v4-1-flash-1017_fp8_1m';
 
 function browserRuntime() {
   const bundled = path.join(os.homedir(), '.cache', 'codex-runtimes', 'codex-primary-runtime',
@@ -380,7 +379,8 @@ async function exerciseSearchPermissions(page, origin) {
   const retrieved_at = '2026-01-02T03:04:05Z';
   await showSnapshot({...completed, evidence: [{
     tool_name: 'deepseek.search', role: 'access', stage_id: 'signs', verification: 'observed',
-    duration_ms: 1, operation_id: 'offline-display', output: 'Search results',
+    duration_ms: 1, operation_id: 'offline-display',
+    output: JSON.stringify({matches: 3, usable: 2, unsafe_url_reasons: {query: 1}}),
     external_sources: [
       {url: 'https://example.invalid/snippet', status: 'snippet', retrieved_at},
       {url: 'https://example.invalid/page', status: 'retrieved', retrieved_at},
@@ -388,6 +388,7 @@ async function exerciseSearchPermissions(page, origin) {
   }]});
   await page.locator('#evidence summary').click();
   const evidence = await field('evidence').innerText();
+  assert.match(evidence, /Matches: 3 .* Page excerpts: 1 .* Filtered URLs \(query: 1\)/);
   assert(evidence.includes('Search snippet only · https://example.invalid/snippet · ' + retrieved_at));
   assert(evidence.includes('Page excerpt · https://example.invalid/page · ' + retrieved_at));
   await showSnapshot({...completed, status: 'partial_success', quality: {
@@ -481,7 +482,7 @@ async function exercise(browser, origin) {
     assert.equal(snapshot.status, 'succeeded');
     assert.equal(snapshot.mode, 'offline');
     assert.equal(snapshot.provider.base_url, HKCHAT);
-    assert.equal(snapshot.provider.model, COURSE_MODEL);
+    assert.equal(snapshot.provider.model, HKCHAT_MODEL);
 
     assert.match(await page.locator('#run-mode').textContent(), /Offline mock/);
     assert.equal(snapshot.source, 'auto');
@@ -637,10 +638,11 @@ async function exercise(browser, origin) {
     const reasoning = page.locator('#reasoning-options');
     const thinking = page.locator('#thinking');
     const effort = page.locator('#reasoning-effort');
+    assert.deepEqual(await gateway.locator('option').evaluateAll(items => items.map(item => item.value)), [HKCHAT, DEEPSEEK]);
     assert.equal(await gateway.inputValue(), HKCHAT);
     assert.equal(await gateway.locator('option:checked').textContent(), 'HKGAI (HKChat)');
     assert((await destination.textContent()).includes(HKCHAT));
-    assert.equal(await page.locator('#model').inputValue(), COURSE_MODEL);
+    assert.equal(await page.locator('#model').inputValue(), HKCHAT_MODEL);
     assert(!await reasoning.isVisible());
     await checkLayout(page, 'settings');
     const switchGateway = async (label, base, model) => {
@@ -652,8 +654,6 @@ async function exercise(browser, origin) {
       assert.equal(await page.locator('#model').inputValue(), model);
       assert.equal(await reasoning.isVisible(), base === DEEPSEEK);
     };
-    await switchGateway('HKGAI (legacy)', LEGACY_HKGAI, COURSE_MODEL);
-    await switchGateway('HKGAI (HKChat)', HKCHAT, COURSE_MODEL);
     await switchGateway('DeepSeek', DEEPSEEK, '');
     assert.equal(await thinking.inputValue(), 'enabled');
     assert.equal(await effort.inputValue(), 'low');
@@ -703,8 +703,7 @@ async function exercise(browser, origin) {
     assert.equal(await page.locator('#model').inputValue(), saved.model);
     assert.equal(await thinking.inputValue(), 'enabled');
     assert.equal(await effort.inputValue(), 'max');
-    await switchGateway('HKGAI (legacy)', LEGACY_HKGAI, COURSE_MODEL);
-    await switchGateway('HKGAI (HKChat)', HKCHAT, COURSE_MODEL);
+    await switchGateway('HKGAI (HKChat)', HKCHAT, HKCHAT_MODEL);
     await page.locator('#cancel').click();
     assert.equal(runPosts().length, beforeSettings);
     await exerciseSearchPermissions(page, origin);
@@ -736,7 +735,7 @@ async function exercise(browser, origin) {
     assert.equal(await otherTab.locator('#reasoning-effort').inputValue(), 'max');
     assert.equal(await otherTab.locator('#key').inputValue(), '');
     await otherTab.locator('#cancel').click();
-    const changeProvider = (model, base = LEGACY_HKGAI) => otherTab.evaluate(async ({model, base}) => {
+    const changeProvider = (model, base = HKCHAT) => otherTab.evaluate(async ({model, base}) => {
       const response = await fetch('/api/provider-config', {
         method: 'POST',
         headers: {'Content-Type': 'application/json', 'X-MACP-CSRF': 'workspace-v1'},
@@ -778,9 +777,9 @@ async function exercise(browser, origin) {
     assert(await page.locator('#preview').isChecked());
     await page.locator('#open-settings').click();
     assert.equal(await page.locator('#model').inputValue(), updated.model);
-    assert.equal(await gateway.inputValue(), LEGACY_HKGAI);
+    assert.equal(await gateway.inputValue(), HKCHAT);
     assert(!await reasoning.isVisible());
-    assert((await destination.textContent()).includes(LEGACY_HKGAI));
+    assert((await destination.textContent()).includes(HKCHAT));
     await page.locator('#cancel').click();
     assert.equal(runPosts().length, prior + 1, 'A provider change never replays a submission');
     await page.locator('#run-button').click();

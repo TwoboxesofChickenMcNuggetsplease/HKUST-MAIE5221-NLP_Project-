@@ -60,7 +60,6 @@ async function api(path, body) {
 
 // Keep the write-only credential out of storage, snapshots and submission data.
 const gatewayOptions = Array.from($("gateway").options);
-const courseModel = "t2_hkgai-v3_fp8_1m_e7";
 const deepSeek = "https://api.deepseek.com";
 
 function isDeepSeek(base) {
@@ -123,7 +122,7 @@ function selectGateway() {
   $("key").value = "";
   const endpoint = selectedEndpoint();
   $("gateway-url").textContent = endpoint ? "Destination: " + endpoint : "Select a gateway.";
-  $("model").value = endpoint && !isDeepSeek(endpoint) ? courseModel : "";
+  $("model").value = $("gateway").selectedOptions[0]?.dataset.model || "";
   $("thinking").value = "enabled";
   $("reasoning-effort").value = "low";
   updateThinking();
@@ -786,6 +785,21 @@ function confirmation() {
 }
 $("web-sources").oninput = () => $("web-sources").setCustomValidity("");
 
+function searchSummary(record) {
+  if (record.tool_name !== "deepseek.search" || record.verification !== "observed") return "";
+  let output;
+  try { output = JSON.parse(record.output); } catch { return ""; }
+  if (!Number.isInteger(output?.matches)) return "";
+  const pages = (record.external_sources || []).filter(source => source.status === "retrieved").length;
+  const counts = output.unsafe_url_reasons || {};
+  const labels = {not_https: "non-HTTPS", authority: "host or credentials", path: "path",
+    query: "query", fragment: "fragment", too_long: "too long", malformed: "malformed"};
+  const reasons = Object.entries(labels).filter(([key]) => counts[key] > 0)
+    .map(([key, label]) => label + ": " + counts[key]);
+  const summary = "Matches: " + output.matches + " \u00b7 Page excerpts: " + pages;
+  return reasons.length ? summary + " \u00b7 Filtered URLs (" + reasons.join(", ") + ")" : summary;
+}
+
 function renderEvidence(run, names) {
   const records = run.evidence || [];
   const permissions = Object.values(run.tool_grants || {}).flat();
@@ -795,7 +809,7 @@ function renderEvidence(run, names) {
   for (const record of records.slice($("evidence").childElementCount)) {
     const item = create("li");
     const details = create("details");
-    const label = record.error_code || record.verification;
+    const label = record.error_code || searchSummary(record) || record.verification;
     const author = names.get(record.role) || record.role;
     details.append(create("summary", record.tool_name + " · " + label),
       create("p", author + " · " + record.stage_id + " · " + record.duration_ms + " ms", "muted"),

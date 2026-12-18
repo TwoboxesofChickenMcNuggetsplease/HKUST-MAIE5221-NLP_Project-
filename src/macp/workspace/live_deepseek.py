@@ -4,7 +4,10 @@ from __future__ import annotations
 
 import asyncio
 import json
+import re
+from collections import Counter
 from datetime import UTC, datetime
+from urllib.parse import quote, unquote, urlsplit
 
 import httpx
 from pydantic import SecretStr
@@ -16,6 +19,61 @@ from macp.workspace.live_tool_adapters import _approved_target, _fail, _json, _s
 _SEARCH_URL = "https://api.deepseek.com/v1/tools/search"
 _RESULTS = 3
 _MAX_BYTES = 1024 * 1024
+
+# A citation identifies content supplied by Search. It is never a fetch grant.
+_PUBLIC_PARAMETER = re.compile(
+    r"(?:(?:id|p|page|(?:article|news|story|doc)[_-]?id)=[0-9]{1,20}"
+    r"|lang=[a-z]{2,3}(?:-[a-z]{2,8}){0,2})",
+    re.ASCII | re.IGNORECASE,
+)
+_TRACKING = re.compile(
+    r"(?:utm_(?:source|medium|campaign|term|content|id)|gclid|fbclid)=",
+    re.ASCII | re.IGNORECASE,
+)
+
+
+class _RejectedURL(ValueError):
+    """Only a fixed reason code may enter receipts, never the discarded link."""
+
+
+def search_result_url(raw: object) -> str:
+    """Normalize a passive source reference without changing the selected page."""
+    if not isinstance(raw, str) or not raw.isprintable() or "\\" in raw:
+        raise _RejectedURL("malformed")
+    if len(raw) > 2048:
+        raise _RejectedURL("too_long")
+    if not raw.lower().startswith("https://"):
+        raise _RejectedURL("not_https")
+    try:
+        parts = urlsplit(raw)
+        # Reuse the domain, port and userinfo policy, not the fetcher's path policy.
+        _approved_target("https://" + parts.netloc)
+    except ValueError:
+        raise _RejectedURL("authority") from None
+    path = unquote(parts.path)
+    if (
+        not path.isascii()
+        or not path.isprintable()
+        or any(c in path for c in "@\\?#")
+        or re.search(r"%(?![0-9a-fA-F]{2})", parts.path)
+    ):
+        raise _RejectedURL("path")
+    encoded = quote(parts.path, safe="/%:;=,+!$&()*-._~")
+    # Discard in-page anchors, but do not collapse hash routes into the home page.
+    if parts.fragment and not re.fullmatch(r"[\w.:-]{1,128}", unquote(parts.fragment)):
+        raise _RejectedURL("fragment")
+    keep = []
+    if parts.query:
+        for pair in parts.query.split("&"):
+            if _TRACKING.match(pair):
+                continue
+            if not _PUBLIC_PARAMETER.fullmatch(pair):
+                raise _RejectedURL("query")
+            keep.append(pair)
+    url = parts._replace(path=encoded, query="&".join(keep), fragment="").geturl()
+    if len(url) > 512:
+        raise _RejectedURL("too_long")
+    return url
 
 
 def _field(row: dict, name: str) -> str:
@@ -44,6 +102,21 @@ def _results(body: bytearray) -> str:
         "duplicate_url": 0,
         "over_budget": 0,
     }
+    accepted = []
+    reasons = Counter()
+    for row in rows:
+        if not isinstance(row, dict):
+            raise TypeError("Invalid result.")
+        raw = row.get("url")
+        if raw is None or (isinstance(raw, str) and not raw.strip()):
+            dropped["missing_url"] += 1
+            continue
+        try:
+            accepted.append((search_result_url(raw), row))
+        except _RejectedURL as exc:
+            dropped["unsafe_url"] += 1
+            reasons[str(exc)] += 1
+    # Account for every rejection before budgeting excerpts, including late rows.
     result = {
         "scope": "DeepSeek public search",
         "matches": len(rows),
@@ -53,20 +126,9 @@ def _results(body: bytearray) -> str:
         "excerpts": [],
     }
     received = datetime.now(UTC).isoformat()
-    for row in rows:
-        if not isinstance(row, dict):
-            raise TypeError("Invalid result.")
-        # Never navigate to a result or retain a URL containing credentials,
-        # query parameters or a fragment. Do not rewrite it to another page.
-        url = row.get("url")
-        if url is None or (isinstance(url, str) and not url.strip()):
-            dropped["missing_url"] += 1
-            continue
-        try:
-            _approved_target(url)
-        except ValueError:
-            dropped["unsafe_url"] += 1
-            continue
+    if reasons:
+        result["unsafe_url_reasons"] = dict(reasons)
+    for url, row in accepted:
         content = _field(row, "content")
         text = content or _field(row, "summary") or _field(row, "snippet")
         if not text:

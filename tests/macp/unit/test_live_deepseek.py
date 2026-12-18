@@ -14,7 +14,6 @@ from macp.workspace.live_generic_hkgai import (
 )
 from macp.workspace.live_quality import check_claims, inspect_artifact
 from macp.workspace.live_tools import workbench_tools
-from macp.workspace.midtest_b_adapter import COURSE_BASE_URL
 from macp.workspace.midtest_provider import ProviderConfig
 
 pytestmark = pytest.mark.usefixtures("week02_no_network")
@@ -97,7 +96,6 @@ def test_search_sends_only_query_and_fixed_options_and_records_page(base):
         None,
         ProviderConfig(**CONFIG),
         GenericConfig(**{**CONFIG, "base_url": HKCHAT_BASE_URL}),
-        GenericConfig(**{**CONFIG, "base_url": COURSE_BASE_URL}),
     ],
 )
 def test_search_requires_generic_deepseek_gateway_and_an_explicit_handler(config):
@@ -215,6 +213,78 @@ def test_search_skips_unsafe_and_duplicate_urls_without_visiting_them():
     assert sum(output["dropped"].values()) == 2
     assert all(
         word not in row["output"] for word in ("duplicate body", "private", "excluded")
+    )
+
+
+def test_search_keeps_public_selectors_and_merges_only_the_same_page():
+    path = URL + "/news"
+    rows = [
+        {**PAGE, "url": path + "?id=12&utm_source=discarded#text"},
+        {"url": path + "?id=13", "content": "Second article."},
+        {"url": path + "?id=12#section-2", "content": "First article."},
+    ]
+    sent = []
+
+    def handle(request):
+        sent.append(str(request.url))
+        return httpx.Response(200, json={"results": rows})
+
+    record = _search(_registry(handle))
+    assert sent == [BASE + "/v1/tools/search"]
+    output = json.loads(record["output"])
+    assert output["usable"] == 2 and output["dropped"]["duplicate_url"] == 1
+    assert output["excerpts"] == ["First article.", "Second article."]
+    assert "discarded" not in record["output"] and "#" not in record["output"]
+    first, second = (path + "?id=" + n for n in ("12", "13"))
+    assert [s["url"] for s in record["external_sources"]] == [first, second]
+    check_claims(f"We read {path}?id=12#text.", [record])
+    for other in (path, path + "?id=14", first + "&token=private"):
+        with pytest.raises(ValueError, match="URL"):
+            check_claims(f"We read {other}.", [record])
+    report = inspect_artifact(
+        "report.md", f"{first}\n{second}\n{first}&token=private", [record]
+    )
+    assert [c["url"] for c in report["citations"]] == [first, second, path]
+    assert [c["status"] for c in report["citations"]] == [
+        "retrieved",
+        "retrieved",
+        "unverified",
+    ]
+    # A retained reference is not an authorization for a direct HTTP request.
+    with pytest.raises(ValueError):
+        workbench_tools(RUN, {"research": ["web.read"]}, web_sources=[first])
+
+
+@pytest.mark.parametrize(
+    "url,reason",
+    [
+        ("http://example.org/page", "not_https"),
+        ("https://user:password@example.org/", "authority"),
+        ("https://127.0.0.1/page", "authority"),
+        ("https://host.internal/page", "authority"),
+        ("https://example.org:8080/page", "authority"),
+        (URL + "?id=5&access_token=private", "query"),
+        (URL + "?id=5%26token%3Dprivate", "query"),
+        (URL + "?redirect=https://other.invalid/", "query"),
+        (URL + "#access_token=private", "fragment"),
+        (URL + "#/other", "fragment"),
+        (URL + "/caf\xe9", "path"),
+        (URL + "/caf%C3%A9", "path"),
+        (URL + "/%0Ahidden", "path"),
+        (URL + "/%xx", "path"),
+        (URL + "/" + "p" * 512, "too_long"),
+        (URL + "\n", "malformed"),
+    ],
+)
+def test_search_rejection_reasons_never_echo_the_rejected_row(url, reason):
+    rows = [{"url": url, "title": "discarded", "content": "confidential"}] * 3
+    record = _search(_registry(lambda _: httpx.Response(200, json={"results": rows})))
+    output = json.loads(record["output"])
+    assert output["dropped"]["unsafe_url"] == 3
+    assert output["unsafe_url_reasons"] == {reason: 3}
+    assert not record["external_sources"] and not output["usable"]
+    assert not any(
+        t in record["output"] for t in ("://", "discarded", "confidential", "private")
     )
 
 

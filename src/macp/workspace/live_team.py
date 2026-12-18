@@ -27,6 +27,10 @@ user questions or wait for input. For missing details, use clearly labelled reas
 If assumptions are prohibited, describe the gap and provide a conditional result. Never infer
 consent, treat assumptions as user preferences, or invent facts, source material or evidence.
 Do not disclose secrets or invent evidence. Distinguish known facts from assumptions and limitations.
+For projections, start at the stated valuation date. Compound through any waiting period before
+applying later cash flows. Preserve event order, deduct costs once and round only displayed values.
+Describe hypothetical comparisons as scenarios or projections. Reserve execution claims for
+actual tool runs.
 Provide visible work products, not private reasoning."""
 
 
@@ -438,7 +442,10 @@ Never start a second file or work block. Embed supporting material in the single
 Use the user's requested format if supported (md, txt, html, json, csv, tsv, svg); otherwise use
 Markdown. Use a simple ASCII filename. Honor the output extension in the brief when set;
 otherwise adapt the example header to the requested format. No commentary or wrapper fences.
-Respect whole-file word limits; words are whitespace-separated. Never invent descriptive facts.
+Respect each requested word range separately. Count prose without headings or tables unless told
+otherwise. Include the verdict and caveats in the article's range. Omit editorial notes and counts.
+Keep stated assumptions fixed throughout. Distinguish a tie from the first strict improvement.
+Honor any explicit whole-file word limits using whitespace-separated words. Never invent facts.
 For a standalone web application, deliver the HTML file itself with embedded styles, executable
 logic and in-app instructions. It must open from disk without a separate server, setup or network.
 Describe storage or sharing limitations accurately in the UI. For incremental tasks, preserve

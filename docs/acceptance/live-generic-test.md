@@ -30,11 +30,10 @@ instead of `.macp/live-generic/`; its history is separate. Changing the
 port **does not** switch to an offline provider.
 
 1. Check **Model settings**. The default is **HKGAI (HKChat)** at
-   `https://test-new-api.hkchat.app/v1` with model `t2_hkgai-v3_fp8_1m_e7`.
+   `https://test-new-api.hkchat.app/v1` with model `t2_deepseek-v4-1-flash-1017_fp8_1m`.
    Enter the key in the password field or set the server process variable
-   `HKCHAT_API_KEY` before starting. The old `HKGAI_API_KEY` and Windows
-   Mid Test credential are not forwarded to this gateway. Legacy HKGAI and
-   DeepSeek are explicit alternatives requiring their own configuration.
+   `HKCHAT_API_KEY` before starting. To use DeepSeek directly, select
+   **DeepSeek** and enter its model ID and API key.
    Check the destination before entering a key. Saving updates server memory
    only, does not verify the key and does not call the model.
    For DeepSeek, select **Thinking** and **Reasoning effort** here. The
@@ -273,12 +272,15 @@ attempts. Plan review and tool authorization are unchanged.
   request. No results is a search, not a page retrieval.
   The receipt separates raw matches from usable results and counts missing
   or unsafe URLs, missing text, duplicates and results over the output budget.
-  For one URL, page text can replace a snippet if the updated result fits.
-  No dropped link or rejected text is included in these counters.
+  `unsafe_url_reasons` counts rejections by rule without recording rejected
+  links or text. Search citations use HTTPS with ASCII paths, omit
+  in-page anchors and known tracking parameters, and retain numeric page
+  or article identifiers and language codes. Other query fields and hash
+  routes are rejected. These citations never authorize `web.read` or
+  `web.search`. For the same page, content can replace a snippet if it fits.
   **Search snippet only** is a lead. **Page excerpt** requires nonempty
-  page content returned by the provider. Check the exact URL, time, text
-  and receipt before relying on it. Only plain HTTPS page addresses are
-  retained. Neither state independently verifies a fact.
+  page content returned by the provider. Check the URL, time, text and
+  receipt before relying on it. Neither state independently verifies a fact.
   See the [DeepSeek Search guide](https://api-docs.deepseek.com/guides/search/).
 - `python.run` and `browser.test` require Docker and a compatible host-approved
   image pinned by digest in `MACP_WORKBENCH_IMAGE`. Browser testing also
@@ -455,8 +457,9 @@ configuration. Unknown action fields and duplicate JSON keys are rejected.
   only, the workbench also accepts and forwards these top-level fields:
   `"thinking":{"type":"enabled"},"reasoning_effort":"low"`. For direct
   answers, send `"thinking":{"type":"disabled"}` without `reasoning_effort`.
-  The host rejects conflicting settings and DeepSeek-specific options on
-  HKGAI. Each preview uses its original settings through confirmation.
+  The default HKChat model uses `"thinking":{"type":"disabled"}` and omits
+  `reasoning_effort`. Other HKChat models omit both fields.
+  Each preview uses its original settings through confirmation.
   See [DeepSeek Thinking Mode](https://api-docs.deepseek.com/guides/thinking_mode/).
 - `GET /api/sessions` returns `sessions` with task versions and metadata.
 - `POST /api/runs` takes `run_id` (32 lowercase hex characters), `question`,
@@ -571,7 +574,7 @@ actual IDs and input paths. Use `--require-review` if review is required.
 
 ```powershell
 python -B scripts/check_live_generic_acceptance.py --root .macp/live-generic-8774 `
-  --model t2_hkgai-v3_fp8_1m_e7 `
+  --model t2_deepseek-v4-1-flash-1017_fp8_1m `
   --document $firstId $roleDocument --question $firstId $firstQuestion `
   --document $secondId $roleDocument --question $secondId $secondQuestion `
   $firstId $secondId

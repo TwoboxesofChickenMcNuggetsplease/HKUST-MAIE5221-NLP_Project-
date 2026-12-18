@@ -14,12 +14,12 @@ import pytest
 from macp.workspace.live_generic import LiveGenericRuns
 from macp.workspace.live_generic_hkgai import (
     HKCHAT_BASE_URL,
+    HKCHAT_MODEL,
     GenericConfig,
     GenericProvider,
     _GenericReceipt,
 )
 from macp.workspace.midtest_b_adapter import COURSE_BASE_URL
-from macp.workspace.midtest_b_receipt import COURSE_MODEL
 from macp.workspace.midtest_provider import ProviderConfig, ProviderOriginDenied
 from scripts.check_live_generic_acceptance import audit_run
 from scripts.live_generic_server import LiveGenericServer
@@ -111,7 +111,6 @@ def test_deepseek_records_only_the_reasoning_count(text, finish, count, error):
     "base,details,completed",
     [
         (HKCHAT_BASE_URL, {"reasoning_tokens": 1}, 222),
-        (COURSE_BASE_URL, {"reasoning_tokens": 1}, 222),
         (CONFIG["base_url"], {"reasoning_tokens": 1}, None),
         (CONFIG["base_url"], [], 222),
         (CONFIG["base_url"], {}, 222),
@@ -212,7 +211,6 @@ def test_deepseek_reasoning_matches_frozen_public_settings(
     "settings",
     [
         ProviderConfig(**CONFIG),
-        GenericConfig(**{**CONFIG, "base_url": COURSE_BASE_URL}),
         GenericConfig(**{**CONFIG, "base_url": HKCHAT_BASE_URL}),
     ],
 )
@@ -242,8 +240,6 @@ def test_legacy_and_other_gateway_requests_have_no_deepseek_controls(settings):
         {"extra_body": {"model": "override"}},
         {"base_url": HKCHAT_BASE_URL, "reasoning_effort": "low"},
         {"base_url": HKCHAT_BASE_URL, "thinking": {"type": "disabled"}},
-        {"base_url": COURSE_BASE_URL, "reasoning_effort": "max"},
-        {"base_url": COURSE_BASE_URL, "thinking": {"type": "enabled"}},
     ],
 )
 def test_invalid_or_misrouted_reasoning_settings_never_dispatch(changes):
@@ -262,7 +258,6 @@ def test_invalid_or_misrouted_reasoning_settings_never_dispatch(changes):
         (CONFIG["base_url"], {}),
         (CONFIG["base_url"], {"thinking": {"type": "disabled"}}),
         (HKCHAT_BASE_URL, {}),
-        (COURSE_BASE_URL, {}),
     ],
 )
 def test_stage_headroom_reaches_the_wire_without_lengthening_the_visible_reply(
@@ -547,6 +542,9 @@ def test_parallel_calls_keep_exact_history_and_settings(monkeypatch):
     [
         ({"base_url": "https://api.deepseek.com.invalid/v1"}, ProviderOriginDenied),
         ({"base_url": "http://api.deepseek.com"}, ValueError),
+        ({"base_url": COURSE_BASE_URL}, ProviderOriginDenied),
+        ({"base_url": COURSE_BASE_URL + "/"}, ProviderOriginDenied),
+        ({"base_url": COURSE_BASE_URL + "/chat/completions"}, ProviderOriginDenied),
         ({"base_url": COURSE_BASE_URL + "?secret=anything"}, ValueError),
         (
             {"base_url": "https://test-new-api.hkchat.app.invalid/v1"},
@@ -651,7 +649,8 @@ def test_preset_snapshot_and_reply_guard(monkeypatch):
         calls.append(request.url)
         assert request.headers["authorization"] == f"Bearer {SECRET}"
         payload = json.loads(request.content)
-        assert payload["model"] == "t2_hkgai-v3_fp8_1m_e7"
+        assert payload["model"] == HKCHAT_MODEL
+        assert _reasoning(payload) == {"thinking": {"type": "disabled"}}
         assert "chat_template_kwargs" not in payload
         return completion("Echo: " + SECRET)
 
@@ -674,7 +673,7 @@ def test_redirect_not_followed_and_no_provider_error_body_retained():
     def handle(request):
         calls.append(str(request.url))
         return httpx.Response(
-            307, headers={"Location": COURSE_BASE_URL}, json={"error": SECRET}
+            307, headers={"Location": HKCHAT_BASE_URL}, json={"error": SECRET}
         )
 
     provider = GenericProvider(
@@ -689,8 +688,8 @@ SETTINGS = "/api/provider-config"
 CSRF = {"X-MACP-CSRF": "workspace-v1"}
 OTHER = {
     "api_key": "second-synthetic-provider-credential",
-    "base_url": COURSE_BASE_URL,
-    "model": COURSE_MODEL,
+    "base_url": HKCHAT_BASE_URL,
+    "model": HKCHAT_MODEL,
     "max_output_tokens": 710,
 }
 
@@ -725,6 +724,7 @@ def test_provider_http_rejects_cross_site_and_invalid_writes(tmp_path):
             (same_origin, OTHER, 403),
             ({**same_origin, "X-MACP-CSRF": "invalid"}, OTHER, 403),
             (headers, {**OTHER, "base_url": "https://gateway.invalid"}, 403),
+            (headers, {**OTHER, "base_url": COURSE_BASE_URL}, 403),
             (headers, {**OTHER, "model": "echo-" + OTHER["api_key"]}, 400),
             (headers, {**OTHER, "max_output_tokens": 0}, 400),
         ):
@@ -792,8 +792,7 @@ def test_deepseek_preview_keeps_reasoning_when_same_gateway_is_reconfigured(tmp_
     assert sent == [enabled] * 3 + [disabled] * 3
 
 
-@pytest.mark.parametrize("gateway", [HKCHAT_BASE_URL, COURSE_BASE_URL])
-def test_provider_change_after_preview_affects_only_next_run(tmp_path, gateway):
+def test_provider_change_after_preview_affects_only_next_run(tmp_path):
     plan = {
         "intent": "Write a brief.",
         "deliverable": "Markdown",
@@ -843,12 +842,7 @@ def test_provider_change_after_preview_affects_only_next_run(tmp_path, gateway):
         assert client.post(SETTINGS, headers=headers, json=CONFIG).status_code == 200
         assert client.post("/api/runs", headers=origin, json=first).status_code == 202
         await_status(route, "awaiting_confirmation")
-        assert (
-            client.post(
-                SETTINGS, headers=headers, json={**OTHER, "base_url": gateway}
-            ).status_code
-            == 200
-        )
+        assert client.post(SETTINGS, headers=headers, json=OTHER).status_code == 200
         assert client.post(route + "/confirm", json={}).status_code == 403
         assert len(calls) == 1
         assert (
@@ -869,8 +863,8 @@ def test_provider_change_after_preview_affects_only_next_run(tmp_path, gateway):
         * 3
         + [
             (
-                gateway + "/chat/completions",
-                COURSE_MODEL,
+                HKCHAT_BASE_URL + "/chat/completions",
+                HKCHAT_MODEL,
                 OTHER["max_output_tokens"],
                 second["question"],
             )
@@ -881,3 +875,32 @@ def test_provider_change_after_preview_affects_only_next_run(tmp_path, gateway):
         if path.is_file():
             data = path.read_bytes()
             assert all(c["api_key"].encode() not in data for c in (CONFIG, OTHER))
+
+
+@no_network
+@pytest.mark.parametrize("explicit", [True, False])
+def test_hkchat_continuation_quotes_exact_fragment_with_utf8_position(explicit):
+    sent = []
+
+    def handle(request):
+        sent.append(json.loads(request.content))
+        return completion("Ready.")
+
+    options = {"thinking": {"type": "disabled"}}
+    config = GenericConfig(
+        **{
+            **CONFIG,
+            "base_url": HKCHAT_BASE_URL,
+            "model": HKCHAT_MODEL,
+            **(options if explicit else {}),
+        }
+    )
+    provider = GenericProvider(httpx.MockTransport(handle), config=config)
+    prefix = '@@WORK\n"Café"\npartial '
+    provider.send(**TURN, purpose="continue", prefix=prefix)
+    assert _reasoning(provider.public_config()) == _reasoning(sent[0]) == options
+    assert "chat_template_kwargs" not in sent[0]
+    saved, request = sent[0]["messages"][-2:]
+    assert saved["role"] == "user"
+    assert json.loads(saved["content"].split("\n", 1)[1]) == {"prefix": prefix}
+    assert request["content"].endswith(f"@@CONTINUE {len(prefix.encode('utf-8'))}")

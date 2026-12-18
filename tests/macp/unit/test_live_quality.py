@@ -148,6 +148,9 @@ def test_review_cannot_exceed_three_corrections(plan, review):
         "Confirmed facts: the estimates are reliable.",
         "I validated the references.",
         "We tested this application in Firefox.",
+        "We tested four combinations of portfolio inputs in the browser.",
+        "We tested the retirement scenarios using Python.",
+        "We tested four combinations of equity and cash and ran the application.",
         "All claims have been verified against the original sources cited.",
         "Verified via the official website.",
         "We tested this application in Chrome.",
@@ -717,3 +720,15 @@ def test_accept_supported_complete_artifacts_without_executing_them(filename, da
 def test_incomplete_or_unsupported_artifacts_are_rejected(filename, data):
     with pytest.raises(ValueError):
         inspect_artifact(filename, data, [])
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        "What we tested:",
+        "We tested four combinations: current and adjusted portfolio under base and stress cases.",
+        "We tested two scenarios for retirement withdrawals.",
+    ],
+)
+def test_projection_comparisons_are_not_software_execution_claims(line):
+    check_claims(line, [])
