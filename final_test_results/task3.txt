@@ -1,0 +1,47 @@
+@@FILE answer.md
+# MOCK REPORT: Lift B, the Chan Road door and the 9:00 pm classes
+
+**All materials, dates, figures and quotations in this report are mock; no event or figure is real.** This mock report traces how students, staff and visitors with mobility impairments reach teaching rooms in Lee Teaching Block, and sets the Estates Office’s August 2025 description of the building against a September 2026 security notice and a maintenance log.
+
+## What the materials establish
+
+Lee Teaching Block has floors G to 5. According to the building notes, Lift A serves floors G to 4 and stops there; Lift B serves floors G to 5, including floor 5. The main entrance has six steps; the step-free entrance is a side door on Chan Road. On the building notes, Lift B is the only lift listed for floor 5. Rooms 501 and 502, on that floor, host 14 courses this term, including three evening classes that end at 9:00 pm.
+
+The two conditions do not always hold together. The September 2026 security notice says the Chan Road side door is locked from 7:00 pm to 7:00 am, and asks people to use the main entrance. In effect, after 7:00 pm the notice offers only the stepped main entrance.
+
+The maintenance log records Lift B out of service from 3–21 October 2026 and again on 9–10 November 2026, with the cause not recorded. The log does not say how floor 5 is reached during those periods.
+
+Read together, the materials describe two conditions that must both hold: Lift B for floor 5, and the Chan Road side door for step-free entry. In term time the second condition fails from 7:00 pm, before three evening classes in Rooms 501 and 502 end at 9:00 pm. From 3 to 21 October, and again on 9–10 November, the first condition fails as well.
+
+The description differs from an earlier one. The Estates Office webpage, last updated in August 2025, states that Lee Teaching Block is “fully accessible”, that lifts serve all floors and that a step-free entrance is available. The 2026 security notice and the maintenance log record restrictions the webpage does not mention. This report does not conclude that the building is or is not accessible overall, and offers no view on legal compliance.
+
+Three groups are directly affected: students and staff with mobility impairments who need a step-free route; evening-class attendees in Rooms 501 and 502, who finish at 9:00 pm; and visitors.
+
+A self-selected student union online poll drew 41 responses. Seven respondents reported a mobility impairment, and five of those said they had missed a class, or arrived late, in this building this term. Because the poll was self-selected, it shows only what those respondents said; it does not measure how many people are affected, here or anywhere else.
+
+## What remains unknown
+
+The materials leave four questions open:
+
+- the cause and full scope of the Lift B outage;
+- how someone who cannot use the six steps reaches floor 5 after 7:00 pm, or during the outage;
+- whether other step-free routes exist;
+- whether the August 2025 Estates Office webpage is still accurate.
+
+No confirmed alternative step-free route is identified in the materials.
+
+---
+
+## Social media summary
+
+**Mock report — every event, material, date and figure below is fictional.** Reaching Rooms 501 and 502 on floor 5 of Lee Teaching Block requires both Lift B and the Chan Road side door, but each is unavailable at some times. The side door is locked from 7:00 pm to 7:00 am, yet three evening classes end at 9:00 pm. Lift B is out of service 3–21 October and 9–10 November 2026. The building notes list no other lift to floor 5; no other step-free route is identified in the materials. An August 2025 Estates Office webpage calls the block “fully accessible”. The materials leave open the outage’s cause, and how floor 5 is reached after 7:00 pm.
+
+---
+
+**Word counts, reported separately (manual whitespace count; headline, standfirst, section headings and production notes excluded from the article):** article body **452 words** (400–500); social media summary **117 words** (80–120, disclaimer included). Neither count includes the other section.
+
+**Assumed emphasis:** practical reachability of teaching rooms, with evening access to floor 5 during the Lift B outage as the central case, for students, staff and visitors.
+
+**Corrections declined:** none; the earlier singular headline was superseded by the fact-checker’s plural correction.
+
+@@END

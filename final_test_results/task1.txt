@@ -1,0 +1,458 @@
+@@FILE answer.html
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Equipment Lending — offline single file</title>
+<style>
+body{font:14px/1.45 system-ui,Arial,sans-serif;margin:0;padding:16px;background:#f6f7f9;color:#1b1f24}
+h1{font-size:20px;margin:0 0 8px}h2{font-size:15px;margin:0 0 8px}
+h3{font-size:12px;margin:12px 0 4px;text-transform:uppercase;letter-spacing:.04em;color:#48525e}
+section{background:#fff;border:1px solid #d8dde3;border-radius:6px;padding:12px;margin:0 0 12px}
+ul{margin:4px 0 0 18px;padding:0}
+.muted{color:#5a6470;font-size:12px}
+.row{display:flex;justify-content:space-between;gap:8px;align-items:center;border-top:1px solid #eef1f4;padding:6px 0}
+button{font:inherit;padding:4px 10px;border:1px solid #2f6fbf;background:#2f6fbf;color:#fff;border-radius:4px;cursor:pointer}
+button.alt{background:#fff;color:#2f6fbf}button.warn{background:#b3261e;border-color:#b3261e}
+table{width:100%;border-collapse:collapse;font-size:13px}
+th,td{text-align:left;border-bottom:1px solid #eef1f4;padding:4px 6px;vertical-align:top}
+tr.od td{background:#fdecea}
+.badge{font-size:11px;font-weight:700;color:#fff;background:#b3261e;border-radius:3px;padding:1px 5px}
+.badge.ok{background:#2e7d32}
+input,select{font:inherit;padding:4px;border:1px solid #c3cad2;border-radius:4px}
+#toast{position:fixed;left:50%;top:12px;transform:translateX(-50%);max-width:80%;padding:8px 14px;border-radius:6px;background:#323232;color:#fff;display:none;z-index:9}
+#toast.bad{background:#b3261e}
+.pass{color:#2e7d32;font-weight:700}.fail{color:#b3261e;font-weight:700}
+#resetPanel{border-color:#b3261e}
+code{background:#eef1f4;padding:0 3px;border-radius:3px}
+</style>
+</head>
+<body>
+<h1>Equipment Lending — offline single file</h1>
+
+<section>
+<h2>Run &amp; use</h2>
+<ul class="muted">
+<li><b>Open:</b> save this .html file, disconnect the network, double-click it. No scripts, styles, fonts or data are fetched; all state lives in this browser's localStorage under <code>equipLend.v1</code>. Use a normal (not private) window for the restart demo.</li>
+<li><b>Member:</b> type your name, press "Borrow (7 days)" on an available item. The due moment is exactly 168 hours (7 days) after the borrow moment. At most 2 unreturned items per member; a third is refused with the live count. Returns are recorded by the manager.</li>
+<li><b>Member identity:</b> names are trimmed and case-insensitive — "Sam" and " sam " are one member, "Sam" and "Samuel" are two; the 2-item cap counts per normalised name. There is no login.</li>
+<li><b>Manager:</b> "Outstanding loans" lists member, item, borrow date, due date and on-time/OVERDUE, with "Record return". "Items &amp; maintenance" marks or clears maintenance (blocks borrowing, visible to members). A loan can be recorded for a member.</li>
+<li><b>Checks:</b> press "Run checks". The panel calls the same core functions as the UI and computes PASS/FAIL live at click time — no outcome is stored or pre-filled.</li>
+<li><b>Persistence:</b> every borrow, return, maintenance change and reset writes the state; close the tab completely and reopen the file to see it restored. "Reset to mock data" is a separate red panel that asks for confirmation.</li>
+</ul>
+</section>
+
+<section>
+<h2>Member view</h2>
+<label>Your name: <input id="mname" placeholder="e.g. Sam" autocomplete="off"></label>
+<p id="cap" class="muted"></p>
+<h3>Available items</h3><div id="avail"></div>
+<h3>My active loans</h3><div id="mine"></div>
+<h3>Unavailable right now</h3><div id="unavail"></div>
+</section>
+
+<section>
+<h2>Manager view</h2>
+<h3>Outstanding loans</h3><div id="outst"></div>
+<h3>Record a loan on behalf of a member</h3>
+<div class="row"><input id="mgrName" placeholder="Member name" autocomplete="off"><select id="mgrItem"></select><button id="mgrAdd">Record loan</button></div>
+<h3>Items &amp; maintenance</h3><div id="maint"></div>
+</section>
+
+<section>
+<h2>Self-check panel (same core functions as the UI)</h2>
+<button id="runChecks">Run checks</button>
+<button id="refresh" class="alt">Refresh view</button>
+<div id="results" class="muted">No run yet — press "Run checks".</div>
+</section>
+
+<section>
+<h2>Delivery notes &amp; rule-to-evidence</h2>
+<details>
+<summary class="muted">Expand the reproduction table (what to do, what to expect)</summary>
+<p class="muted">Evidence status: the checks below are computed by this page when you press "Run checks"; nobody has recorded their results in this file. If a rule is broken you will see FAIL with the measured value.</p>
+<table>
+<thead><tr><th>Rule</th><th>Checks</th><th>Manual steps</th><th>Expected on screen</th></tr></thead>
+<tbody>
+<tr><td>1 — 7-day borrow, item becomes unavailable</td><td>R1a, R1b</td><td>Borrow an available item as "Ann"; note borrowed and due times; type "Bob" and look for the same item</td><td>Item leaves "Available items", shows "on loan" under "Unavailable right now"; borrower's row shows borrowed and due 168 h apart; Bob's attempt is refused "Item is already on loan."</td></tr>
+<tr><td>2 — max 2 concurrent items</td><td>R2a, R2b</td><td>Borrow two items as "Sam", then press Borrow on a third; then have the manager record a return and try again</td><td>Counter reads "Sam: 2 / 2 items on loan — limit reached"; third attempt refused with "already holds 2 of 2 allowed items"; after a return the borrow succeeds and the counter returns to 2/2</td></tr>
+<tr><td>3 — outstanding list, overdue flag, returns</td><td>R3a, R3b, R3c</td><td>Open manager "Outstanding loans"; to force an overdue row, set a loan's <code>dueAt</code> to a past time in DevTools → Application → Local Storage (key <code>equipLend.v1</code>) and reload; then press "Record return"</td><td>Row shows member, item, borrow date, due date, badge; past-due row is tinted red with OVERDUE and "overdue by n d"; a loan exactly at its due instant shows "on time"; return removes the row and the item returns to "Available items"</td></tr>
+<tr><td>4 — maintenance blocks borrowing</td><td>R4a, R4b</td><td>Press "Mark maintenance" on an available item, then try to borrow it; then "Clear maintenance" and borrow</td><td>Item shows "under maintenance" to members with no borrow button; a forced attempt reports "Item is under maintenance — it cannot be borrowed."; after clearing, the borrow succeeds</td></tr>
+<tr><td>Persistence across restart</td><td>P1, P2</td><td>Borrow an item and mark another under maintenance, close the tab completely, reopen the file</td><td>Same loan and same maintenance flag restored; P1 round-trips the UI's own save()/loadState() path on a scratch key; P2 confirms <code>equipLend.v1</code> holds the current state</td></tr>
+</tbody>
+</table>
+<p class="muted">Known limits: "7 days" is exactly 168 h, so a borrow spanning a daylight-saving change can land one clock-hour off the same time of day. Storage is per browser profile and origin (<code>file://</code>) — clearing site data, a private window or another browser will not show the previous state. An item on loan must be returned before it can be flagged for maintenance.</p>
+</details>
+</section>
+
+<section id="resetPanel">
+<h2>Reset / demo data (separate from normal use)</h2>
+<p class="muted">Clears every loan, return and maintenance flag and re-seeds the 10 mock items as available, through the same save() path as normal mutations. Asks for confirmation.</p>
+<button id="resetBtn" class="warn">Reset to mock data</button>
+</section>
+
+<div id="toast"></div>
+<script>
+"use strict";
+var KEY = "equipLend.v1";
+var WEEK = 7 * 86400000;
+var SEED = [
+  {id:"EQ-01", label:"DSLR Camera",      category:"Camera",   status:"available"},
+  {id:"EQ-02", label:"Video Tripod",     category:"Support",  status:"available"},
+  {id:"EQ-03", label:"Wireless Mic Kit", category:"Audio",    status:"available"},
+  {id:"EQ-04", label:"Handheld Mic",     category:"Audio",    status:"available"},
+  {id:"EQ-05", label:"Projector",        category:"AV",       status:"available"},
+  {id:"EQ-06", label:"Projector Screen", category:"AV",       status:"available"},
+  {id:"EQ-07", label:"LED Light Panel",  category:"Lighting", status:"available"},
+  {id:"EQ-08", label:"Powered Speaker",  category:"Audio",    status:"available"},
+  {id:"EQ-09", label:"Laptop HDMI Kit",  category:"Cables",   status:"available"},
+  {id:"EQ-10", label:"Extension Reel",   category:"Power",    status:"available"}
+];
+function clone(o){ return JSON.parse(JSON.stringify(o)); }
+function seedState(){ return {items:clone(SEED), loans:[]}; }
+function normName(n){ return String(n == null ? "" : n).trim().toLowerCase(); }
+function esc(s){ return String(s == null ? "" : s).replace(/[&<>"']/g, function(c){
+  return {"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]; }); }
+function fmt(iso){ var d = new Date(iso); return isNaN(d.getTime()) ? "—" : d.toLocaleString(); }
+function statusLabel(s){ return s === "on_loan" ? "on loan" : (s === "maintenance" ? "under maintenance" : "available"); }
+
+/* save()/loadState() are the only storage path: mutations, reset, startup, checks. */
+function save(state, key){ localStorage.setItem(key || KEY, JSON.stringify(state)); return true; }
+function loadState(key){
+  key = key || KEY;
+  var raw = null;
+  try { raw = localStorage.getItem(key); } catch(e) { raw = null; }
+  if (raw) {
+    try {
+      var p = JSON.parse(raw);
+      if (p && Array.isArray(p.items) && Array.isArray(p.loans) && p.items.length === SEED.length) return p;
+    } catch(e) {}
+  }
+  var s = seedState();
+  try { save(s, key); } catch(e) {}
+  return s;
+}
+
+var Core = {
+  item: function(S, id){
+    for (var i = 0; i < S.items.length; i++) if (S.items[i].id === id) return S.items[i];
+    return null;
+  },
+  activeLoans: function(S, name){
+    var n = normName(name);
+    if (!n) return [];
+    return S.loans.filter(function(l){ return !l.returnedAt && normName(l.memberName) === n; });
+  },
+  isOverdue: function(loan, now){
+    if (!loan || loan.returnedAt) return false;
+    return new Date(loan.dueAt).getTime() < now;   /* strict: equal to due is NOT overdue */
+  },
+  dueInfo: function(loan, now){
+    var diff = new Date(loan.dueAt).getTime() - now;
+    if (diff < 0) return "overdue by " + Math.ceil(-diff / 86400000) + " d";
+    if (diff === 0) return "due now";
+    var d = Math.ceil(diff / 86400000);
+    return d <= 0 ? "due now" : "in " + d + " d";
+  },
+  borrow: function(S, name, itemId, now){
+    var clean = String(name == null ? "" : name).trim();
+    if (!clean) return {ok:false, msg:"Type your name first."};
+    var it = Core.item(S, itemId);
+    if (!it) return {ok:false, msg:"No such item: " + itemId};
+    if (it.status === "maintenance") return {ok:false, msg:"Item is under maintenance — it cannot be borrowed."};
+    if (it.status === "on_loan") return {ok:false, msg:"Item is already on loan."};
+    var mine = Core.activeLoans(S, clean);
+    if (mine.length >= 2) return {ok:false, msg:"Limit reached: " + clean + " already holds 2 of 2 allowed items."};
+    var loan = {
+      id: "L-" + now.toString(36) + "-" + Math.floor(Math.random() * 1e6).toString(36),
+      itemId: it.id, memberName: clean,
+      borrowedAt: new Date(now).toISOString(),
+      dueAt: new Date(now + WEEK).toISOString(),
+      returnedAt: null
+    };
+    S.loans.push(loan);
+    it.status = "on_loan";
+    return {ok:true, loan:loan, item:it, msg:"Borrowed " + it.label + " — due " + fmt(loan.dueAt) + " (168 h / 7 days)."};
+  },
+  giveBack: function(S, loanId, now){
+    var loan = null;
+    for (var i = 0; i < S.loans.length; i++) if (S.loans[i].id === loanId) loan = S.loans[i];
+    if (!loan) return {ok:false, msg:"No such loan."};
+    if (loan.returnedAt) return {ok:false, msg:"That loan was already returned."};
+    loan.returnedAt = new Date(now).toISOString();
+    var it = Core.item(S, loan.itemId);
+    if (it) it.status = "available";
+    return {ok:true, loan:loan, item:it, msg:"Returned " + (it ? it.label : loan.itemId) + " — item is available again."};
+  },
+  setMaintenance: function(S, itemId, on){
+    var it = Core.item(S, itemId);
+    if (!it) return {ok:false, msg:"No such item: " + itemId};
+    if (on) {
+      if (it.status === "on_loan") return {ok:false, msg:"Item is on loan — record its return before setting maintenance."};
+      it.status = "maintenance";
+      return {ok:true, item:it, msg:it.id + " marked under maintenance — borrowing blocked."};
+    }
+    if (it.status === "on_loan") return {ok:false, msg:"Item is on loan — clear it after the return."};
+    it.status = "available";
+    return {ok:true, item:it, msg:"Maintenance cleared for " + it.id + " — borrowable again."};
+  }
+};
+
+var S = loadState();
+var toastTimer = null;
+
+function toast(msg, bad){
+  var t = document.getElementById("toast");
+  t.textContent = msg; t.className = bad ? "bad" : ""; t.style.display = "block";
+  if (toastTimer) clearTimeout(toastTimer);
+  toastTimer = setTimeout(function(){ t.style.display = "none"; }, 5000);
+}
+function commit(){
+  try { save(S); } catch(e) { toast("Storage write failed: " + e.message, true); }
+  render();
+}
+
+function render(){
+  var nameEl = document.getElementById("mname");
+  var name = nameEl ? nameEl.value : "";
+  var now = Date.now();
+  var mine = Core.activeLoans(S, name);
+
+  document.getElementById("cap").textContent = normName(name)
+    ? name.trim() + ": " + mine.length + " / 2 items on loan" + (mine.length >= 2 ? " — limit reached" : "")
+    : "Type your name to borrow (max 2 items at a time).";
+
+  var avail = S.items.filter(function(i){ return i.status === "available"; });
+  document.getElementById("avail").innerHTML = avail.length
+    ? avail.map(function(i){
+        return '<div class="row"><span><b>' + esc(i.label) + '</b> <span class="muted">' +
+          esc(i.id) + ' · ' + esc(i.category) + '</span></span>' +
+          '<button data-act="borrow" data-id="' + esc(i.id) + '">Borrow (7 days)</button></div>';
+      }).join("")
+    : '<p class="muted">No items available right now.</p>';
+
+  document.getElementById("mine").innerHTML = !normName(name)
+    ? '<p class="muted">Type your name above.</p>'
+    : (mine.length ? mine.map(function(l){
+        var it = Core.item(S, l.itemId) || {label:l.itemId, id:l.itemId};
+        var od = Core.isOverdue(l, now);
+        return '<div class="row"><span><b>' + esc(it.label) + '</b> <span class="muted">' +
+          esc(it.id) + ' — borrowed ' + fmt(l.borrowedAt) + ' · due ' + fmt(l.dueAt) + '</span></span>' +
+          '<span>' + (od ? '<span class="badge">OVERDUE</span>' : '<span class="badge ok">on time</span>') +
+          ' <span class="muted">' + esc(Core.dueInfo(l, now)) + '</span></span></div>';
+      }).join("") : '<p class="muted">No active loans.</p>');
+
+  var un = S.items.filter(function(i){ return i.status !== "available"; });
+  document.getElementById("unavail").innerHTML = un.length
+    ? un.map(function(i){
+        return '<div class="row"><span><b>' + esc(i.label) + '</b> <span class="muted">' +
+          esc(i.id) + ' · ' + esc(i.category) + '</span></span><span class="muted">' +
+          esc(statusLabel(i.status)) + '</span></div>';
+      }).join("")
+    : '<p class="muted">Everything is available.</p>';
+
+  var out = S.loans.filter(function(l){ return !l.returnedAt; });
+  document.getElementById("outst").innerHTML = out.length
+    ? '<table><thead><tr><th>Member</th><th>Item</th><th>Borrowed</th><th>Due</th><th>Status</th><th></th></tr></thead><tbody>' +
+      out.map(function(l){
+        var it = Core.item(S, l.itemId) || {label:l.itemId};
+        var od = Core.isOverdue(l, now);
+        return '<tr' + (od ? ' class="od"' : '') + '><td>' + esc(l.memberName) + '</td>' +
+          '<td>' + esc(it.label) + ' <span class="muted">' + esc(l.itemId) + '</span></td>' +
+          '<td>' + fmt(l.borrowedAt) + '</td><td>' + fmt(l.dueAt) + '</td>' +
+          '<td>' + (od ? '<span class="badge">OVERDUE</span>' : '<span class="badge ok">on time</span>') +
+          ' <span class="muted">' + esc(Core.dueInfo(l, now)) + '</span></td>' +
+          '<td><button data-act="return" data-id="' + esc(l.id) + '">Record return</button></td></tr>';
+      }).join("") + '</tbody></table>'
+    : '<p class="muted">No outstanding loans.</p>';
+
+  document.getElementById("maint").innerHTML = S.items.map(function(i){
+    var b = i.status === "maintenance"
+      ? '<button data-act="maintOff" data-id="' + esc(i.id) + '" class="alt">Clear maintenance</button>'
+      : '<button data-act="maintOn" data-id="' + esc(i.id) + '" class="alt">Mark maintenance</button>';
+    return '<div class="row"><span><b>' + esc(i.label) + '</b> <span class="muted">' +
+      esc(i.id) + ' · ' + esc(i.category) + '</span></span><span class="muted">' +
+      esc(statusLabel(i.status)) + '</span>' + b + '</div>';
+  }).join("");
+
+  var sel = document.getElementById("mgrItem");
+  var prev = sel.value;
+  sel.innerHTML = avail.map(function(i){
+    return '<option value="' + esc(i.id) + '">' + esc(i.id + " — " + i.label) + '</option>';
+  }).join("");
+  if (prev) for (var k = 0; k < sel.options.length; k++) if (sel.options[k].value === prev) sel.value = prev;
+  sel.disabled = avail.length === 0;
+  document.getElementById("mgrAdd").disabled = avail.length === 0;
+}
+
+function uiBorrow(itemId){
+  var r = Core.borrow(S, document.getElementById("mname").value, itemId, Date.now());
+  if (!r.ok) { toast(r.msg, true); render(); return; }
+  commit(); toast(r.msg, false);
+}
+function uiReturn(loanId){
+  var r = Core.giveBack(S, loanId, Date.now());
+  if (!r.ok) { toast(r.msg, true); render(); return; }
+  commit(); toast(r.msg, false);
+}
+function uiMaint(itemId, on){
+  var r = Core.setMaintenance(S, itemId, on);
+  if (!r.ok) { toast(r.msg, true); render(); return; }
+  commit(); toast(r.msg, false);
+}
+function uiMgrAdd(){
+  var r = Core.borrow(S, document.getElementById("mgrName").value, document.getElementById("mgrItem").value, Date.now());
+  if (!r.ok) { toast(r.msg, true); render(); return; }
+  commit(); toast("Manager recorded: " + r.msg, false);
+}
+function doReset(){
+  if (!confirm("Reset to mock data? This clears all loans, returns and maintenance flags.")) return;
+  S = seedState();
+  commit();
+  toast("Reset: 10 items available, all loans cleared.", false);
+}
+
+document.addEventListener("click", function(e){
+  var b = e.target.closest ? e.target.closest("button[data-act]") : null;
+  if (!b) return;
+  var act = b.getAttribute("data-act"), id = b.getAttribute("data-id");
+  if (act === "borrow") uiBorrow(id);
+  else if (act === "return") uiReturn(id);
+  else if (act === "maintOn") uiMaint(id, true);
+  else if (act === "maintOff") uiMaint(id, false);
+});
+
+function runChecks(){
+  var out = [];
+  var now = Date.now();
+  function add(id, title, fn){
+    var res;
+    try { res = fn(); } catch (e) { res = {ok:false, detail:"exception: " + e.message}; }
+    out.push({id:id, title:title, ok:!!res.ok, detail:res.detail || ""});
+  }
+
+  add("R1a", "Rule 1 — due date = borrow moment + 7 days (strict ms equality)", function(){
+    var s = seedState(), b = Core.borrow(s, "Ann", "EQ-01", now);
+    if (!b.ok) return {ok:false, detail:"borrow refused: " + b.msg};
+    var got = new Date(b.loan.dueAt).getTime() - new Date(b.loan.borrowedAt).getTime();
+    return {ok: got === WEEK, detail:"dueAt-borrowedAt = " + got + " ms; expected " + WEEK + " ms"};
+  });
+
+  add("R1b", "Rule 1 — borrowed item shows on loan and cannot be borrowed by another member", function(){
+    var s = seedState(), b = Core.borrow(s, "Ann", "EQ-01", now);
+    if (!b.ok) return {ok:false, detail:"first borrow refused: " + b.msg};
+    var two = Core.borrow(s, "Bob", "EQ-01", now + 1000);
+    var it = Core.item(s, "EQ-01");
+    return {ok: it.status === "on_loan" && two.ok === false,
+      detail:"status=" + it.status + "; second borrow ok=" + two.ok + " (" + two.msg + ")"};
+  });
+
+  add("R2a", "Rule 2 — two simultaneous loans allowed (count from activeLoans)", function(){
+    var s = seedState();
+    var a = Core.borrow(s, "Cara", "EQ-02", now);
+    var b = Core.borrow(s, " Cara ", "EQ-03", now + 1000);
+    var n = Core.activeLoans(s, "cara").length;
+    return {ok: a.ok && b.ok && n === 2, detail:"loan1 ok=" + a.ok + ", loan2 ok=" + b.ok + ", active count=" + n + " / 2"};
+  });
+
+  add("R2b", "Rule 2 — third simultaneous loan refused with the live count in the message", function(){
+    var s = seedState();
+    Core.borrow(s, "Cara", "EQ-02", now);
+    Core.borrow(s, "Cara", "EQ-03", now + 1000);
+    var third = Core.borrow(s, "Cara", "EQ-04", now + 2000);
+    var n = Core.activeLoans(s, "Cara").length;
+    return {ok: third.ok === false && n === 2 && /2 of 2/.test(third.msg),
+      detail:"third ok=" + third.ok + '; msg="' + third.msg + '"; active count=' + n};
+  });
+
+  add("R3a", "Rule 3 — overdue is strict: due < now is overdue", function(){
+    var l = {itemId:"EQ-01", memberName:"Ann", dueAt:new Date(now - 86400000).toISOString(), returnedAt:null};
+    return {ok: Core.isOverdue(l, now) === true, detail:"dueAt = now - 1 day → isOverdue = " + Core.isOverdue(l, now)};
+  });
+
+  add("R3b", "Rule 3 — not overdue exactly at the due instant or 1 ms before it", function(){
+    var eq = {dueAt:new Date(now).toISOString(), returnedAt:null};
+    var fut = {dueAt:new Date(now + 1).toISOString(), returnedAt:null};
+    return {ok: Core.isOverdue(eq, now) === false && Core.isOverdue(fut, now) === false,
+      detail:"due == now → " + Core.isOverdue(eq, now) + "; due = now + 1 ms → " + Core.isOverdue(fut, now)};
+  });
+
+  add("R3c", "Rule 3 — recording a return clears the loan and restores the item to available", function(){
+    var s = seedState(), b = Core.borrow(s, "Dan", "EQ-01", now);
+    if (!b.ok) return {ok:false, detail:"borrow refused: " + b.msg};
+    var r = Core.giveBack(s, b.loan.id, now + 60000);
+    var it = Core.item(s, "EQ-01");
+    var back = Core.borrow(s, "Eve", "EQ-01", now + 120000);
+    return {ok: r.ok && !!b.loan.returnedAt && it.status === "available" && back.ok,
+      detail:"returnedAt set=" + !!b.loan.returnedAt + "; status=" + it.status + "; re-borrow by Eve ok=" + back.ok};
+  });
+
+  add("R4a", "Rule 4 — maintenance blocks borrowing", function(){
+    var s = seedState();
+    var m = Core.setMaintenance(s, "EQ-07", true);
+    var b = Core.borrow(s, "Fay", "EQ-07", now);
+    return {ok: m.ok && Core.item(s, "EQ-07").status === "maintenance" && b.ok === false && /maintenance/.test(b.msg),
+      detail:"flag set=" + m.ok + "; status=" + Core.item(s, "EQ-07").status + "; borrow ok=" + b.ok + " (" + b.msg + ")"};
+  });
+
+  add("R4b", "Rule 4 — clearing maintenance restores a borrowable state", function(){
+    var s = seedState();
+    Core.setMaintenance(s, "EQ-07", true);
+    var c = Core.setMaintenance(s, "EQ-07", false);
+    var b = Core.borrow(s, "Fay", "EQ-07", now + 1000);
+    return {ok: c.ok && Core.item(s, "EQ-07").status === "on_loan" && b.ok === true,
+      detail:"cleared=" + c.ok + "; borrow after clearing ok=" + b.ok};
+  });
+
+  add("P1", "Persistence — save() then loadState() round-trip (the UI's own write/read path)", function(){
+    var k = "equipLend.check." + now;
+    var s = seedState();
+    var b = Core.borrow(s, "Pat", "EQ-05", now);
+    var m = Core.setMaintenance(s, "EQ-08", true);
+    save(s, k);
+    var back = loadState(k);
+    var loan = back.loans.filter(function(l){ return !l.returnedAt && normName(l.memberName) === "pat"; })[0];
+    var flag = Core.item(back, "EQ-08");
+    var ok = !!b.ok && !!m.ok && !!loan && loan.itemId === "EQ-05" &&
+             new Date(loan.dueAt).getTime() - new Date(loan.borrowedAt).getTime() === WEEK &&
+             !!flag && flag.status === "maintenance";
+    try { localStorage.removeItem(k); } catch(e) {}
+    return {ok:ok, detail: ok
+      ? "loadState() returned Pat's EQ-05 loan (7-day due) and the EQ-08 maintenance flag"
+      : "round-trip lost data (loan=" + JSON.stringify(loan || null) + ", EQ-08=" + (flag ? flag.status : "missing") + ")"};
+  });
+
+  add("P2", "Persistence — live key " + KEY + " matches the current in-memory state", function(){
+    var raw = null;
+    try { raw = localStorage.getItem(KEY); } catch(e) { raw = null; }
+    if (!raw) return {ok:false, detail:"key " + KEY + " is missing"};
+    var p = JSON.parse(raw);
+    return {ok: p.items.length === 10 && p.items.length === S.items.length && p.loans.length === S.loans.length,
+      detail:"stored items=" + p.items.length + ", stored loans=" + p.loans.length +
+             "; in-memory items=" + S.items.length + ", loans=" + S.loans.length};
+  });
+
+  var pass = out.filter(function(r){ return r.ok; }).length;
+  document.getElementById("results").innerHTML =
+    '<h3>Results for this run (' + pass + " / " + out.length + ' passed)</h3>' +
+    out.map(function(r){
+      return '<div class="row"><span><span class="' + (r.ok ? "pass" : "fail") + '">' +
+        (r.ok ? "PASS" : "FAIL") + '</span> <b>' + esc(r.id) + '</b> ' + esc(r.title) +
+        '</span></div><div class="muted" style="padding:0 0 6px 6px">' + esc(r.detail) + '</div>';
+    }).join("") +
+    '<p class="muted">Computed at click time from the shared Core functions; no outcomes are stored.</p>';
+}
+
+document.getElementById("mname").addEventListener("input", render);
+document.getElementById("mgrAdd").addEventListener("click", uiMgrAdd);
+document.getElementById("runChecks").addEventListener("click", runChecks);
+document.getElementById("refresh").addEventListener("click", function(){ render(); toast("View refreshed.", false); });
+document.getElementById("resetBtn").addEventListener("click", doReset);
+
+render();
+setInterval(render, 15000);   /* overdue badge appears without user interaction */
+</script>
+</body>
+</html>
+@@END

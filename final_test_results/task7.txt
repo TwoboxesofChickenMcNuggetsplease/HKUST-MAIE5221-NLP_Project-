@@ -1,0 +1,725 @@
+@@FILE answer.html
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Workshop Registration — offline single-file app</title>
+<style>
+body{font-family:system-ui,Arial,sans-serif;max-width:960px;margin:1rem auto;padding:0 1rem;line-height:1.45;color:#111}
+h1{font-size:1.35rem}h2{font-size:1.1rem;margin-top:1.6rem}h3{font-size:1rem;margin:.6rem 0 .3rem}h4{font-size:.9rem;margin:.6rem 0 .2rem}
+button{padding:.3rem .7rem;cursor:pointer;margin-right:.35rem}
+button[disabled]{opacity:.5;cursor:not-allowed}
+input[type=text]{padding:.25rem;min-width:14rem}
+.card{border:1px solid #bbb;border-radius:6px;padding:.6rem .8rem;margin:.6rem 0;background:#fafafa}
+.badge{display:inline-block;padding:.05rem .5rem;border-radius:10px;border:1px solid #666;font-size:.85rem}
+.b-confirmed{background:#dff3e0}.b-waiting{background:#fff2cc}.b-none{background:#eee}
+.meta{color:#333;font-size:.9rem;margin:.25rem 0}
+#status-line{min-height:1.4em;background:#eef;padding:.3rem .5rem;border-radius:4px;margin:.5rem 0}
+table{border-collapse:collapse;width:100%;font-size:.82rem;margin-top:.5rem}
+th,td{border:1px solid #bbb;padding:.25rem .4rem;text-align:left;vertical-align:top}
+.pass{color:#0a6b1e;font-weight:bold}.fail{color:#a00;font-weight:bold}
+ul,ol{margin:.2rem 0 .6rem 1.2rem;padding:0}
+small{color:#444}
+code{background:#eee;padding:0 .2rem}
+</style>
+</head>
+<body>
+<h1>Workshop Registration — offline single-file app</h1>
+
+<nav aria-label="View switcher">
+  <button type="button" id="btn-member">Member view</button>
+  <button type="button" id="btn-organizer">Organizer view</button>
+</nav>
+
+<p>
+  <label for="member-name">Your name:</label>
+  <input type="text" id="member-name" autocomplete="off" placeholder="e.g. Alice Chan">
+  <small id="name-hint"></small>
+</p>
+<p id="status-line" role="status" aria-live="polite"></p>
+
+<section id="view-member">
+  <h2>Member view</h2>
+  <div id="member-sessions"></div>
+</section>
+
+<section id="view-organizer" hidden>
+  <h2>Organizer view</h2>
+  <p class="meta">Check-in is available only on confirmed rows. Waiting-list members show “Not eligible”.</p>
+  <div id="org-sessions"></div>
+</section>
+
+<section id="panel-checks">
+  <h2>Rule checks (self-test)</h2>
+  <p class="meta">These checks run in your browser when you press the button; results are not pre-recorded. Each check calls the same <code>Core.*</code> functions the UI calls, on a fresh copy of the seed data, and writes nothing to localStorage.</p>
+  <button type="button" id="btn-checks">Run all checks</button>
+  <button type="button" id="btn-checks-again">Run again</button>
+  <p id="check-summary" class="meta">Not run yet.</p>
+  <table id="check-table">
+    <thead><tr><th>Check</th><th>Rule</th><th>Expected</th><th>Actual</th><th>Result</th></tr></thead>
+    <tbody></tbody>
+  </table>
+</section>
+
+<section id="section-instructions">
+  <h2>Run instructions</h2>
+  <ol>
+    <li>Save this file as <code>app.html</code> and open it by double-clicking (file:// is fine). No server, install or internet connection is needed.</li>
+    <li>Type your name, switch between <em>Member view</em> and <em>Organizer view</em> in the header, and use Register / Cancel / the check-in boxes.</li>
+    <li>Press <em>Run all checks</em> to execute the built-in rule checks in your browser.</li>
+    <li>Press <em>Reset to seed data</em> at the bottom to restore the three demo sessions and wipe saved records.</li>
+  </ol>
+</section>
+
+<section id="section-assumptions">
+  <h2>Assumptions</h2>
+  <ul>
+    <li>localStorage is the only data store; there is no server, database or network call. Data is per browser profile and machine; clearing site data removes it.</li>
+    <li>A member is identified by the name they type (no login, no password). Names are compared case- and whitespace-insensitively.</li>
+    <li>One browser profile = one shared record set; no multi-device sync. Anyone at the keyboard can open the Organizer view or press Reset.</li>
+    <li>Check-in means “marked present”; there is no attendance history.</li>
+    <li>Waiting-list positions are derived from a monotonic arrival sequence, so renumbering after a cancellation is automatic.</li>
+    <li>Stored data is validated for JSON validity, schema version, shape and basic invariants (known session ids, unique order sequence numbers, confirmed count ≤ capacity). Anything else falls back to the seed; no repair of odd values.</li>
+  </ul>
+</section>
+
+<section id="section-evidence">
+  <h2>Per-rule evidence (reproduction steps)</h2>
+  <p class="meta">Run these by hand in the app. The PASS results you see in the panel above come from the checks actually executing in your browser, not from this file asserting them.</p>
+  <table>
+    <thead><tr><th>Rule</th><th>Steps</th><th>Expected result on screen</th></tr></thead>
+    <tbody>
+      <tr><td>Seed / Rule 1 — view sessions</td><td>Open the file (or press Reset to seed data). Look at Member view with no name typed.</td><td>Three cards: <em>S1 · Python Basics (Beginner)</em> Capacity 4 · Confirmed 4 · Remaining 0 (full at first load); <em>S2 · Arduino &amp; Sensors</em> 5 · 4 · 1; <em>S3 · Public Speaking</em> 6 · 1 · 5. Badges read “Not registered”; action buttons disabled with “Enter your name first”.</td></tr>
+      <tr><td>Rule 1 — register / cancel / status</td><td>Type <em>Zoe Chan</em>. In Member view press Register on S3.</td><td>Status line: “Confirmed for S3.” S3 shows Capacity 6 · Confirmed 2 · Remaining 4 and badge “Confirmed”. Press Cancel → “Registration cancelled.”, badge back to “Not registered”.</td></tr>
+      <tr><td>Rule 2 — no duplicate registration</td><td>Type <em>Alice Chan</em> (already in S1) and press Register on S1. Then try <em>&nbsp;alice&nbsp;&nbsp;CHAN&nbsp;</em>.</td><td>“Alice Chan is already registered for S1.” Confirmed count stays 4; nothing is added; remaining stays 0; badge unchanged.</td></tr>
+      <tr><td>Rule 3 — waiting list FIFO</td><td>Register <em>Test One</em> on S1 (full) → then <em>Test Two</em> → then <em>Test Three</em>. Open Organizer view.</td><td>Each join prints “Session full — you are on the waiting list (#1/#2/#3)”. Organizer S1 waiting list shows #1 Test One, #2 Test Two, #3 Test Three; the confirmed roster still lists the original four.</td></tr>
+      <tr><td>Rule 3 — promotion on confirmed cancel</td><td>Back in Member view as <em>Alice Chan</em>, press Cancel on S1.</td><td>“Cancelled. Test One promoted from the waiting list.” Test One appears under Confirmed with an unticked check-in box; waiting list renumbers to #1 Test Two, #2 Test Three; confirmed stays 4/4.</td></tr>
+      <tr><td>Rule 3 — cancelling a waiting place</td><td>On full S1 join as <em>Test One</em>, <em>Test Two</em>, <em>Test Three</em>; then cancel as <em>Test Two</em>.</td><td>“Registration cancelled.” Organizer S1 waiting list becomes #1 Test One, #2 Test Three; the four confirmed participants are unchanged and no promotion occurs.</td></tr>
+      <tr><td>Rule 3 — cancel with empty queue</td><td>As <em>Ivy Cheung</em>, register and then cancel on S3 (no waiters).</td><td>Place removed, remaining goes back to 5, no promotion, no error.</td></tr>
+      <tr><td>Rule 3 — capacity boundary</td><td>In Member view register five new names on S3 (e.g. Cap One … Cap Five) to reach Confirmed 6/6, then register <em>Cap Six</em>.</td><td>After the fifth name S3 shows Capacity 6 · Confirmed 6 · Remaining 0 and your badge reads “Confirmed”; Cap Six then shows “Waiting list (#1)” and appears as #1 in the organizer waiting list.</td></tr>
+      <tr><td>Rule 3 — cascade</td><td>With three waiters on S1, cancel three confirmed members one after another.</td><td>Each cancel promotes exactly one waiter in arrival order; the final confirmed count equals capacity 4 and the queue reads “Empty.”</td></tr>
+      <tr><td>Rule 4 — organizer list + check-in</td><td>Open Organizer view, tick the “Checked in” box next to a confirmed participant in S2, then reload the page.</td><td>The box stays ticked and the row shows “✓ checked in”, and the flag survives the reload.</td></tr>
+      <tr><td>Rule 4 — check-in refused for waiting</td><td>Open Organizer view while S1 has waiting members.</td><td>Waiting rows show “Not eligible” and have no checkbox at all; only confirmed rows offer a check-in box.</td></tr>
+      <tr><td>Persistence — reload / restart</td><td>Register two members, cancel one, promote one waiter, tick one check-in; then press F5 and also close and reopen the file.</td><td>Identical sessions, registrations, waiting order and check-in flags after both reloads; the status line says data was loaded from localStorage.</td></tr>
+      <tr><td>Persistence — reset</td><td>Press “Reset to seed data” and confirm, then reload.</td><td>S1 full again (4/4), S2 4/5, S3 1/6, queues empty, all check-ins cleared, Member view shown — and that state survives the reload.</td></tr>
+      <tr><td>Self-test panel</td><td>Press “Run all checks”.</td><td>One row per check with PASS/FAIL and a summary “n/n passed”, computed live from this run in your browser.</td></tr>
+    </tbody>
+  </table>
+</section>
+
+<section id="delivery">
+  <h2>Delivery notes</h2>
+  <p><strong>No install, no server, no network:</strong> all HTML, CSS and JS live in this one file; there are no external URLs, fonts, packages or fetches. Records persist in this browser profile's localStorage (key <code>workshop-reg.v1</code>) across reload and restart.</p>
+  <p><strong>Known limitations:</strong> identity is the typed name only (no auth) — anyone can use the Organizer view or Reset; data does not sync across devices or profiles; check-in has no history beyond the current flag; a hand-edited stored value that violates the invariants listed under Assumptions is rejected and the seed is loaded instead of being repaired.</p>
+  <p><strong>Where PASS comes from:</strong> no result is shipped pre-recorded. Every PASS/FAIL is produced live in your browser when you press “Run all checks”; the panel calls the same core functions as the buttons, and the table above states what you should see by hand.</p>
+</section>
+
+<footer style="margin:2rem 0 3rem">
+  <button type="button" id="btn-reset">Reset to seed data</button>
+</footer>
+
+<script>
+"use strict";
+
+/* ---------- (a) seed data ---------- */
+const SEED = {
+  schemaVersion: 1,
+  seq: 10,
+  sessions: [
+    { id: "S1", title: "S1 · Python Basics (Beginner)", capacity: 4 },
+    { id: "S2", title: "S2 · Arduino & Sensors", capacity: 5 },
+    { id: "S3", title: "S3 · Public Speaking", capacity: 6 }
+  ],
+  registrations: [
+    { sessionId: "S1", memberName: "Alice Chan", nameKey: "alice chan", status: "confirmed", orderSeq: 1, checkedIn: false },
+    { sessionId: "S1", memberName: "Ben Lau", nameKey: "ben lau", status: "confirmed", orderSeq: 2, checkedIn: false },
+    { sessionId: "S1", memberName: "Cara Wong", nameKey: "cara wong", status: "confirmed", orderSeq: 3, checkedIn: false },
+    { sessionId: "S1", memberName: "Dev Patel", nameKey: "dev patel", status: "confirmed", orderSeq: 4, checkedIn: false },
+    { sessionId: "S2", memberName: "Eve Lam", nameKey: "eve lam", status: "confirmed", orderSeq: 5, checkedIn: false },
+    { sessionId: "S2", memberName: "Frank Ng", nameKey: "frank ng", status: "confirmed", orderSeq: 6, checkedIn: false },
+    { sessionId: "S2", memberName: "Grace Ho", nameKey: "grace ho", status: "confirmed", orderSeq: 7, checkedIn: false },
+    { sessionId: "S2", memberName: "Henry Tse", nameKey: "henry tse", status: "confirmed", orderSeq: 8, checkedIn: false },
+    { sessionId: "S3", memberName: "Ivy Cheung", nameKey: "ivy cheung", status: "confirmed", orderSeq: 9, checkedIn: false }
+  ]
+};
+
+function seedState() { return JSON.parse(JSON.stringify(SEED)); }
+
+/* ---------- (b) pure core (no DOM, no storage, no clock) ---------- */
+const Core = (function () {
+
+  function clone(state) { return JSON.parse(JSON.stringify(state)); }
+
+  function nameKey(raw) {
+    return String(raw == null ? "" : raw).trim().replace(/\s+/g, " ").toLowerCase();
+  }
+  function displayName(raw) {
+    return String(raw == null ? "" : raw).trim().replace(/\s+/g, " ");
+  }
+  function getSession(state, id) {
+    for (var i = 0; i < state.sessions.length; i++) if (state.sessions[i].id === id) return state.sessions[i];
+    return null;
+  }
+  function regsFor(state, id) {
+    return state.registrations.filter(function (r) { return r.sessionId === id; });
+  }
+  function confirmedList(state, id) {
+    return regsFor(state, id).filter(function (r) { return r.status === "confirmed"; })
+      .sort(function (a, b) { return a.orderSeq - b.orderSeq; });
+  }
+  function waitingList(state, id) {
+    return regsFor(state, id).filter(function (r) { return r.status === "waiting"; })
+      .sort(function (a, b) { return a.orderSeq - b.orderSeq; });
+  }
+  function remaining(state, id) {
+    var s = getSession(state, id);
+    if (!s) return 0;
+    return Math.max(0, s.capacity - confirmedList(state, id).length);
+  }
+  function findReg(state, id, key) {
+    for (var i = 0; i < state.registrations.length; i++) {
+      var r = state.registrations[i];
+      if (r.sessionId === id && r.nameKey === key) return r;
+    }
+    return null;
+  }
+  function statusOf(state, id, rawName) {
+    var key = nameKey(rawName);
+    var r = findReg(state, id, key);
+    if (!r) return { status: null, position: null, checkedIn: false };
+    if (r.status === "confirmed") return { status: "confirmed", position: null, checkedIn: !!r.checkedIn };
+    var wl = waitingList(state, id), at = -1;
+    for (var i = 0; i < wl.length; i++) if (wl[i].nameKey === key) { at = i; break; }
+    return { status: "waiting", position: at + 1, checkedIn: false };
+  }
+  function fail(state, code, message) {
+    return { ok: false, state: state, code: code, message: message };
+  }
+
+  function register(state, sessionId, rawName) {
+    var name = displayName(rawName), key = nameKey(rawName);
+    if (!key) return fail(state, "BAD_NAME", "Enter a name first.");
+    var s = getSession(state, sessionId);
+    if (!s) return fail(state, "NO_SESSION", "Unknown session.");
+    if (findReg(state, sessionId, key)) {
+      return fail(state, "DUPLICATE", name + " is already registered for " + s.id + ".");
+    }
+    var next = clone(state);
+    var status = confirmedList(state, sessionId).length < s.capacity ? "confirmed" : "waiting";
+    next.registrations.push({
+      sessionId: sessionId, memberName: name, nameKey: key,
+      status: status, orderSeq: next.seq, checkedIn: false
+    });
+    next.seq = next.seq + 1;
+    if (status === "confirmed") {
+      return { ok: true, state: next, code: "OK", message: "Confirmed for " + s.id + "." };
+    }
+    var pos = statusOf(next, sessionId, key).position;
+    return { ok: true, state: next, code: "OK", message: "Session full — you are on the waiting list (#" + pos + ")." };
+  }
+
+  function cancel(state, sessionId, rawName) {
+    var key = nameKey(rawName);
+    if (!key) return fail(state, "BAD_NAME", "Enter a name first.");
+    if (!findReg(state, sessionId, key)) {
+      return fail(state, "NOT_FOUND", "No registration found for that name in " + sessionId + ".");
+    }
+    var next = clone(state), at = -1;
+    for (var i = 0; i < next.registrations.length; i++) {
+      var r = next.registrations[i];
+      if (r.sessionId === sessionId && r.nameKey === key) { at = i; break; }
+    }
+    var wasConfirmed = next.registrations[at].status === "confirmed";
+    next.registrations.splice(at, 1);
+    var promoted = null;
+    if (wasConfirmed) {
+      var wl = waitingList(next, sessionId);
+      if (wl.length) {
+        for (var j = 0; j < next.registrations.length; j++) {
+          var q = next.registrations[j];
+          if (q.sessionId === sessionId && q.nameKey === wl[0].nameKey) {
+            q.status = "confirmed";
+            q.checkedIn = false;
+            promoted = q.memberName;
+            break;
+          }
+        }
+      }
+    }
+    return {
+      ok: true, state: next, code: "OK",
+      message: promoted
+        ? "Cancelled. " + promoted + " promoted from the waiting list."
+        : "Registration cancelled."
+    };
+  }
+
+  function setCheckIn(state, sessionId, rawName, checkedInBool) {
+    var key = nameKey(rawName);
+    var reg = findReg(state, sessionId, key);
+    if (!reg) return fail(state, "NOT_FOUND", "No registration found for that name in " + sessionId + ".");
+    if (reg.status !== "confirmed") return fail(state, "NOT_CONFIRMED", "Only confirmed participants can be checked in.");
+    var next = clone(state);
+    for (var i = 0; i < next.registrations.length; i++) {
+      var r = next.registrations[i];
+      if (r.sessionId === sessionId && r.nameKey === key) {
+        r.checkedIn = !!checkedInBool;
+        return { ok: true, state: next, code: "OK", message: (checkedInBool ? "Checked in " : "Un-checked ") + r.memberName + "." };
+      }
+    }
+    return fail(state, "NOT_FOUND", "No registration found.");
+  }
+
+  function serialize(state) { return JSON.stringify(state); }
+
+  function deserialize(jsonString) {
+    var s;
+    try { s = JSON.parse(jsonString); } catch (e) { return { ok: false, state: null, reason: "bad JSON" }; }
+    if (!s || typeof s !== "object" || Array.isArray(s)) return { ok: false, state: null, reason: "not an object" };
+    if (s.schemaVersion !== 1) return { ok: false, state: null, reason: "schemaVersion" };
+    if (typeof s.seq !== "number" || !isFinite(s.seq) || s.seq < 1) return { ok: false, state: null, reason: "seq" };
+    if (!Array.isArray(s.sessions) || !Array.isArray(s.registrations)) return { ok: false, state: null, reason: "arrays" };
+    var ids = {}, caps = {};
+    for (var i = 0; i < s.sessions.length; i++) {
+      var x = s.sessions[i];
+      if (!x || typeof x.id !== "string" || typeof x.title !== "string" ||
+          typeof x.capacity !== "number" || !isFinite(x.capacity) || x.capacity < 0) {
+        return { ok: false, state: null, reason: "session shape" };
+      }
+      if (ids[x.id]) return { ok: false, state: null, reason: "duplicate session id" };
+      ids[x.id] = true; caps[x.id] = x.capacity;
+    }
+    var seqSeen = {}, confCount = {};
+    for (var j = 0; j < s.registrations.length; j++) {
+      var r = s.registrations[j];
+      if (!r || typeof r.sessionId !== "string" || typeof r.memberName !== "string" ||
+          typeof r.nameKey !== "string" || (r.status !== "confirmed" && r.status !== "waiting") ||
+          typeof r.orderSeq !== "number" || !isFinite(r.orderSeq) ||
+          typeof r.checkedIn !== "boolean") {
+        return { ok: false, state: null, reason: "registration shape" };
+      }
+      if (!ids[r.sessionId]) return { ok: false, state: null, reason: "unknown sessionId" };
+      if (seqSeen[r.orderSeq]) return { ok: false, state: null, reason: "duplicate orderSeq" };
+      seqSeen[r.orderSeq] = true;
+      if (r.status === "confirmed") {
+        confCount[r.sessionId] = (confCount[r.sessionId] || 0) + 1;
+        if (confCount[r.sessionId] > caps[r.sessionId]) {
+          return { ok: false, state: null, reason: "over capacity" };
+        }
+      }
+    }
+    return { ok: true, state: s };
+  }
+
+  return {
+    clone: clone, nameKey: nameKey, displayName: displayName,
+    register: register, cancel: cancel, setCheckIn: setCheckIn, statusOf: statusOf,
+    confirmedList: confirmedList, waitingList: waitingList, remaining: remaining,
+    serialize: serialize, deserialize: deserialize
+  };
+})();
+
+/* ---------- (c) storage ---------- */
+const Store = {
+  KEY: "workshop-reg.v1",
+  NAME_KEY: "workshop-reg.v1.member",
+  get: function () { try { return localStorage.getItem(this.KEY); } catch (e) { return null; } },
+  save: function (s) { try { localStorage.setItem(this.KEY, Core.serialize(s)); return true; } catch (e) { return false; } },
+  getName: function () { try { return localStorage.getItem(this.NAME_KEY) || ""; } catch (e) { return ""; } },
+  setName: function (n) { try { localStorage.setItem(this.NAME_KEY, n); } catch (e) {} },
+  wipe: function () {
+    try { localStorage.removeItem(this.KEY); localStorage.removeItem(this.NAME_KEY); } catch (e) {}
+  }
+};
+
+function loadState() {
+  var raw = Store.get();
+  if (raw === null || raw === "") return { state: seedState(), source: "first" };
+  var d = Core.deserialize(raw);
+  if (d.ok) return { state: d.state, source: "stored" };
+  return { state: seedState(), source: "invalid" };
+}
+
+/* ---------- (d) UI ---------- */
+var bootInfo = loadState();
+var state = bootInfo.state;
+if (bootInfo.source !== "stored") Store.save(state);   /* persist seed on first load / after a rejected value */
+
+var nameInput = document.getElementById("member-name");
+var statusLine = document.getElementById("status-line");
+
+function el(tag, text, cls) {
+  var e = document.createElement(tag);
+  if (text != null) e.textContent = text;
+  if (cls) e.className = cls;
+  return e;
+}
+function flash(msg) { statusLine.textContent = msg || ""; }
+
+function act(result) {
+  if (result.ok) {
+    state = result.state;
+    if (!Store.save(state)) flash(result.message + " (warning: could not save to localStorage)");
+    else flash(result.message);
+  } else {
+    flash(result.message);
+  }
+  renderAll();
+}
+
+function renderMember() {
+  var box = document.getElementById("member-sessions");
+  box.textContent = "";
+  var name = nameInput.value;
+  var hasName = Core.nameKey(name) !== "";
+
+  state.sessions.forEach(function (s) {
+    var conf = Core.confirmedList(state, s.id).length;
+    var st = Core.statusOf(state, s.id, name);
+    var card = el("div", null, "card");
+    card.appendChild(el("h3", s.title));
+    card.appendChild(el("p", "Capacity " + s.capacity + " · Confirmed " + conf + " · Remaining " + Core.remaining(state, s.id), "meta"));
+
+    var badgeText = st.status === "confirmed" ? "Confirmed"
+      : st.status === "waiting" ? "Waiting list (#" + st.position + ")"
+      : "Not registered";
+    var badgeCls = st.status === "confirmed" ? "b-confirmed"
+      : st.status === "waiting" ? "b-waiting" : "b-none";
+    var line = el("p", null, "meta");
+    line.appendChild(document.createTextNode(hasName ? "Your status: " : "Status: "));
+    line.appendChild(el("span", badgeText, "badge " + badgeCls));
+    card.appendChild(line);
+
+    var row = el("div");
+    var bReg = el("button", "Register");
+    bReg.type = "button";
+    bReg.disabled = !hasName;
+    bReg.addEventListener("click", function () { act(Core.register(state, s.id, nameInput.value)); });
+
+    var bCan = el("button", "Cancel");
+    bCan.type = "button";
+    bCan.disabled = !hasName || st.status === null;
+    bCan.addEventListener("click", function () { act(Core.cancel(state, s.id, nameInput.value)); });
+
+    row.appendChild(bReg);
+    row.appendChild(bCan);
+    card.appendChild(row);
+    box.appendChild(card);
+  });
+
+  document.getElementById("name-hint").textContent = hasName ? "" : "Enter your name first";
+}
+
+function renderOrganizer() {
+  var box = document.getElementById("org-sessions");
+  box.textContent = "";
+
+  state.sessions.forEach(function (s) {
+    var confList = Core.confirmedList(state, s.id);
+    var waitList = Core.waitingList(state, s.id);
+    var card = el("div", null, "card");
+    card.appendChild(el("h3", s.title));
+    card.appendChild(el("p", "Capacity " + s.capacity + " · Confirmed " + confList.length +
+      " · Remaining " + Core.remaining(state, s.id) + " · Waiting " + waitList.length, "meta"));
+
+    card.appendChild(el("h4", "Confirmed participants (arrival order)"));
+    if (!confList.length) {
+      card.appendChild(el("p", "None.", "meta"));
+    } else {
+      var ul = el("ul");
+      confList.forEach(function (r) {
+        var li = el("li");
+        li.appendChild(el("span", r.memberName + " "));
+        var label = el("label");
+        var cb = document.createElement("input");
+        cb.type = "checkbox";
+        cb.checked = !!r.checkedIn;
+        cb.setAttribute("aria-label", "Checked in for " + r.memberName);
+        cb.addEventListener("change", function () {
+          act(Core.setCheckIn(state, s.id, r.memberName, cb.checked));
+        });
+        label.appendChild(cb);
+        label.appendChild(document.createTextNode(" Checked in"));
+        li.appendChild(label);
+        if (r.checkedIn) li.appendChild(el("span", " ✓ checked in", "meta"));
+        ul.appendChild(li);
+      });
+      card.appendChild(ul);
+    }
+
+    card.appendChild(el("h4", "Waiting list (FIFO)"));
+    if (!waitList.length) {
+      card.appendChild(el("p", "Empty.", "meta"));
+    } else {
+      var ul2 = el("ul");
+      waitList.forEach(function (r, i) {
+        var li = el("li");
+        li.appendChild(el("span", "#" + (i + 1) + " " + r.memberName + " — "));
+        li.appendChild(el("span", "Not eligible", "meta"));
+        ul2.appendChild(li);
+      });
+      card.appendChild(ul2);
+    }
+    box.appendChild(card);
+  });
+}
+
+function renderAll() { renderMember(); renderOrganizer(); }
+
+function showView(which) {
+  document.getElementById("view-member").hidden = which !== "member";
+  document.getElementById("view-organizer").hidden = which !== "organizer";
+}
+document.getElementById("btn-member").addEventListener("click", function () { showView("member"); });
+document.getElementById("btn-organizer").addEventListener("click", function () { showView("organizer"); });
+
+nameInput.value = Store.getName();
+nameInput.addEventListener("input", function () {
+  Store.setName(nameInput.value);
+  renderMember();
+});
+
+document.getElementById("btn-reset").addEventListener("click", function () {
+  if (!window.confirm("Reset all registrations, waiting lists and check-ins back to the seeded demo data?")) return;
+  Store.wipe();
+  nameInput.value = "";
+  state = seedState();
+  Store.save(state);
+  showView("member");
+  flash("Reset to seed data.");
+  renderAll();
+});
+
+/* ---------- (e) rule-check harness ---------- */
+function runChecks() {
+  var results = [];
+
+  function T(id, rule, expected, fn) {
+    var actual = "", pass = false;
+    try {
+      var out = fn();
+      actual = out.actual;
+      pass = out.pass === true;
+    } catch (err) {
+      actual = "ERROR: " + (err && err.message ? err.message : String(err));
+      pass = false;
+    }
+    results.push({ id: id, rule: rule, expected: expected, actual: actual, pass: pass });
+  }
+
+  T("R1-a", "Rule 1", "Register in S3 → ok, confirmed, remaining 4", function () {
+    var s0 = seedState();
+    var r = Core.register(s0, "S3", "Zoe Chan");
+    var st = Core.statusOf(r.state, "S3", "Zoe Chan");
+    var rem = Core.remaining(r.state, "S3");
+    var pass = r.ok === true && r.code === "OK" && st.status === "confirmed" &&
+               st.position === null && rem === 4;
+    return { actual: "ok=" + r.ok + ", code=" + r.code + ", status=" + st.status + ", remaining=" + rem, pass: pass };
+  });
+
+  T("R1-b", "Rule 1", "statusOf for non-registered name → null", function () {
+    var st = Core.statusOf(seedState(), "S3", "Nobody Here");
+    return { actual: "status=" + st.status, pass: st.status === null && st.position === null };
+  });
+
+  T("R2-a", "Rule 2", "Duplicate register → ok:false DUPLICATE, input state unchanged", function () {
+    var s0 = seedState();
+    var before = Core.serialize(s0);
+    var r = Core.register(s0, "S1", "Alice Chan");
+    var after = Core.serialize(s0);
+    var outSame = Core.serialize(r.state) === before;
+    var pass = r.ok === false && r.code === "DUPLICATE" && before === after &&
+               outSame && s0.registrations.length === 9;
+    return { actual: "ok=" + r.ok + ", code=" + r.code + ", inputUnchanged=" + (before === after) +
+             ", returnedStateUnchanged=" + outSame + ", count=" + s0.registrations.length, pass: pass };
+  });
+
+  T("R2-b", "Rule 2", "Case/space variant ' alice  CHAN ' → DUPLICATE", function () {
+    var r = Core.register(seedState(), "S1", " alice  CHAN ");
+    return { actual: "ok=" + r.ok + ", code=" + r.code, pass: r.ok === false && r.code === "DUPLICATE" };
+  });
+
+  T("R3-a", "Rule 3", "3 joins on full S1 → waiting positions 1,2,3 in arrival order", function () {
+    var s = seedState();
+    ["Wanda One", "Wanda Two", "Wanda Three"].forEach(function (n) {
+      var r = Core.register(s, "S1", n);
+      if (!r.ok) throw new Error("setup register failed");
+      s = r.state;
+    });
+    var wl = Core.waitingList(s, "S1").map(function (r) { return r.memberName; });
+    var pos = ["Wanda One", "Wanda Two", "Wanda Three"].map(function (n) { return Core.statusOf(s, "S1", n).position; });
+    var pass = JSON.stringify(wl) === JSON.stringify(["Wanda One", "Wanda Two", "Wanda Three"]) &&
+               JSON.stringify(pos) === "[1,2,3]";
+    return { actual: "queue=" + wl.join(" | ") + "; positions=" + pos.join(","), pass: pass };
+  });
+
+  T("R3-b", "Rule 3", "Cancel confirmed on full S1 → earliest waiting promoted, capacity kept", function () {
+    var s = seedState();
+    ["Wanda One", "Wanda Two", "Wanda Three"].forEach(function (n) {
+      var r = Core.register(s, "S1", n); s = r.state;
+    });
+    var c = Core.cancel(s, "S1", "Alice Chan");
+    if (!c.ok) throw new Error("cancel failed");
+    s = c.state;
+    var wl = Core.waitingList(s, "S1").map(function (r) { return r.memberName; });
+    var conf = Core.confirmedList(s, "S1").length;
+    var promoted = Core.statusOf(s, "S1", "Wanda One").status;
+    var p2 = Core.statusOf(s, "S1", "Wanda Two").position;
+    var p3 = Core.statusOf(s, "S1", "Wanda Three").position;
+    var pass = wl.length === 2 && wl[0] === "Wanda Two" && wl[1] === "Wanda Three" &&
+               promoted === "confirmed" && conf === 4 && Core.remaining(s, "S1") === 0 &&
+               p2 === 1 && p3 === 2;
+    return { actual: "promoted=" + promoted + ", queue=" + wl.join(" | ") + ", confirmed=" + conf +
+             ", remaining=" + Core.remaining(s, "S1") + ", pos=" + p2 + "," + p3, pass: pass };
+  });
+
+  T("R3-c", "Rule 3", "Cancel a waiting entry → removed, others keep order, confirmed untouched", function () {
+    var s = seedState();
+    ["Wanda One", "Wanda Two", "Wanda Three"].forEach(function (n) { s = Core.register(s, "S1", n).state; });
+    var beforeConf = Core.confirmedList(s, "S1").map(function (r) { return r.memberName; });
+    var c = Core.cancel(s, "S1", "Wanda Two");
+    if (!c.ok) throw new Error("cancel failed");
+    s = c.state;
+    var wl = Core.waitingList(s, "S1").map(function (r) { return r.memberName; });
+    var afterConf = Core.confirmedList(s, "S1").map(function (r) { return r.memberName; });
+    var gone = Core.statusOf(s, "S1", "Wanda Two").status === null;
+    var pass = gone && JSON.stringify(wl) === JSON.stringify(["Wanda One", "Wanda Three"]) &&
+               JSON.stringify(beforeConf) === JSON.stringify(afterConf);
+    return { actual: "removed=" + gone + ", queue=" + wl.join(" | ") + ", confirmedUnchanged=" +
+             (JSON.stringify(beforeConf) === JSON.stringify(afterConf)), pass: pass };
+  });
+
+  T("R3-d", "Rule 3", "Cancel confirmed with empty queue (S3, Ivy) → ok, no promotion", function () {
+    var c = Core.cancel(seedState(), "S3", "Ivy Cheung");
+    var pass = c.ok === true && Core.confirmedList(c.state, "S3").length === 0 &&
+               Core.waitingList(c.state, "S3").length === 0 && Core.remaining(c.state, "S3") === 6;
+    return { actual: "ok=" + c.ok + ", confirmed=" + Core.confirmedList(c.state, "S3").length +
+             ", waiting=" + Core.waitingList(c.state, "S3").length, pass: pass };
+  });
+
+  T("R3-e", "Rule 3", "Capacity boundary on S3: fill to 6 → all confirmed; 7th → waiting #1", function () {
+    var s = seedState();
+    ["Cap One", "Cap Two", "Cap Three", "Cap Four", "Cap Five"].forEach(function (n) {
+      var r = Core.register(s, "S3", n);
+      if (!r.ok) throw new Error("fill failed");
+      s = r.state;
+    });
+    var allConfirmed = Core.confirmedList(s, "S3").length === 6 && Core.remaining(s, "S3") === 0;
+    var r2 = Core.register(s, "S3", "Cap Six");
+    var st = Core.statusOf(r2.state, "S3", "Cap Six");
+    var pass = allConfirmed && r2.ok === true && st.status === "waiting" && st.position === 1;
+    return { actual: "confirmedAfterFill=" + Core.confirmedList(s, "S3").length +
+             ", remaining=" + Core.remaining(s, "S3") + ", 7th status=" + st.status + " (#" + st.position + ")", pass: pass };
+  });
+
+  T("R3-f", "Rule 3", "Cascade: cancel 3 confirmed in order → W1, W2, W3 promoted in arrival order", function () {
+    var s = seedState();
+    ["W1", "W2", "W3"].forEach(function (n) { s = Core.register(s, "S1", n).state; });
+    var promoted = [];
+    ["Alice Chan", "Ben Lau", "Cara Wong"].forEach(function (n) {
+      var before = Core.confirmedList(s, "S1").map(function (r) { return r.memberName; });
+      var c = Core.cancel(s, "S1", n);
+      if (!c.ok) throw new Error("cascade cancel failed");
+      s = c.state;
+      var after = Core.confirmedList(s, "S1").map(function (r) { return r.memberName; });
+      var added = after.filter(function (x) { return before.indexOf(x) === -1; });
+      promoted.push(added.length === 1 ? added[0] : "(none)");
+    });
+    var pass = JSON.stringify(promoted) === JSON.stringify(["W1", "W2", "W3"]) &&
+               Core.confirmedList(s, "S1").length === 4;
+    return { actual: "promotions=" + promoted.join(" → ") + ", finalConfirmed=" + Core.confirmedList(s, "S1").length, pass: pass };
+  });
+
+  T("R3-g", "Rule 3", "Promotion does not set checkedIn", function () {
+    var s = seedState();
+    s = Core.register(s, "S1", "Pam Yip").state;
+    s = Core.cancel(s, "S1", "Alice Chan").state;
+    var st = Core.statusOf(s, "S1", "Pam Yip");
+    var rec = null;
+    s.registrations.forEach(function (r) { if (r.nameKey === "pam yip") rec = r; });
+    var pass = st.status === "confirmed" && rec && rec.checkedIn === false && st.checkedIn === false;
+    return { actual: "status=" + st.status + ", checkedIn=" + (rec ? rec.checkedIn : "missing"), pass: pass };
+  });
+
+  T("R4-a", "Rule 4", "setCheckIn on confirmed → ok, checkedIn true", function () {
+    var r = Core.setCheckIn(seedState(), "S1", "Alice Chan", true);
+    var st = Core.statusOf(r.state, "S1", "Alice Chan");
+    var pass = r.ok === true && st.checkedIn === true;
+    return { actual: "ok=" + r.ok + ", checkedIn=" + st.checkedIn, pass: pass };
+  });
+
+  T("R4-b", "Rule 4", "setCheckIn on waiting → ok:false NOT_CONFIRMED, flag stays false", function () {
+    var s = seedState();
+    s = Core.register(s, "S1", "Quinn Lo").state;
+    var r = Core.setCheckIn(s, "S1", "Quinn Lo", true);
+    var st = Core.statusOf(r.state, "S1", "Quinn Lo");
+    var pass = r.ok === false && r.code === "NOT_CONFIRMED" && st.checkedIn === false && st.status === "waiting";
+    return { actual: "ok=" + r.ok + ", code=" + r.code + ", status=" + st.status + ", checkedIn=" + st.checkedIn, pass: pass };
+  });
+
+  T("R4-c", "Persistence", "serialize → deserialize round-trip equals state", function () {
+    var s = seedState();
+    s = Core.register(s, "S3", "Round Trip").state;
+    s = Core.setCheckIn(s, "S1", "Ben Lau", true).state;
+    s = Core.cancel(s, "S2", "Frank Ng").state;
+    var d = Core.deserialize(Core.serialize(s));
+    var pass = d.ok === true && Core.serialize(d.state) === Core.serialize(s);
+    return { actual: "ok=" + d.ok + ", identical=" + (d.ok && Core.serialize(d.state) === Core.serialize(s)), pass: pass };
+  });
+
+  T("R4-d", "Persistence", "deserialize rejects schemaVersion 2 and non-JSON", function () {
+    var a = Core.deserialize('{"schemaVersion":2}');
+    var b = Core.deserialize("not json");
+    var pass = a.ok === false && b.ok === false;
+    return { actual: "v2.ok=" + a.ok + ", notJson.ok=" + b.ok, pass: pass };
+  });
+
+  T("R4-e", "Persistence", "deserialize rejects duplicate orderSeq and over-capacity data", function () {
+    var s = seedState();
+    s.registrations.push({ sessionId: "S3", memberName: "Dup Seq", nameKey: "dup seq", status: "waiting", orderSeq: 5, checkedIn: false });
+    var a = Core.deserialize(JSON.stringify(s));
+    var t = seedState();
+    t.registrations.push({ sessionId: "S1", memberName: "Over Cap", nameKey: "over cap", status: "confirmed", orderSeq: 10, checkedIn: false });
+    var b = Core.deserialize(JSON.stringify(t));
+    var pass = a.ok === false && b.ok === false;
+    return { actual: "dupSeq.ok=" + a.ok + " (" + a.reason + "), overCap.ok=" + b.ok + " (" + b.reason + ")", pass: pass };
+  });
+
+  renderCheckResults(results);
+  return results;
+}
+
+function renderCheckResults(results) {
+  var tbody = document.querySelector("#check-table tbody");
+  tbody.textContent = "";
+  var passed = 0;
+  results.forEach(function (r) {
+    if (r.pass) passed++;
+    var tr = document.createElement("tr");
+    tr.appendChild(el("td", r.id));
+    tr.appendChild(el("td", r.rule));
+    tr.appendChild(el("td", r.expected));
+    tr.appendChild(el("td", r.actual));
+    tr.appendChild(el("td", r.pass ? "PASS" : "FAIL", r.pass ? "pass" : "fail"));
+    tbody.appendChild(tr);
+  });
+  document.getElementById("check-summary").textContent =
+    passed + "/" + results.length + " passed (executed just now in this browser).";
+}
+
+document.getElementById("btn-checks").addEventListener("click", runChecks);
+document.getElementById("btn-checks-again").addEventListener("click", runChecks);
+
+/* ---------- boot ---------- */
+showView("member");
+renderAll();
+flash(bootInfo.source === "stored"
+  ? "Ready. Saved records loaded from localStorage."
+  : bootInfo.source === "invalid"
+    ? "Stored data was invalid — seed data loaded and saved."
+    : "Ready. Seed data loaded (first run) and saved.");
+</script>
+</body>
+</html>
+@@END

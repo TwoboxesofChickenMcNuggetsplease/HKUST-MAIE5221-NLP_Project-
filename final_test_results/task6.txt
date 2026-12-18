@@ -1,0 +1,145 @@
+@@FILE answer.md
+# Retirement Withdrawal Simulation — HKD 800,000
+
+**Simulation only. No trades are executed. No outside prices, returns, fees or inflation figures are used.** All amounts are HKD, rounded to whole dollars.
+
+## 1. Assumptions and conventions
+
+- **A1 — Starting value:** HKD 800,000 is the portfolio value **at the start of retirement year 1**. The seven-year wait is not modelled because no contributions or pre-retirement returns were supplied; no pre-retirement growth is invented.
+- **A2 — Withdrawal timing:** taken at the **start** of each retirement year, before growth. Year 1 is HKD 48,000; later years rise 2%: `Wₙ = round(48,000 × 1.02^(n−1))`. The 2% is first applied in year 2.
+- **A3 — Funding order:** cash first. Equity is sold only when cash is insufficient, and cash cannot go negative. No equity is sold while cash remains.
+- **A4 — 0.1% transfer charge:** every equity-to-cash or cash-to-equity transfer bears 0.1% of the amount moved. For an equity sale covering shortfall `S`, fee `C = round(S / 999)`, gross equity sold `= S + C`, and net cash raised `= S`. The fee is a separate line, never added to the withdrawal.
+- **A5 — Growth timing:** booked once at year-end on post-withdrawal, post-cost balances. Equity grows 4%; cash grows 0%. No intra-year or partial-year compounding.
+- **A6 — Rebalancing:** none after implementation; weights drift. The single adjustment below is the only discretionary trade.
+- **A7 — Stress case:** exactly one −20% equity fall, in retirement year 1 only. The equity factor that year is **exactly 0.80**, replacing the +4% growth, not compounding with it. From year 2 the factor is 1.04. This is a **scenario, not a forecast**.
+- **A8 — Adjusted opening value:** the adjusted portfolio opens at HKD 799,840 because the HKD 160 one-off implementation fee is already deducted. It is **not** deducted again in year 1.
+- **A9 — Exhaustion:** the first year whose opening balance cannot fund that year’s withdrawal plus charge. It is a **partial year**; the balance shown is what remains before it is used up.
+- **A10 — Scope of the adjustment:** it targets sequence-of-returns and cash-depletion risk only. It does **not** cure the main solvency problem.
+- **A11 — Rounding:** every step is rounded to whole HKD; displayed values are rounded once and may differ from unrounded arithmetic by at most HKD 1.
+
+## 2. The single proposed adjustment
+
+At the start of retirement year 1, rebalance once from 80/20 to **60/40**: sell HKD 160,000 of equity and hold the proceeds as cash.
+
+| Item | Equity | Cash | Total |
+|---|---:|---:|---:|
+| Current 80/20 | 640,000 | 160,000 | 800,000 |
+| After selling 160,000 equity | 480,000 | 320,000 | 800,000 |
+| One-off 0.1% fee (160,000 × 0.1% = 160), paid from cash | 480,000 | 319,840 | **799,840** |
+
+**Implementation cost: HKD 160, charged once.** Starting split after the fee: equity 480,000; cash 319,840; total 799,840.
+
+**Why this adjustment:** the current cash bucket covers only about three years of withdrawals. The adjusted cash bucket of HKD 319,840 covers withdrawals in years 1–6 in full (cumulative HKD 302,790), so the stress-case fall forces no early equity sale. The first equity sale moves from year 4 to year 7. The trade-off is that 40% cash earns 0%, reducing base-case growth.
+
+## 3. Year-by-year tables, years 1–10
+
+“Equity sold” is the gross sale including the 0.1% fee. Each row reconciles as: **opening total − withdrawal − fee + growth = closing total**.
+
+### Table 1 — Current 80/20, base case
+
+| Yr | Open equity | Open cash | Open total | Withdrawal | Equity sold | 0.1% fee | Growth | Close equity | Close cash | Close total |
+|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| 1 | 640,000 | 160,000 | 800,000 | 48,000 | 0 | 0 | 25,600 | 665,600 | 112,000 | 777,600 |
+| 2 | 665,600 | 112,000 | 777,600 | 48,960 | 0 | 0 | 26,624 | 692,224 | 63,040 | 755,264 |
+| 3 | 692,224 | 63,040 | 755,264 | 49,939 | 0 | 0 | 27,689 | 719,913 | 13,101 | 733,014 |
+| 4 | 719,913 | 13,101 | 733,014 | 50,938 | 37,875 | 38 | 27,282 | 709,320 | 0 | 709,320 |
+| 5 | 709,320 | 0 | 709,320 | 51,957 | 52,009 | 52 | 26,292 | 683,603 | 0 | 683,603 |
+| 6 | 683,603 | 0 | 683,603 | 52,996 | 53,049 | 53 | 25,222 | 655,776 | 0 | 655,776 |
+| 7 | 655,776 | 0 | 655,776 | 54,056 | 54,110 | 54 | 24,067 | 625,733 | 0 | 625,733 |
+| 8 | 625,733 | 0 | 625,733 | 55,137 | 55,192 | 55 | 22,822 | 593,363 | 0 | 593,363 |
+| 9 | 593,363 | 0 | 593,363 | 56,240 | 56,296 | 56 | 21,488 | 558,550 | 0 | 558,550 |
+| 10 | 558,550 | 0 | 558,550 | 57,364 | 57,421 | 57 | 20,046 | 521,174 | 0 | 521,174 |
+
+### Table 2 — Current 80/20, stress case (−20% equity in year 1 only; scenario)
+
+| Yr | Open equity | Open cash | Open total | Withdrawal | Equity sold | 0.1% fee | Growth | Close equity | Close cash | Close total |
+|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| 1 | 640,000 | 160,000 | 800,000 | 48,000 | 0 | 0 | −128,000 | 512,000 | 112,000 | 624,000 |
+| 2 | 512,000 | 112,000 | 624,000 | 48,960 | 0 | 0 | 20,480 | 532,480 | 63,040 | 595,520 |
+| 3 | 532,480 | 63,040 | 595,520 | 49,939 | 0 | 0 | 21,299 | 553,779 | 13,101 | 566,880 |
+| 4 | 553,779 | 13,101 | 566,880 | 50,938 | 37,875 | 38 | 20,636 | 536,540 | 0 | 536,540 |
+| 5 | 536,540 | 0 | 536,540 | 51,957 | 52,009 | 52 | 19,381 | 503,912 | 0 | 503,912 |
+| 6 | 503,912 | 0 | 503,912 | 52,996 | 53,049 | 53 | 18,035 | 468,898 | 0 | 468,898 |
+| 7 | 468,898 | 0 | 468,898 | 54,056 | 54,110 | 54 | 16,592 | 431,380 | 0 | 431,380 |
+| 8 | 431,380 | 0 | 431,380 | 55,137 | 55,192 | 55 | 15,048 | 391,236 | 0 | 391,236 |
+| 9 | 391,236 | 0 | 391,236 | 56,240 | 56,296 | 56 | 13,398 | 348,338 | 0 | 348,338 |
+| 10 | 348,338 | 0 | 348,338 | 57,364 | 57,421 | 57 | 11,636 | 302,554 | 0 | 302,554 |
+
+### Table 3 — Adjusted 60/40, base case
+
+The HKD 160 implementation fee is already inside the HKD 799,840 opening total, so the year-1 fee column is zero.
+
+| Yr | Open equity | Open cash | Open total | Withdrawal | Equity sold | 0.1% fee | Growth | Close equity | Close cash | Close total |
+|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| 1 | 480,000 | 319,840 | 799,840 | 48,000 | 0 | 0 | 19,200 | 499,200 | 271,840 | 771,040 |
+| 2 | 499,200 | 271,840 | 771,040 | 48,960 | 0 | 0 | 19,968 | 519,168 | 222,880 | 742,048 |
+| 3 | 519,168 | 222,880 | 742,048 | 49,939 | 0 | 0 | 20,767 | 539,935 | 172,941 | 712,876 |
+| 4 | 539,935 | 172,941 | 712,876 | 50,938 | 0 | 0 | 21,597 | 561,532 | 122,003 | 683,535 |
+| 5 | 561,532 | 122,003 | 683,535 | 51,957 | 0 | 0 | 22,461 | 583,993 | 70,046 | 654,039 |
+| 6 | 583,993 | 70,046 | 654,039 | 52,996 | 0 | 0 | 23,360 | 607,353 | 17,050 | 624,403 |
+| 7 | 607,353 | 17,050 | 624,403 | 54,056 | 37,043 | 37 | 22,812 | 593,122 | 0 | 593,122 |
+| 8 | 593,122 | 0 | 593,122 | 55,137 | 55,192 | 55 | 21,517 | 559,447 | 0 | 559,447 |
+| 9 | 559,447 | 0 | 559,447 | 56,240 | 56,296 | 56 | 20,126 | 523,277 | 0 | 523,277 |
+| 10 | 523,277 | 0 | 523,277 | 57,364 | 57,421 | 57 | 18,634 | 484,490 | 0 | 484,490 |
+
+### Table 4 — Adjusted 60/40, stress case (−20% equity in year 1 only; scenario)
+
+| Yr | Open equity | Open cash | Open total | Withdrawal | Equity sold | 0.1% fee | Growth | Close equity | Close cash | Close total |
+|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| 1 | 480,000 | 319,840 | 799,840 | 48,000 | 0 | 0 | −96,000 | 384,000 | 271,840 | 655,840 |
+| 2 | 384,000 | 271,840 | 655,840 | 48,960 | 0 | 0 | 15,360 | 399,360 | 222,880 | 622,240 |
+| 3 | 399,360 | 222,880 | 622,240 | 49,939 | 0 | 0 | 15,974 | 415,334 | 172,941 | 588,275 |
+| 4 | 415,334 | 172,941 | 588,275 | 50,938 | 0 | 0 | 16,613 | 431,947 | 122,003 | 553,950 |
+| 5 | 431,947 | 122,003 | 553,950 | 51,957 | 0 | 0 | 17,278 | 449,225 | 70,046 | 519,271 |
+| 6 | 449,225 | 70,046 | 519,271 | 52,996 | 0 | 0 | 17,969 | 467,194 | 17,050 | 484,244 |
+| 7 | 467,194 | 17,050 | 484,244 | 54,056 | 37,043 | 37 | 17,206 | 447,357 | 0 | 447,357 |
+| 8 | 447,357 | 0 | 447,357 | 55,137 | 55,192 | 55 | 15,687 | 407,852 | 0 | 407,852 |
+| 9 | 407,852 | 0 | 407,852 | 56,240 | 56,296 | 56 | 14,062 | 365,618 | 0 | 365,618 |
+| 10 | 365,618 | 0 | 365,618 | 57,364 | 57,421 | 57 | 12,328 | 320,525 | 0 | 320,525 |
+
+## 4. Exhaustion within 25 years
+
+All four combinations run out inside 25 years. Year-25 balance is therefore **nil** in every combination.
+
+| Combination | Exhaustion year | Status |
+|---|---:|---|
+| Current 80/20, base | **20** | Partial year |
+| Current 80/20, stress | **16** | Partial year |
+| Adjusted 60/40, base | **19** | Partial year |
+| Adjusted 60/40, stress | **16** | Partial year |
+
+## 5. Why the withdrawal is unsustainable, and what the adjustment changes
+
+**The dominant problem is the withdrawal rate.** HKD 48,000 on HKD 800,000 is 6.0% in year 1, rising 2% a year. The blended expected return is only 3.2% at 80/20 (`0.8 × 4% + 0.2 × 0%`) and 2.4% at 60/40 (`0.6 × 4% + 0.4 × 0%`). Withdrawing more than the portfolio earns must shrink it; the market path changes only the date.
+
+**Sequence of returns makes it worse.** In the current portfolio the single −20% fall in year 1 removes HKD 128,000. Because cash is used first, the portfolio becomes almost entirely equity just as withdrawals begin to require sales. Cash covers years 1–3 in full and only part of year 4; from year 4 onward every withdrawal is a forced equity sale, some after the fall. The stress case exhausts in year 16 versus year 20 in the base case: four years lost to one bad year.
+
+**Cash-bucket effect.** The adjusted 60/40 portfolio holds HKD 319,840 in cash, enough to fund withdrawals through year 6 (cumulative HKD 302,790), so the year-1 fall forces no equity sale; the first sale is in year 7. This narrows the base-to-stress failure gap from four years to three. But 40% cash earns 0%: the year-10 balance is HKD 36,684 lower (484,490 versus 521,174), and the base case fails one year earlier, in year 19. The stress case still fails in year 16. Implementation costs HKD 160 once, and later equity-sale charges total about HKD 708 in the base case and HKD 510 in the stress case; these charges are not the driver.
+
+**Conclusion:** the adjustment reduces sequence risk and protects the cash bucket, but it does not restore solvency. All four combinations exhaust within 25 years.
+
+**Arithmetic check:** an independent hand recomputation of at least three rows in each table and of all four exhaustion tests found no arithmetic discrepancies. The only corrections were labelling: the stress year-1 factor is exactly 0.80 and the adjusted opening HKD 799,840 already nets the HKD 160 fee. No spreadsheet or external engine was used; all results are hand arithmetic from the stated inputs.
+
+## 6. Client-facing explanation
+
+# Your plan, as simulated
+
+**Please read this as a simulation only. No trades are executed, and no outside prices, returns, fees or inflation figures are used.**
+
+**Starting point.** You begin retirement year 1 with HKD 800,000: HKD 640,000 in the Hong Kong equity ETF and HKD 160,000 in cash. You take HKD 48,000 at the start of year 1, then 2% more each year. The base case assumes equity grows 4% a year after fees and cash 0%; the stress case adds one 20% equity fall in year 1. The stress case is a scenario, not a forecast.
+
+**What the simulation shows.** On these figures the money runs out in all four versions. Current 80/20 portfolio: retirement year 20 in the base case, year 16 in the stress case. Adjusted portfolio: year 19 in the base case, year 16 in the stress case. Each is a partial year — the balance is gone partway through it.
+
+**Why a rising HKD 48,000 cannot be sustained.** First, the arithmetic. HKD 48,000 on HKD 800,000 is 6% a year, and the amount rises. The blended expected return is 3.2% in the current mix, and 2.4% after the adjustment. Taking out more than the portfolio earns must shrink it, whatever the market does.
+
+Second, the cash reserve is nearly gone by year 4 in the current mix, and by year 7 after the adjustment. From then on every withdrawal means selling equity, and in the stress case some of those sales happen after the fall. That is "sequence of returns": the order of bad years matters, not just the average. One year-1 fall of HKD 128,000 (HKD 96,000 in the adjusted mix) pulls the current-portfolio failure from year 20 to year 16.
+
+**The one adjustment.** At the start of year 1, sell HKD 160,000 of equity and hold the proceeds as cash, moving to roughly 60/40. The 0.1% charge on that move is HKD 160, paid once; total charges are about HKD 868 in the base case and HKD 670 in the stress case. The larger cash reserve funds withdrawals through year 6, so the shock forces no equity sale. What it costs: 40% in cash earns 0%, so the year-10 balance is HKD 36,684 lower (HKD 484,490 versus HKD 521,174) and the base-case failure arrives one year earlier. It narrows the gap between base and stress from four years to three, but it does not make the plan last.
+
+**What this means.** On these numbers the plan is not sustainable for 25 years. A directional estimate — not a re-run of the model — is that a 25-year-sustainable starting withdrawal is nearer HKD 36,000 a year (about HKD 3,000 a month) at 80/20, and lower at 60/40. Treat that as directional only.
+
+**Your levers.** The monthly amount, the loss level you are willing to accept, and the equity/cash mix are your decisions. Nothing above depends on your answering first; this note stands on its own.
+
+Word count: 407 words (hand count, headings included; under the 500-word limit).
+
+@@END

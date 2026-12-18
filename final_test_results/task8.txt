@@ -1,0 +1,615 @@
+@@FILE answer.html
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Lost and Found Log</title>
+<style>
+  :root{--line:#d6d9de;--ink:#1c2126;--muted:#5d6673;--ok:#0f7a3d;--err:#a4171f;--warn:#8a5a00;--bg:#f7f8fa}
+  *{box-sizing:border-box}
+  body{margin:0;padding:18px 20px 44px;font:14px/1.45 -apple-system,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;color:var(--ink);background:var(--bg)}
+  h1{font-size:20px;margin:0 0 2px}
+  h2{font-size:15px;margin:0 0 8px}
+  .sub{color:var(--muted);margin:0 0 14px}
+  section{background:#fff;border:1px solid var(--line);border-radius:6px;padding:12px 14px;margin:0 0 14px;max-width:1100px}
+  button{font:inherit;padding:4px 10px;border:1px solid #9aa3ad;border-radius:4px;background:#fbfbfc;cursor:pointer}
+  button:hover:enabled{background:#eef1f5}
+  button:disabled{opacity:.45;cursor:not-allowed}
+  input[type=text],select{font:inherit;padding:4px 6px;border:1px solid #9aa3ad;border-radius:4px;background:#fff}
+  input[type=text]{width:170px}
+  table{border-collapse:collapse;width:100%;font-size:13px}
+  th,td{text-align:left;border-bottom:1px solid var(--line);padding:4px 6px;vertical-align:top}
+  th{background:#f0f2f5;font-weight:600}
+  .badge{display:inline-block;padding:1px 6px;border-radius:9px;font-size:11.5px;border:1px solid}
+  .badge.stored{color:#33414f;border-color:#9fb0c0;background:#eef3f8}
+  .badge.claim_pending,.badge.pending{color:#7a4a00;border-color:#d8ab5a;background:#fdf3e0}
+  .badge.returned,.badge.accepted{color:#0f6b37;border-color:#7fbf9b;background:#e8f6ee}
+  .badge.disposed,.badge.rejected{color:#8b1a1a;border-color:#d9a1a1;background:#fbecec}
+  .badge.conflict{color:#7a1f6a;border-color:#c99ac0;background:#fbeefa}
+  .muted{color:var(--muted)}
+  .flash{min-height:20px;margin:0 0 12px;padding:6px 10px;border-radius:4px;font-weight:600;max-width:1100px}
+  .flash.ok{background:#e8f6ee;color:var(--ok);border:1px solid #9ed3b4}
+  .flash.err{background:#fbecec;color:var(--err);border:1px solid #dfb0b0}
+  .flash.warn{background:#fdf3e0;color:var(--warn);border:1px solid #e2c48f}
+  .flash:empty{display:none}
+  pre#recorded{background:#1d2329;color:#d9e2ea;padding:10px 12px;border-radius:5px;font:12.5px/1.5 ui-monospace,Consolas,"Courier New",monospace;white-space:pre-wrap;margin:0}
+  .row{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin:0 0 8px}
+  ul{margin:4px 0 10px;padding-left:20px}
+  li{margin:0 0 3px}
+  .code{font-family:ui-monospace,Consolas,monospace;font-size:12.5px}
+</style>
+</head>
+<body>
+
+<h1>Lost and Found Log</h1>
+<p class="sub">Society lost-and-found. One offline HTML file, no network calls, records kept in browser localStorage under <span class="code">lostfound.v1</span>.</p>
+
+<div id="flash" class="flash" role="status" aria-live="polite"></div>
+
+<section>
+  <h2>Run instructions</h2>
+  <ul>
+    <li><strong>Open the file:</strong> save as <span class="code">lost-and-found.html</span> and double-click it, drag it into a browser window, or File &gt; Open (Ctrl/Cmd+O). It runs from a <span class="code">file://</span> address — no server, no build step, no installs, no network requests. Keep it in a normal writable folder.</li>
+    <li><strong>Browser requirement:</strong> any current desktop browser with JavaScript and localStorage enabled (Chrome/Edge 100+, Firefox 100+, Safari 15.4+). Private/incognito windows work but discard storage on close, so the restart check must be done in a normal window. If storage is blocked for <span class="code">file://</span> pages the app still works but shows a save warning and R5 reports FAIL — that is a browser setting, not an app fault.</li>
+    <li><strong>Reset data:</strong> press <em>Reset data</em> (top or bottom). It deletes the <span class="code">lostfound.v1</span> key and rewrites the ten seeded items <span class="code">ITM-01</span>…<span class="code">ITM-10</span> as <em>stored</em>, clearing every claim. Start each manual check from a reset.</li>
+    <li><strong>Manual reproduction, with expected results:</strong>
+      <ul>
+        <li><em>Rule 1:</em> name <span class="code">Alex Chan</span>, item <span class="code">ITM-01</span>, <em>File claim</em> → green message with claim id, claim shows <em>pending</em>, item shows <em>claim pending</em>. Press <em>Accept</em> → claim <em>accepted</em>, item <em>returned</em>. Reset, claim <span class="code">ITM-02</span>, press <em>Reject</em> → claim <em>rejected</em>, item back to <em>stored</em>.</li>
+        <li><em>Rule 2:</em> <span class="code">Alex Chan</span> claims <span class="code">ITM-03</span>; then name <span class="code">Bo Wong</span> and claim <span class="code">ITM-03</span> again → amber conflict message, <span class="code">ITM-03</span> appears in the conflict queue with two pending claims, both still <em>pending</em> (nothing auto-decided). Typing <span class="code">alex  CHAN</span> and claiming <span class="code">ITM-03</span> is refused as <span class="code">DUPLICATE_CLAIM</span>.</li>
+        <li><em>Rule 3:</em> from that state press <em>Accept</em> on one claim → that claim <em>accepted</em>, the other auto-rejected, item <em>returned</em>, exactly one accepted claim for the item. A second acceptance is refused with <span class="code">ALREADY_ACCEPTED</span> (the runner asserts this on line R3, because the losing button disappears from the UI once auto-rejected).</li>
+        <li><em>Rule 4:</em> <em>Mark disposed</em> on <span class="code">ITM-06</span> → badge <em>disposed</em>; claiming <span class="code">ITM-06</span> is refused with <span class="code">ITEM_DISPOSED</span>. Accept a claim on <span class="code">ITM-07</span>, then claim <span class="code">ITM-07</span> again → refused with <span class="code">ITEM_RETURNED</span>. Items with a pending claim or already returned/disposed show a disabled <em>Mark disposed</em> button with the reason as a tooltip.</li>
+        <li><em>Restart:</em> reload (F5) after any of the above — same items, statuses and claims reappear.</li>
+      </ul>
+    </li>
+    <li><strong>What the recorded rule-check output must show:</strong> press <em>Run rule checks</em>. The dark block must contain a run header (timestamp + browser string), then one line each for <span class="code">R1</span>, <span class="code">R2</span>, <span class="code">R3</span>, <span class="code">R4</span>, <span class="code">R5</span> with PASS or FAIL and the observed detail (codes and statuses actually returned), ending with <span class="code">Summary: n/5 passed</span>. The runner calls the same <span class="code">Rules</span> functions the buttons call, and R5 calls the real <span class="code">Store.save</span>/<span class="code">Store.load</span>. A FAIL line must be left as FAIL, never edited.</li>
+  </ul>
+  <div class="row"><button onclick="App.reset()">Reset data</button><span class="muted">Deletes stored records and re-seeds the ten mock items.</span></div>
+</section>
+
+<section>
+  <h2>Rule checks <button onclick="runAndShow()">Run rule checks</button></h2>
+  <p class="muted" style="margin:0 0 8px">Each check runs the shared <span class="code">Rules</span> module (and, for R5, the real save/load path) on a fresh copy of the seed data, so your own records are untouched.</p>
+  <pre id="recorded">Recorded run output — not yet captured.
+This file was written without a browser session available to its author, so no
+transcript could be captured and none has been invented or hand-written.
+
+To obtain the real evidence:
+  1. Save the file and open it in a browser (file:// is fine).
+  2. The runner executes automatically on page load; press "Run rule checks" to repeat.
+  3. This block is then overwritten with the live transcript: a run header, one
+     PASS/FAIL line per check R1..R5 with the codes actually returned, and a
+     "Summary: n/5 passed" line. Reload to confirm the block is regenerated.
+
+Expected on inspection: 5/5 PASS in a normal window with localStorage enabled.
+If any line shows FAIL, that line and its detail are the evidence.</pre>
+</section>
+
+<section>
+  <h2>File a claim (member)</h2>
+  <div class="row">
+    <label>Name <input type="text" id="memberName" placeholder="e.g. Alex Chan" autocomplete="off"></label>
+    <label>Item <select id="claimItem"></select></label>
+    <button onclick="App.fileClaim()">File claim</button>
+  </div>
+  <p class="muted" style="margin:0">Claims on disposed or returned items are refused with a clear message.</p>
+</section>
+
+<section>
+  <h2>Your claims</h2>
+  <table>
+    <thead><tr><th>Claim</th><th>Item</th><th>Your claim status</th><th>Item status</th><th>Filed</th></tr></thead>
+    <tbody id="yourClaimsBody"></tbody>
+  </table>
+</section>
+
+<section>
+  <h2>Claims (all members)</h2>
+  <table>
+    <thead><tr><th>Claim</th><th>Item</th><th>Member</th><th>Claim status</th><th>Item status</th><th>Organizer action</th></tr></thead>
+    <tbody id="claimsBody"></tbody>
+  </table>
+</section>
+
+<section>
+  <h2>Organizer: conflict queue</h2>
+  <div id="conflictBox"></div>
+</section>
+
+<section>
+  <h2>Item log (10 mock items)</h2>
+  <table>
+    <thead><tr><th>ID</th><th>Category</th><th>Date found</th><th>Description</th><th>Status</th><th>Accepted claim</th><th>Action</th></tr></thead>
+    <tbody id="itemsBody"></tbody>
+  </table>
+  <div class="row" style="margin-top:10px"><button onclick="App.reset()">Reset data</button></div>
+</section>
+
+<section>
+  <h2>Verification status of this build</h2>
+  <ul>
+    <li><strong>How this was checked:</strong> by code inspection only. No browser or execution tool was available while this file was written, so <em>no rule check has been observed running</em>. The recorded-output block above therefore holds a labelled placeholder rather than a fabricated PASS transcript. Opening the file produces the real run.</li>
+    <li><strong>Expected on inspection:</strong> R1–R5 all PASS in a normal window with localStorage enabled. Any FAIL line and its detail is the evidence; nothing here overrides it.</li>
+    <li><strong>Design:</strong> a single <span class="code">Rules</span> module performs every validation and mutation; buttons and the rule-check runner both call it, so there is no parallel implementation. Member identity is case-insensitive and whitespace-normalised. Accepting a claim marks the item returned and auto-rejects that item's other pending claims, so at most one claim per item can ever be accepted. Dispose is allowed only from <em>stored</em>. Every successful mutation calls <span class="code">Store.save</span>, and a refused save raises a visible warning instead of silently losing data.</li>
+    <li><strong>Known limit:</strong> the runner asserts on stored state, not the DOM, so broken click wiring or a mis-rendered badge would not be caught automatically — do the manual pass above to close that gap.</li>
+  </ul>
+</section>
+
+<script>
+"use strict";
+
+var STORAGE_KEY = "lostfound.v1";
+var VERSION = 1;
+
+function pad(n, w) { var s = String(n); while (s.length < w) { s = "0" + s; } return s; }
+function esc(s) {
+  return String(s == null ? "" : s)
+    .replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;").replace(/'/g, "&#39;");
+}
+function nowISO() { return new Date().toISOString(); }
+function fmtRun() { return nowISO().replace("T", " ").slice(0, 19) + " UTC"; }
+
+/* ---------- seed: exactly ten mock items ---------- */
+function seedState() {
+  var rows = [
+    ["ITM-01", "Bags & wallets",       "2026-09-08", "Black folding umbrella, wooden handle, left in the library lobby."],
+    ["ITM-02", "Phones & electronics", "2026-09-08", "White wired earphones with a red zip case."],
+    ["ITM-03", "Bags & wallets",       "2026-09-09", "Navy canvas tote bag, society logo on the front."],
+    ["ITM-04", "Clothing",             "2026-09-09", "Grey hoodie, size M, left in seminar room 3."],
+    ["ITM-05", "Books & notes",        "2026-09-10", "Statistics lecture notes, week 2, in a blue folder."],
+    ["ITM-06", "Keys",                 "2026-09-10", "Small keyring, two keys, green tag marked Lab."],
+    ["ITM-07", "Bottles",              "2026-09-11", "Steel water bottle, dented base, stickers on the side."],
+    ["ITM-08", "Glasses",              "2026-09-11", "Black plastic spectacles in a soft grey pouch."],
+    ["ITM-09", "Cards & IDs",          "2026-09-12", "Student card found near the canteen entrance."],
+    ["ITM-10", "Other",                "2026-09-12", "Silver ring with a small stone, handed in at the desk."]
+  ];
+  var items = rows.map(function (r, i) {
+    return {
+      id: r[0], category: r[1], dateFound: r[2], description: r[3],
+      status: "stored", createdAt: "2026-09-12T09:" + pad(i * 3, 2) + ":00Z"
+    };
+  });
+  return { version: VERSION, items: items, claims: [], counters: { claim: 0 }, seededAt: "2026-09-12T09:00:00Z" };
+}
+
+/* ---------- shared rules module: the only place decisions are made ---------- */
+var Rules = (function () {
+  function normName(s) { return String(s == null ? "" : s).trim().replace(/\s+/g, " "); }
+  function nameKey(s) { return normName(s).toLowerCase(); }
+
+  function findItem(state, id) {
+    for (var i = 0; i < state.items.length; i++) { if (state.items[i].id === id) { return state.items[i]; } }
+    return null;
+  }
+  function findClaim(state, id) {
+    for (var i = 0; i < state.claims.length; i++) { if (state.claims[i].id === id) { return state.claims[i]; } }
+    return null;
+  }
+  function claimsFor(state, itemId) {
+    return state.claims.filter(function (c) { return c.itemId === itemId; });
+  }
+  function pendingFor(state, itemId) {
+    return claimsFor(state, itemId).filter(function (c) { return c.status === "pending"; });
+  }
+  function acceptedFor(state, itemId) {
+    return claimsFor(state, itemId).filter(function (c) { return c.status === "accepted"; });
+  }
+  function conflicts(state) {
+    var out = [];
+    state.items.forEach(function (it) {
+      var p = pendingFor(state, it.id);
+      if (p.length >= 2) { out.push({ item: it, claims: p }); }
+    });
+    return out;
+  }
+  function nextClaimId(state) {
+    state.counters.claim += 1;
+    return "CLM-" + pad(state.counters.claim, 3);
+  }
+
+  function canFileClaim(state, itemId, member) {
+    var it = findItem(state, itemId);
+    if (!it) { return { ok: false, code: "NO_ITEM", msg: "No item with id " + itemId + "." }; }
+    if (!nameKey(member)) { return { ok: false, code: "NO_NAME", msg: "Type a member name before filing a claim." }; }
+    if (it.status === "returned") { return { ok: false, code: "ITEM_RETURNED", msg: "Item " + itemId + " has already been returned, so no new claim can be filed." }; }
+    if (it.status === "disposed") { return { ok: false, code: "ITEM_DISPOSED", msg: "Item " + itemId + " was disposed of, so no new claim can be filed." }; }
+    if (it.status !== "stored" && it.status !== "claim_pending") { return { ok: false, code: "ITEM_NOT_CLAIMABLE", msg: "Item " + itemId + " is not claimable (status " + it.status + ")." }; }
+    var k = nameKey(member);
+    var dup = pendingFor(state, itemId).filter(function (c) { return c.memberKey === k; });
+    if (dup.length) { return { ok: false, code: "DUPLICATE_CLAIM", msg: "This member already has pending claim " + dup[0].id + " on " + itemId + "." }; }
+    return { ok: true };
+  }
+
+  function fileClaim(state, itemId, member) {
+    var chk = canFileClaim(state, itemId, member);
+    if (!chk.ok) { return chk; }
+    var it = findItem(state, itemId);
+    var hadPending = pendingFor(state, itemId).length > 0;
+    var claim = {
+      id: nextClaimId(state), itemId: itemId,
+      member: normName(member), memberKey: nameKey(member),
+      status: "pending", conflictFlagged: false, autoRejected: false, createdAt: nowISO()
+    };
+    state.claims.push(claim);
+    it.status = "claim_pending";
+    if (hadPending) { claim.conflictFlagged = true; }
+    return { ok: true, claim: claim, item: it, conflict: hadPending };
+  }
+
+  function decideClaim(state, claimId, decision) {
+    var c = findClaim(state, claimId);
+    if (!c) { return { ok: false, code: "NO_CLAIM", msg: "No claim with id " + claimId + "." }; }
+    if (decision !== "accept" && decision !== "reject") { return { ok: false, code: "BAD_DECISION", msg: "Unknown decision " + decision + "." }; }
+    var it = findItem(state, c.itemId);
+    if (!it) { return { ok: false, code: "NO_ITEM", msg: "No item with id " + c.itemId + "." }; }
+
+    if (decision === "accept") {
+      if (it.status === "disposed") { return { ok: false, code: "ITEM_DISPOSED", msg: "Item " + it.id + " was disposed of, so no claim can be accepted on it." }; }
+      if (acceptedFor(state, it.id).length > 0 || it.status === "returned") {
+        return { ok: false, code: "ALREADY_ACCEPTED", msg: "Item " + it.id + " already has an accepted claim, so a second claim cannot be accepted." };
+      }
+      if (c.status !== "pending") { return { ok: false, code: "ALREADY_DECIDED", msg: "Claim " + claimId + " was already " + c.status + "." }; }
+      c.status = "accepted"; c.conflictFlagged = false;
+      it.status = "returned";
+      var auto = [];
+      pendingFor(state, it.id).forEach(function (o) {
+        o.status = "rejected"; o.conflictFlagged = false; o.autoRejected = true; auto.push(o.id);
+      });
+      return { ok: true, claim: c, item: it, autoRejected: auto };
+    }
+
+    if (c.status !== "pending") { return { ok: false, code: "ALREADY_DECIDED", msg: "Claim " + claimId + " was already " + c.status + "." }; }
+    c.status = "rejected"; c.conflictFlagged = false;
+    if (pendingFor(state, it.id).length === 0 && it.status === "claim_pending") { it.status = "stored"; }
+    return { ok: true, claim: c, item: it };
+  }
+
+  function disposeItem(state, itemId) {
+    var it = findItem(state, itemId);
+    if (!it) { return { ok: false, code: "NO_ITEM", msg: "No item with id " + itemId + "." }; }
+    if (it.status === "disposed") { return { ok: false, code: "ALREADY_DISPOSED", msg: "Item " + itemId + " is already disposed." }; }
+    if (it.status !== "stored") { return { ok: false, code: "ITEM_NOT_STORED", msg: "Only stored items can be disposed; " + itemId + " is " + it.status + "." }; }
+    it.status = "disposed";
+    return { ok: true, item: it };
+  }
+
+  function checkInvariants(state) {
+    var errs = [];
+    state.items.forEach(function (it) {
+      var acc = acceptedFor(state, it.id);
+      var pend = pendingFor(state, it.id);
+      if (acc.length > 1) { errs.push(it.id + ": " + acc.length + " accepted claims"); }
+      if (it.status === "returned" && acc.length !== 1) { errs.push(it.id + ": returned without exactly one accepted claim"); }
+      if (it.status !== "returned" && acc.length > 0) { errs.push(it.id + ": accepted claim but item is " + it.status); }
+      if (it.status === "claim_pending" && pend.length === 0) { errs.push(it.id + ": claim pending with no pending claim"); }
+      if (it.status === "stored" && pend.length > 0) { errs.push(it.id + ": stored with pending claims"); }
+      if ((it.status === "disposed" || it.status === "returned") && pend.length > 0) { errs.push(it.id + ": " + it.status + " with pending claims"); }
+    });
+    return { ok: errs.length === 0, errors: errs };
+  }
+
+  return {
+    normName: normName, nameKey: nameKey, findItem: findItem, findClaim: findClaim,
+    claimsFor: claimsFor, pendingFor: pendingFor, acceptedFor: acceptedFor,
+    conflicts: conflicts, canFileClaim: canFileClaim, fileClaim: fileClaim,
+    decideClaim: decideClaim, disposeItem: disposeItem, checkInvariants: checkInvariants
+  };
+})();
+
+/* ---------- persistence ---------- */
+var Store = {
+  save: function (s) {
+    try { localStorage.setItem(STORAGE_KEY, JSON.stringify(s)); return true; }
+    catch (e) { return false; }
+  },
+  load: function () {
+    try {
+      var raw = localStorage.getItem(STORAGE_KEY);
+      if (!raw) { return null; }
+      var s = JSON.parse(raw);
+      if (!s || !Array.isArray(s.items) || !Array.isArray(s.claims)) { return null; }
+      if (!s.counters || typeof s.counters.claim !== "number") { return null; }
+      if (!s.items.length) { return null; }
+      return s;
+    } catch (e) { return null; }
+  },
+  clear: function () {
+    try { localStorage.removeItem(STORAGE_KEY); return true; }
+    catch (e) { return false; }
+  }
+};
+
+/* ---------- app ---------- */
+var state = null;
+
+function flash(kind, msg) {
+  var el = document.getElementById("flash");
+  el.className = "flash " + (kind || "");
+  el.textContent = msg || "";
+}
+
+function commit(kind, msg) {
+  if (!Store.save(state)) {
+    flash("err", "Warning: this browser refused to save; records will not survive a restart." + (msg ? " (" + msg + ")" : ""));
+  } else {
+    flash(kind, msg);
+  }
+  render();
+}
+
+function statusLabel(s) { return s === "claim_pending" ? "claim pending" : s; }
+
+function render() {
+  /* item select: all items listed so refusal messages are reachable */
+  var sel = document.getElementById("claimItem");
+  var prev = sel.value;
+  sel.innerHTML = "";
+  state.items.forEach(function (it) {
+    var o = document.createElement("option");
+    o.value = it.id;
+    o.textContent = it.id + " - " + it.category + " - " + it.description.slice(0, 36) + " (" + statusLabel(it.status) + ")";
+    sel.appendChild(o);
+  });
+  if (prev) { sel.value = prev; }
+
+  renderYourClaims();
+
+  /* claims table */
+  var cbody = document.getElementById("claimsBody");
+  if (!state.claims.length) {
+    cbody.innerHTML = '<tr><td colspan="6" class="muted">No claims yet. File one above.</td></tr>';
+  } else {
+    cbody.innerHTML = state.claims.slice().sort(function (a, b) { return a.id < b.id ? -1 : 1; }).map(function (c) {
+      var it = Rules.findItem(state, c.itemId);
+      var act = "";
+      if (c.status === "pending") {
+        act = '<button onclick="App.decide(\'' + esc(c.id) + '\',\'accept\')">Accept</button> ' +
+              '<button onclick="App.decide(\'' + esc(c.id) + '\',\'reject\')">Reject</button>';
+      }
+      var extra = (c.conflictFlagged ? ' <span class="badge conflict">conflict</span>' : "") +
+                  (c.autoRejected ? ' <span class="muted">auto-rejected</span>' : "");
+      return "<tr><td>" + esc(c.id) + "</td><td>" + esc(c.itemId) + "</td><td>" + esc(c.member) + "</td>" +
+             '<td><span class="badge ' + esc(c.status) + '">' + esc(c.status) + "</span>" + extra + "</td>" +
+             "<td>" + esc(it ? statusLabel(it.status) : "-") + "</td><td>" + act + "</td></tr>";
+    }).join("");
+  }
+
+  /* conflict queue */
+  var cbox = document.getElementById("conflictBox");
+  var conf = Rules.conflicts(state);
+  if (!conf.length) {
+    cbox.innerHTML = '<p class="muted" style="margin:0">No conflicts flagged. Two different members claiming the same item appear here; nothing is decided automatically.</p>';
+  } else {
+    cbox.innerHTML = conf.map(function (g) {
+      return '<div style="margin:0 0 8px"><strong>' + esc(g.item.id) + "</strong> - " + esc(g.item.description) +
+             ' <span class="badge conflict">conflict: ' + g.claims.length + ' pending claims</span><br><span class="muted">' +
+             esc(g.claims.map(function (c) { return c.id + " (" + c.member + ")"; }).join(", ")) +
+             " — accept or reject one in the claims table; accepting one auto-rejects the other.</span></div>";
+    }).join("");
+  }
+
+  /* item log */
+  var ibody = document.getElementById("itemsBody");
+  ibody.innerHTML = state.items.map(function (it) {
+    var acc = Rules.acceptedFor(state, it.id);
+    var pend = Rules.pendingFor(state, it.id);
+    var disabled = it.status === "stored" ? "" : " disabled";
+    var title = it.status === "stored" ? "Dispose this stored item" : "Only stored items can be disposed (status: " + it.status + ")";
+    return "<tr><td>" + esc(it.id) + "</td><td>" + esc(it.category) + "</td><td>" + esc(it.dateFound) + "</td>" +
+           "<td>" + esc(it.description) + "</td>" +
+           '<td><span class="badge ' + esc(it.status) + '">' + esc(statusLabel(it.status)) + "</span>" +
+           (pend.length >= 2 ? ' <span class="badge conflict">conflict</span>' : "") + "</td>" +
+           "<td>" + esc(acc.length ? acc[0].id : "-") + "</td>" +
+           '<td><button title="' + esc(title) + '"' + disabled + ' onclick="App.dispose(\'' + esc(it.id) + '\')">Mark disposed</button></td></tr>';
+  }).join("");
+}
+
+function renderYourClaims() {
+  var body = document.getElementById("yourClaimsBody");
+  var k = Rules.nameKey(document.getElementById("memberName").value);
+  if (!k) { body.innerHTML = '<tr><td colspan="5" class="muted">Type your name above to see your claims.</td></tr>'; return; }
+  var mine = state.claims.filter(function (c) { return c.memberKey === k; });
+  if (!mine.length) { body.innerHTML = '<tr><td colspan="5" class="muted">No claims filed under this name.</td></tr>'; return; }
+  body.innerHTML = mine.map(function (c) {
+    var it = Rules.findItem(state, c.itemId);
+    return "<tr><td>" + esc(c.id) + "</td><td>" + esc(c.itemId) + "</td>" +
+           '<td><span class="badge ' + esc(c.status) + '">' + esc(c.status) + "</span></td>" +
+           "<td>" + esc(it ? statusLabel(it.status) : "-") + "</td><td>" + esc(c.createdAt) + "</td></tr>";
+  }).join("");
+}
+
+var App = {
+  fileClaim: function () {
+    var name = document.getElementById("memberName").value;
+    var itemId = document.getElementById("claimItem").value;
+    var r = Rules.fileClaim(state, itemId, name);
+    if (!r.ok) { flash("err", r.msg + " (" + r.code + ")"); render(); return; }
+    commit(r.conflict ? "warn" : "ok",
+      "Claim " + r.claim.id + " filed as pending on " + r.claim.itemId + " for " + r.claim.member + "." +
+      (r.conflict ? " Second claim on this item - CONFLICT flagged for the organizer; neither claim is decided automatically." : ""));
+  },
+  decide: function (claimId, decision) {
+    var r = Rules.decideClaim(state, claimId, decision);
+    if (!r.ok) { flash("err", r.msg + " (" + r.code + ")"); render(); return; }
+    if (decision === "accept") {
+      commit("ok", "Claim " + claimId + " accepted; " + r.item.id + " marked returned." +
+        (r.autoRejected && r.autoRejected.length ? " Competing claim(s) " + r.autoRejected.join(", ") + " auto-rejected - at most one claim per item can be accepted." : ""));
+    } else {
+      commit("ok", "Claim " + claimId + " rejected. " + r.item.id + " is now " + statusLabel(r.item.status) + ".");
+    }
+  },
+  dispose: function (itemId) {
+    var r = Rules.disposeItem(state, itemId);
+    if (!r.ok) { flash("err", r.msg + " (" + r.code + ")"); render(); return; }
+    commit("ok", "Item " + itemId + " marked disposed. Disposed and returned items refuse new claims.");
+  },
+  reset: function () {
+    Store.clear();
+    state = seedState();
+    commit("ok", "Data reset: stored key deleted and the ten seeded items rewritten, all stored, no claims.");
+  }
+};
+
+/* ---------- rule checks: same Rules and Store functions the UI uses ---------- */
+function runChecks() {
+  var out = [];
+  function add(id, pass, detail) { out.push({ id: id, pass: !!pass, detail: detail }); }
+
+  /* R1: file a claim; it displays pending, then accepted, then rejected */
+  var s1 = seedState();
+  var f1 = Rules.fileClaim(s1, "ITM-01", "Alex Chan");
+  var f1s = f1.ok ? Rules.findClaim(s1, f1.claim.id).status : "-";
+  var i1s = Rules.findItem(s1, "ITM-01").status;
+  var f2 = Rules.fileClaim(s1, "ITM-02", "Alex Chan");
+  var r2 = f2.ok ? Rules.decideClaim(s1, f2.claim.id, "reject") : { ok: false, code: "NO_CLAIM" };
+  var f2s = f2.ok ? Rules.findClaim(s1, f2.claim.id).status : "-";
+  var i2s = Rules.findItem(s1, "ITM-02").status;
+  var f3 = Rules.fileClaim(s1, "ITM-03", "Alex Chan");
+  var a3 = f3.ok ? Rules.decideClaim(s1, f3.claim.id, "accept") : { ok: false, code: "NO_CLAIM" };
+  var f3s = f3.ok ? Rules.findClaim(s1, f3.claim.id).status : "-";
+  var i3s = Rules.findItem(s1, "ITM-03").status;
+  add("R1",
+    f1.ok && f1s === "pending" && i1s === "claim_pending" &&
+    f2.ok && r2.ok && f2s === "rejected" && i2s === "stored" &&
+    f3.ok && a3.ok && f3s === "accepted" && i3s === "returned",
+    "ITM-01 filed -> claim=" + f1s + ", item=" + i1s +
+    "; ITM-02 rejected -> claim=" + f2s + ", item=" + i2s +
+    "; ITM-03 accepted -> claim=" + f3s + ", item=" + i3s);
+
+  /* R2: second member's claim flags a conflict and decides nothing */
+  var s2 = seedState();
+  var a2 = Rules.fileClaim(s2, "ITM-04", "Alex Chan");
+  var b2 = Rules.fileClaim(s2, "ITM-04", "Bo Wong");
+  var it2 = Rules.findItem(s2, "ITM-04");
+  var pend2 = Rules.pendingFor(s2, "ITM-04").length;
+  var acc2 = Rules.acceptedFor(s2, "ITM-04").length;
+  var conf2 = Rules.conflicts(s2);
+  var dup2 = Rules.fileClaim(s2, "ITM-04", "alex  CHAN");
+  add("R2",
+    a2.ok && b2.ok && b2.conflict === true && b2.claim.conflictFlagged === true &&
+    pend2 === 2 && acc2 === 0 && conf2.length === 1 && conf2[0].item.id === "ITM-04" &&
+    it2.status === "claim_pending" &&
+    dup2.ok === false && dup2.code === "DUPLICATE_CLAIM",
+    "A=" + (a2.ok ? a2.claim.id : "-") + ", B=" + (b2.ok ? b2.claim.id : "-") +
+    "; incoming flagged=" + (b2.ok ? b2.claim.conflictFlagged : "-") +
+    "; queue=[" + conf2.map(function (g) { return g.item.id; }).join(",") + "]" +
+    "; pending still=2 -> " + (pend2 === 2) + ", accepted=0 -> " + (acc2 === 0) +
+    "; item=" + it2.status +
+    "; same member after case change -> " + (dup2.ok ? "ACCEPTED (wrong)" : dup2.code));
+
+  /* R3: accept/reject; at most one accepted; accept marks item returned */
+  var s3 = seedState();
+  var c1 = Rules.fileClaim(s3, "ITM-05", "Alex Chan");
+  var c2 = Rules.fileClaim(s3, "ITM-05", "Bo Wong");
+  var acc = Rules.decideClaim(s3, c1.ok ? c1.claim.id : "-", "accept");
+  var second = Rules.decideClaim(s3, c2.ok ? c2.claim.id : "-", "accept");
+  var it3 = Rules.findItem(s3, "ITM-05");
+  var accCount = Rules.acceptedFor(s3, "ITM-05").length;
+  var otherState = c2.ok ? Rules.findClaim(s3, c2.claim.id).status : "-";
+  var inv3 = Rules.checkInvariants(s3);
+  var rejS = seedState();
+  var rj = Rules.fileClaim(rejS, "ITM-08", "Alex Chan");
+  var rjD = rj.ok ? Rules.decideClaim(rejS, rj.claim.id, "reject") : { ok: false };
+  var rjI = Rules.findItem(rejS, "ITM-08").status;
+  add("R3",
+    c1.ok && c2.ok && acc.ok && second.ok === false && second.code === "ALREADY_ACCEPTED" &&
+    it3.status === "returned" && accCount === 1 && otherState === "rejected" &&
+    inv3.ok && rj.ok && rjD.ok && rjI === "stored",
+    "accept " + (c1.ok ? c1.claim.id : "-") + " -> item=" + it3.status +
+    ", acceptedCount=" + accCount + ", other claim=" + otherState +
+    "; second accept -> " + (second.ok ? "ACCEPTED (wrong)" : second.code) +
+    "; invariants=" + (inv3.ok ? "ok" : inv3.errors.join("; ")) +
+    "; reject " + (rj.ok ? rj.claim.id : "-") + " -> item=" + rjI);
+
+  /* R4: dispose a stored item; returned and disposed refuse new claims */
+  var s4 = seedState();
+  var d1 = Rules.disposeItem(s4, "ITM-06");
+  var i6 = Rules.findItem(s4, "ITM-06").status;
+  var onDisposed = Rules.fileClaim(s4, "ITM-06", "Alex Chan");
+  var c7 = Rules.fileClaim(s4, "ITM-07", "Alex Chan");
+  var a7 = c7.ok ? Rules.decideClaim(s4, c7.claim.id, "accept") : { ok: false, code: "NO_CLAIM" };
+  var i7 = Rules.findItem(s4, "ITM-07").status;
+  var onReturned = Rules.fileClaim(s4, "ITM-07", "Bo Wong");
+  var d2 = Rules.disposeItem(s4, "ITM-06");
+  var d3 = Rules.disposeItem(s4, "ITM-07");
+  var inv4 = Rules.checkInvariants(s4);
+  add("R4",
+    d1.ok && i6 === "disposed" &&
+    onDisposed.ok === false && onDisposed.code === "ITEM_DISPOSED" &&
+    c7.ok && a7.ok && i7 === "returned" &&
+    onReturned.ok === false && onReturned.code === "ITEM_RETURNED" &&
+    d2.ok === false && d2.code === "ALREADY_DISPOSED" &&
+    d3.ok === false && d3.code === "ITEM_NOT_STORED" && inv4.ok,
+    "dispose ITM-06 -> item=" + i6 +
+    "; claim on disposed -> " + (onDisposed.ok ? "ACCEPTED (wrong)" : onDisposed.code) +
+    "; accept on ITM-07 -> item=" + i7 +
+    "; claim on returned -> " + (onReturned.ok ? "ACCEPTED (wrong)" : onReturned.code) +
+    "; dispose again -> " + (d2.ok ? "ok (wrong)" : d2.code) +
+    "; dispose returned -> " + (d3.ok ? "ok (wrong)" : d3.code) +
+    "; invariants=" + (inv4.ok ? "ok" : inv4.errors.join("; ")));
+
+  /* R5: persistence through the same Store.save / Store.load path the app uses */
+  var r5err = null, saved = false, back = null, backup = null;
+  try {
+    backup = localStorage.getItem(STORAGE_KEY);
+    var s5 = seedState();
+    Rules.fileClaim(s5, "ITM-09", "Alex Chan");
+    Rules.fileClaim(s5, "ITM-09", "Bo Wong");
+    saved = Store.save(s5);
+    back = Store.load();
+  } catch (e) { r5err = e; }
+  try {
+    if (backup === null) { localStorage.removeItem(STORAGE_KEY); }
+    else { localStorage.setItem(STORAGE_KEY, backup); }
+  } catch (e) { if (!r5err) { r5err = e; } }
+  var b9 = null;
+  if (back && Array.isArray(back.items)) {
+    for (var i = 0; i < back.items.length; i++) { if (back.items[i].id === "ITM-09") { b9 = back.items[i]; } }
+  }
+  add("R5",
+    saved === true && !!back && back.claims.length === 2 && !!b9 && b9.status === "claim_pending",
+    "Store.save -> " + saved + "; Store.load -> " + (back ? "ok" : "null") +
+    "; claims after reload=" + (back ? back.claims.length : "-") +
+    "; ITM-09 status after reload=" + (b9 ? b9.status : "-") +
+    "; your stored key restored from backup" + (r5err ? "; error=" + r5err.message : ""));
+
+  return out;
+}
+
+function runAndShow() {
+  var pre = document.getElementById("recorded");
+  var results;
+  try {
+    results = runChecks();
+  } catch (e) {
+    pre.textContent = "Run at " + fmtRun() + "\nRunner threw before completing: " +
+      (e && e.message ? e.message : e) + "\nNo per-rule result available.";
+    return;
+  }
+  var lines = [];
+  lines.push("Run at " + fmtRun() + " - " + navigator.userAgent);
+  lines.push("Same Rules module and same Store.save/Store.load functions the buttons use, run on a fresh copy of the seed data.");
+  results.forEach(function (r) { lines.push(r.id + ": " + (r.pass ? "PASS" : "FAIL") + " - " + r.detail); });
+  var n = results.filter(function (r) { return r.pass; }).length;
+  lines.push("Summary: " + n + "/" + results.length + " passed" + (n === results.length ? " (rules 1-4 plus restart)" : " - see FAIL lines above"));
+  pre.textContent = lines.join("\n");
+}
+
+/* ---------- boot ---------- */
+(function boot() {
+  state = Store.load();
+  if (!state) {
+    state = seedState();
+    if (!Store.save(state)) {
+      flash("err", "Warning: this browser refused to save; records will not survive a restart.");
+    }
+  }
+  document.getElementById("memberName").addEventListener("input", renderYourClaims);
+  render();
+  runAndShow();
+})();
+</script>
+</body>
+</html>
+@@END
