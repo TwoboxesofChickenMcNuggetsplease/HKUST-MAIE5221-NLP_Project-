@@ -1,0 +1,21 @@
+@@FILE answer.md
+**Verdict: Misleading — the guarantee is real but narrower than the claim.** All supporting material is mock: MOCK 1 is a mock 2026 prospectus, MOCK 2 a mock Housing Office policy, MOCK 3 mock 2026–27 offer figures and MOCK 4 a mock reader email. No outside sources, interviews or independent checks were used. The mock materials do not establish actual bed provision, room type or appeal outcomes.
+
+The wording easiest to over-read is MOCK 1’s headline: “A home on campus for every undergraduate.” It sounds universal and continuing. The body is narrower: “All first-year undergraduates who apply by 15 June are guaranteed a hall place for their first year.” Three limits matter: it covers first-year undergraduates, not every undergraduate; it requires application by 15 June; and it lasts for their first year only. It promises a “hall place”, not a “bed”, so the reader’s “bed” adds specificity the mock materials do not supply.
+
+MOCK 3 is consistent with that narrow reading. Among first-year students who applied by 15 June, 2,400 applied and 2,400 were offered—100% of that group only, not of all undergraduates. That result cannot be generalised into a universal guarantee. Late first-year applicants fell outside the stated guarantee: 300 applied and 120 were offered, or 40%. Returning undergraduates are separate: 5,000 applied and 3,100 were offered, or 62%, meaning 1,900 were not offered. Exchange students are also separate: 400 applied and 250 were offered, or 62.5%. MOCK 2 says returning places “are not guaranteed” and are allocated through a “points system based on hall activities and travel time”; exchange places are “subject to availability.” Overall, 5,870 of 8,100 applicants were offered places, or 72.5%, but that is an overall offer ratio, not a guarantee rate.
+
+The reader’s Year 2 example falls outside the guarantee. A Year 2 student is a returning undergraduate, so MOCK 2’s returning-student policy applies, not the first-year guarantee. Under that policy, places are allocated through the points system and “are not guaranteed.” On the mock evidence, the friend’s outcome is consistent with the returning-student policy and therefore does not contradict the first-year promise.
+
+A more accurate description is:
+
+> The university guarantees a hall place for first-year undergraduates who apply by 15 June, for their first year. Returning undergraduates are allocated through a points system and are not guaranteed a place; exchange students are subject to availability.
+
+The claim should therefore read: “The university guarantees a hall place for first-year undergraduates who apply by 15 June, for their first year—not a bed for every undergraduate.”
+
+**Reader reply**
+
+Dear reader,
+
+Thank you for your question. On the mock materials, your friend’s experience falls outside the guarantee: the mock prospectus promises a hall place only to first-year undergraduates who apply by 15 June, and only for their first year. Your friend is in Year 2, so the returning-student policy applies. Under that mock policy, returning places are allocated through a points system based on hall activities and travel time and are “not guaranteed.” Exchange students are “subject to availability.” The materials do not cover appeals or define a “bed.” All supporting material is mock.
+@@END

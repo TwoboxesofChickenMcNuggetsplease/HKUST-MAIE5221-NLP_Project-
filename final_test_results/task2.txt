@@ -1,0 +1,386 @@
+@@FILE answer.html
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>ClaimDesk — Student Society Reimbursements (v1.1)</title>
+<style>
+body{font:14px/1.45 system-ui,-apple-system,Segoe UI,sans-serif;margin:0;padding:16px;background:#f5f6f8;color:#1b1f24}
+h1{font-size:19px;margin:0 0 2px}h2{font-size:15px;margin:14px 0 6px}
+code{background:#eef1f5;padding:1px 4px;border-radius:4px}
+section{background:#fff;border:1px solid #d5d9df;border-radius:8px;padding:10px 12px;margin:10px 0}
+table{border-collapse:collapse;width:100%;margin-top:6px}
+th,td{border-bottom:1px solid #e3e6ea;padding:4px 6px;text-align:left;font-size:13px;vertical-align:top}
+th{background:#eef1f5}
+button{cursor:pointer;padding:3px 8px;border:1px solid #b9c0c9;background:#fff;border-radius:5px;font-size:12px;margin-right:4px}
+button.primary{background:#1b6dd6;border-color:#1b6dd6;color:#fff}
+.msg{margin:6px 0;padding:6px 8px;border-radius:6px;font-size:13px}
+.err{background:#fdecec;border:1px solid #e5a3a3;color:#8a1f1f}
+.ok{background:#eaf7ee;border:1px solid #a7d6b5;color:#1d5c31}
+.muted{color:#5a6470;font-size:12px}
+.strip{display:flex;gap:22px;flex-wrap:wrap;margin-top:4px}
+.strip div span{display:block;font-size:12px;color:#5a6470}
+.strip div b{font-size:16px}
+input,select{padding:3px 5px;border:1px solid #b9c0c9;border-radius:5px;font-size:13px;margin:0 4px 4px 0}
+.hidden{display:none}
+li.pass{color:#1d5c31}li.fail{color:#8a1f1f}
+ol,ul{margin:4px 0 0 20px;padding:0}
+</style>
+</head>
+<body>
+<h1>ClaimDesk — Student Society Reimbursements <span class="muted">v1.1</span></h1>
+<p class="muted">One offline HTML file · semester budget HKD 5,000 · records kept in <code>claimdesk.v1</code></p>
+<div id="storageNote" class="msg hidden"></div>
+<div id="globalMsg" class="msg hidden"></div>
+
+<section>
+  <b>Acting as:</b>
+  <select id="roleSelect"><option value="member">Member</option><option value="treasurer">Treasurer</option></select>
+  <select id="memberSelect"></select>
+  <span class="muted">Signed in as <span id="actingName">—</span></span>
+  <button id="resetBtn">Reset demo data</button>
+</section>
+
+<section>
+  <b>Semester budget</b>
+  <div class="strip">
+    <div><span>Semester budget</span><b id="budgetTotal">—</b></div>
+    <div><span>Used (approved + paid, each once)</span><b id="usedTotal">—</b></div>
+    <div><span>Remaining</span><b id="remainTotal">—</b></div>
+    <div><span>Waiting claims (count)</span><b id="waitingTotal">—</b></div>
+  </div>
+</section>
+
+<section id="memberPanel">
+  <h2>Submit a claim (member)</h2>
+  <form id="claimForm">
+    <input id="fAmount" type="number" min="0.01" step="0.01" placeholder="Amount (HKD)" required>
+    <select id="fCat"></select>
+    <input id="fDate" type="date" required>
+    <input id="fPurpose" maxlength="80" placeholder="Short purpose" required>
+    <button class="primary" type="submit">Submit claim</button>
+  </form>
+  <div id="memberMsg" class="msg hidden"></div>
+  <h2>My claims (only your own claims are shown)</h2>
+  <table><thead><tr><th>ID</th><th>Expense date</th><th>Category</th><th>Purpose</th><th>Amount</th><th>Status</th></tr></thead><tbody id="myclaims"></tbody></table>
+  <p class="muted">Rule 2: a member may have at most three claims waiting for a decision at once.</p>
+</section>
+
+<section id="treasurerPanel" class="hidden">
+  <h2>Treasurer — decision queue (all claims)</h2>
+  <div id="treasMsg" class="msg hidden"></div>
+  <table><thead><tr><th>ID</th><th>Member</th><th>Expense date</th><th>Category</th><th>Purpose</th><th>Amount</th><th>Status</th><th>Actions</th></tr></thead><tbody id="qbody"></tbody></table>
+  <p class="muted">Rule 4: approval is refused if approved + paid + this claim would exceed HKD 5,000; reaching exactly HKD 5,000 is allowed. Paid and rejected claims are terminal.</p>
+</section>
+
+<section>
+  <h2>How to use (offline)</h2>
+  <ol>
+    <li>Open this file directly in a modern browser. Nothing is downloaded and no network request is made.</li>
+    <li>Switch <b>Acting as</b> to <b>Member</b>, choose the member, then fill amount (HKD), category, expense date and purpose and press <b>Submit claim</b>. Only that member's claims are shown.</li>
+    <li>Switch to <b>Treasurer</b> to see all claims, approve or reject waiting claims, and mark approved claims as paid.</li>
+    <li>Press <b>Run checks</b> below. Each line shows PASS/FAIL with the expected and observed result; the summary gives the total.</li>
+    <li>Persistence check: submit or approve a claim, note the status, then reload (F5) or close and reopen the browser. The same records and statuses return. If localStorage is blocked, a warning appears and records will not survive a reload.</li>
+    <li>Reset: press <b>Reset demo data</b> to delete the stored key and restore the 7 mock claims (HKD 2,000 used, HKD 3,000 remaining).</li>
+    <li>Role switching is a demo convenience; there is no login. It is not authentication.</li>
+  </ol>
+</section>
+
+<section>
+  <h2>Evidence — built-in rule checks</h2>
+  <p class="muted">These checks call the same <code>canSubmit</code>, <code>addClaim</code>, <code>applyAction</code>, <code>visibleClaims</code> and <code>store</code> functions as the UI, on fresh seed copies with fixed fixture dates. Results do not depend on today's date. Expected result: 17/17 PASS (16/17 if localStorage is blocked).</p>
+  <p class="muted">Rule 1 → submission, validation and own-claim scoping · Rule 2 → 3 waiting allowed / 4th blocked · Rule 3 → approve, reject, pay, terminal states · Rule 4 → exact HKD 5,000 allowed, overflow refused · Persistence → localStorage round-trip.</p>
+  <button class="primary" id="runChecks">Run checks</button>
+  <div id="checkSummary" class="msg hidden"></div>
+  <ul id="checkResults"></ul>
+</section>
+
+<section>
+  <h2>Release notes — v1.1</h2>
+  <ul class="muted">
+    <li><b>Open:</b> save this one .html file anywhere and double-click it (or File &gt; Open). No server, install, build step or network connection is needed.</li>
+    <li><b>Offline basis:</b> all HTML, CSS and JavaScript are inline. The file has no CDN, font, image, fetch/XHR/WebSocket or other external reference; it uses only browser built-ins (DOM, Date, JSON, localStorage).</li>
+    <li><b>Storage key:</b> <code>claimdesk.v1</code> is written on first load and after every change. It is per browser profile and per origin (file://); private mode or clearing site data removes it.</li>
+    <li><b>Reset:</b> press <b>Reset demo data</b> to delete the key and restore the mock 7 claims (HKD 2,000 used, HKD 3,000 remaining). Manual reset: DevTools &gt; Application &gt; Local Storage &gt; delete <code>claimdesk.v1</code>, then reload.</li>
+    <li><b>Rule-to-check map:</b> Rule 1 — first five R1 lines; Rule 2 — two R2 lines; Rule 3 — six R3 lines; Rule 4 — three R4 lines; persistence — P1 line.</li>
+    <li><b>Scope limits:</b> one treasurer identity; HKD only; no export, import or multi-device sync. No browser execution was performed in packaging; the in-page checks are the executable evidence.</li>
+  </ul>
+</section>
+
+<script>
+(function(){
+"use strict";
+const KEY='claimdesk.v1',BUDGET=5000,CATS=['Travel','Meals','Materials','Venue','Other'];
+const money=n=>{const v=Number(n);return 'HKD '+v.toLocaleString('en-US',Number.isInteger(v)?{maximumFractionDigits:0}:{minimumFractionDigits:2,maximumFractionDigits:2});};
+const esc=t=>String(t).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const toCents=n=>Math.round(Number(n)*100);
+
+function seed(){return{v:1,role:'member',me:'m1',budget:BUDGET,
+ members:[{id:'m1',name:'Alice Chan',role:'member'},{id:'m2',name:'Ben Lau',role:'member'},
+          {id:'m3',name:'Chloe Wong',role:'member'},{id:'t1',name:'Dana Ip',role:'treasurer'}],
+ claims:[
+  {id:'c1',memberId:'m1',amount:1200,category:'Travel',expenseDate:'2026-09-05',purpose:'Bus to venue',status:'approved'},
+  {id:'c2',memberId:'m1',amount:450,category:'Meals',expenseDate:'2026-09-10',purpose:'Snacks for meeting',status:'waiting'},
+  {id:'c3',memberId:'m1',amount:300,category:'Other',expenseDate:'2026-09-12',purpose:'Tape and markers',status:'waiting'},
+  {id:'c4',memberId:'m2',amount:800,category:'Materials',expenseDate:'2026-09-08',purpose:'Poster printing',status:'paid'},
+  {id:'c5',memberId:'m2',amount:300,category:'Venue',expenseDate:'2026-09-14',purpose:'Room deposit',status:'waiting'},
+  {id:'c6',memberId:'m3',amount:2500,category:'Materials',expenseDate:'2026-09-16',purpose:'Banner stand',status:'rejected'},
+  {id:'c7',memberId:'m3',amount:3500,category:'Venue',expenseDate:'2026-09-18',purpose:'Hall booking',status:'waiting'}
+ ]};}
+
+const byId=(s,id)=>s.claims.find(c=>c.id===id)||null;
+const usedCents=s=>s.claims.reduce((a,c)=>a+((c.status==='approved'||c.status==='paid')?toCents(c.amount):0),0);
+const used=s=>usedCents(s)/100;
+const remaining=s=>(s.budget*100-usedCents(s))/100;
+const waitingCount=(s,mid)=>s.claims.filter(c=>c.memberId===mid&&c.status==='waiting').length;
+const visibleClaims=(s,role,mid)=>role==='treasurer'?s.claims.slice():s.claims.filter(c=>c.memberId===mid);
+
+function todayISO(){const d=new Date();return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0');}
+function validDate(d){
+  const s=String(d||'');
+  if(!/^\d{4}-\d{2}-\d{2}$/.test(s))return false;
+  const p=s.split('-'),y=+p[0],m=+p[1],dd=+p[2];
+  const t=new Date(Date.UTC(y,m-1,dd));
+  return t.getUTCFullYear()===y&&t.getUTCMonth()===m-1&&t.getUTCDate()===dd;
+}
+function nextId(s){let n=0;s.claims.forEach(c=>{const m=/^c(\d+)$/.exec(c.id);if(m)n=Math.max(n,+m[1]);});return 'c'+(n+1);}
+
+function canSubmit(s,mid,d){
+  const m=s.members.find(x=>x.id===mid);
+  if(!m||m.role!=='member')return{ok:false,msg:'Only a member can submit a claim.'};
+  const amt=Number(d&&d.amount);
+  if(!isFinite(amt)||amt<=0)return{ok:false,msg:'Enter an amount greater than HKD 0.'};
+  if(CATS.indexOf(d.category)<0)return{ok:false,msg:'Choose a category from the list.'};
+  const p=String(d.purpose||'').trim();
+  if(p.length<1||p.length>80)return{ok:false,msg:'Purpose is required (up to 80 characters).'};
+  if(!validDate(d.expenseDate))return{ok:false,msg:'Expense date must be a real calendar date in YYYY-MM-DD form.'};
+  if(String(d.expenseDate)>todayISO())return{ok:false,msg:'Expense date cannot be in the future.'};
+  const w=waitingCount(s,mid);
+  if(w>=3)return{ok:false,msg:'Claim blocked: '+m.name+' already has '+w+' claims waiting for a decision (limit 3). Wait for the treasurer to decide one of them.'};
+  return{ok:true,msg:'OK'};
+}
+
+function addClaim(s,mid,d){
+  const r=canSubmit(s,mid,d);
+  if(!r.ok)return r;
+  const c={id:nextId(s),memberId:mid,amount:Math.round(Number(d.amount)*100)/100,
+           category:d.category,expenseDate:d.expenseDate,purpose:String(d.purpose).trim(),status:'waiting'};
+  s.claims.push(c);
+  return{ok:true,msg:'Claim '+c.id+' submitted for '+money(c.amount)+' ('+c.category+'). Status: waiting.',claim:c};
+}
+
+function applyAction(s,claimId,action){
+  const c=byId(s,claimId);
+  if(!c)return{ok:false,msg:'Claim not found.'};
+  if(action==='approve'){
+    if(c.status!=='waiting')return{ok:false,msg:'Only a waiting claim can be approved (this one is '+c.status+').'};
+    const afterCents=usedCents(s)+toCents(c.amount);
+    if(afterCents>s.budget*100)return{ok:false,msg:'Budget warning: approving '+c.id+' ('+money(c.amount)+') would take approved + paid to '+money(afterCents/100)+', over the '+money(s.budget)+' semester budget by '+money((afterCents-s.budget*100)/100)+'. The claim has NOT been approved and stays waiting.'};
+    c.status='approved';
+    return{ok:true,msg:'Approved '+c.id+' for '+money(c.amount)+'. Used is now '+money(used(s))+', remaining '+money(remaining(s))+'.'};
+  }
+  if(action==='reject'){
+    if(c.status!=='waiting')return{ok:false,msg:'Only a waiting claim can be rejected (this one is '+c.status+').'};
+    c.status='rejected';
+    return{ok:true,msg:'Rejected '+c.id+'. Rejected claims are terminal and cannot be paid.'};
+  }
+  if(action==='pay'){
+    if(c.status!=='approved')return{ok:false,msg:'Only an approved claim can be marked paid (this one is '+c.status+').'};
+    c.status='paid';
+    return{ok:true,msg:'Marked '+c.id+' as paid. Paid claims are terminal; the budget total is unchanged ('+money(used(s))+').'};
+  }
+  return{ok:false,msg:'Unknown action.'};
+}
+
+const store={
+  save(s){try{localStorage.setItem(KEY,JSON.stringify(s));return true;}catch(e){return false;}},
+  load(){try{
+    const raw=localStorage.getItem(KEY);if(!raw)return null;
+    const p=JSON.parse(raw);
+    if(!p||p.v!==1||!Array.isArray(p.members)||!Array.isArray(p.claims)||p.budget!==BUDGET)return null;
+    if(!p.members.every(m=>m&&typeof m.id==='string'&&typeof m.name==='string'&&(m.role==='member'||m.role==='treasurer')))return null;
+    const ids=p.members.map(m=>m.id);
+    if(!p.claims.every(c=>c&&typeof c.id==='string'&&ids.indexOf(c.memberId)>=0&&isFinite(Number(c.amount))&&Number(c.amount)>0&&['waiting','approved','rejected','paid'].indexOf(c.status)>=0&&typeof c.category==='string'&&validDate(c.expenseDate)&&typeof c.purpose==='string'))return null;
+    const spent=p.claims.reduce((a,c)=>a+((c.status==='approved'||c.status==='paid')?toCents(c.amount):0),0);
+    if(spent>BUDGET*100)return null;
+    return p;
+  }catch(e){return null;}},
+  clear(){try{localStorage.removeItem(KEY);}catch(e){}}
+};
+
+var state=null;
+
+function showMsg(id,ok,text){
+  const el=document.getElementById(id);
+  el.className='msg '+(ok?'ok':'err');
+  el.textContent=text;
+}
+function hideMsg(id){const el=document.getElementById(id);el.className='msg hidden';el.textContent='';}
+function storageWarn(){showMsg('storageNote',false,'localStorage is unavailable or full; this change is not saved and will not survive a reload.');}
+
+function renderBudget(){
+  document.getElementById('budgetTotal').textContent=money(state.budget);
+  document.getElementById('usedTotal').textContent=money(used(state));
+  document.getElementById('remainTotal').textContent=money(remaining(state));
+  document.getElementById('waitingTotal').textContent=state.claims.filter(c=>c.status==='waiting').length;
+}
+
+function renderMember(){
+  const panel=document.getElementById('memberPanel');
+  panel.classList.toggle('hidden',state.role!=='member');
+  document.getElementById('memberSelect').disabled=state.role!=='member';
+  const me=state.members.find(m=>m.id===state.me)||state.members.find(m=>m.role==='member')||{id:state.me,name:state.me};
+  const tr=state.members.find(m=>m.role==='treasurer');
+  document.getElementById('actingName').textContent=state.role==='treasurer'?((tr?tr.name:'Treasurer')+' (treasurer)'):(me.name+' (member)');
+  if(state.role!=='member'){document.getElementById('myclaims').innerHTML='';return;}
+  const rows=visibleClaims(state,'member',me.id).map(c=>
+    '<tr><td>'+c.id+'</td><td>'+esc(c.expenseDate)+'</td><td>'+esc(c.category)+'</td><td>'+esc(c.purpose)+
+    '</td><td>'+money(c.amount)+'</td><td>'+c.status+'</td></tr>');
+  document.getElementById('myclaims').innerHTML=rows.join('')||'<tr><td colspan="6">No claims yet.</td></tr>';
+}
+
+function renderTreasurer(){
+  const panel=document.getElementById('treasurerPanel'),body=document.getElementById('qbody');
+  if(state.role!=='treasurer'){panel.classList.add('hidden');body.innerHTML='';return;}
+  panel.classList.remove('hidden');
+  const rows=visibleClaims(state,'treasurer',null).map(c=>{
+    const who=(state.members.find(m=>m.id===c.memberId)||{}).name||c.memberId;
+    const acts=c.status==='waiting'
+      ?'<button data-act="approve" data-id="'+c.id+'">Approve</button><button data-act="reject" data-id="'+c.id+'">Reject</button>'
+      :c.status==='approved'?'<button data-act="pay" data-id="'+c.id+'">Mark paid</button>'
+      :'<span class="muted">terminal</span>';
+    return '<tr><td>'+c.id+'</td><td>'+esc(who)+'</td><td>'+esc(c.expenseDate)+'</td><td>'+esc(c.category)+
+      '</td><td>'+esc(c.purpose)+'</td><td>'+money(c.amount)+'</td><td>'+c.status+'</td><td>'+acts+'</td></tr>';
+  });
+  body.innerHTML=rows.join('')||'<tr><td colspan="8">No claims.</td></tr>';
+}
+
+function render(){
+  document.getElementById('roleSelect').value=state.role;
+  document.getElementById('memberSelect').value=state.me;
+  renderBudget();renderMember();renderTreasurer();
+}
+
+/* Self-checks: same logic functions as the UI, fixed past fixture dates. */
+const FIX={amount:100,category:'Travel',expenseDate:'2020-01-15',purpose:'Fixture trip'};
+const mk=o=>Object.assign({},FIX,o);
+
+const TESTS=[
+ {n:'R1 valid claim accepted as waiting',exp:'accepted; one new claim with status waiting',f(){const s=seed();const r=addClaim(s,'m1',mk({amount:600}));return{ok:!!(r.ok&&r.claim&&r.claim.status==='waiting'&&s.claims.filter(c=>c.id===r.claim.id).length===1),msg:r.msg};}},
+ {n:'R1 zero or negative amount rejected',exp:'both refused',f(){const s=seed();return{ok:!canSubmit(s,'m1',mk({amount:0})).ok&&!canSubmit(s,'m1',mk({amount:-20})).ok,msg:'amount guard'};}},
+ {n:'R1 future expense date rejected',exp:'refused',f(){const s=seed();return{ok:!canSubmit(s,'m1',mk({expenseDate:'2999-01-01'})).ok,msg:'future date accepted'};}},
+ {n:'R1 impossible calendar date 2020-02-31 rejected',exp:'refused',f(){const s=seed();return{ok:!canSubmit(s,'m1',mk({expenseDate:'2020-02-31'})).ok,msg:'invalid calendar date accepted'};}},
+ {n:'R1 member sees only own claims; treasurer sees all',exp:'member sees 3 own; treasurer sees all 7',f(){const s=seed();const own=visibleClaims(s,'member','m1');const all=visibleClaims(s,'treasurer',null);return{ok:own.length===3&&own.every(c=>c.memberId==='m1')&&all.length===s.claims.length,msg:'own='+own.length+' all='+all.length};}},
+ {n:'R2 third waiting claim for one member allowed',exp:'accepted; waiting count becomes 3',f(){const s=seed();const before=waitingCount(s,'m1');const r=addClaim(s,'m1',mk({amount:200}));return{ok:before===2&&r.ok&&waitingCount(s,'m1')===3,msg:'before='+before+'; '+r.msg};}},
+ {n:'R2 fourth waiting claim blocked and changes nothing',exp:'refused; count unchanged; waiting stays 3',f(){const s=seed();addClaim(s,'m1',mk({amount:200}));const n=s.claims.length;const r=addClaim(s,'m1',mk({amount:50}));return{ok:!r.ok&&/3/.test(r.msg)&&s.claims.length===n&&waitingCount(s,'m1')===3,msg:r.msg};}},
+ {n:'R3 waiting claim can be approved',exp:'c2 status approved',f(){const s=seed();const r=applyAction(s,'c2','approve');return{ok:r.ok&&byId(s,'c2').status==='approved',msg:r.msg};}},
+ {n:'R3 waiting claim can be rejected',exp:'c3 status rejected',f(){const s=seed();const r=applyAction(s,'c3','reject');return{ok:r.ok&&byId(s,'c3').status==='rejected',msg:r.msg};}},
+ {n:'R3 rejected claim cannot be paid or approved',exp:'both refused; stays rejected',f(){const s=seed();applyAction(s,'c3','reject');return{ok:!applyAction(s,'c3','pay').ok&&!applyAction(s,'c3','approve').ok&&byId(s,'c3').status==='rejected',msg:'stayed rejected'};}},
+ {n:'R3 approved claim can be marked paid',exp:'c2 status paid',f(){const s=seed();applyAction(s,'c2','approve');const r=applyAction(s,'c2','pay');return{ok:r.ok&&byId(s,'c2').status==='paid',msg:r.msg};}},
+ {n:'R3 paid claim terminal for approve, reject, pay',exp:'all three refused; stays paid; used unchanged',f(){const s=seed();applyAction(s,'c2','approve');applyAction(s,'c2','pay');const u=used(s);const tried=['approve','reject','pay'].map(a=>applyAction(s,'c2',a));return{ok:tried.every(r=>!r.ok)&&byId(s,'c2').status==='paid'&&used(s)===u,msg:'paid unchanged; used='+money(u)};}},
+ {n:'R3 waiting claim cannot be paid directly',exp:'refused; stays waiting',f(){const s=seed();return{ok:!applyAction(s,'c3','pay').ok&&byId(s,'c3').status==='waiting',msg:'still waiting'};}},
+ {n:'R4 approval reaching exactly HKD 5,000 allowed',exp:'approved; used 5000; remaining 0',f(){const s=seed();const a=addClaim(s,'m3',mk({amount:3000}));if(!a.ok)return{ok:false,msg:a.msg};const r=applyAction(s,a.claim.id,'approve');return{ok:r.ok&&used(s)===5000&&remaining(s)===0,msg:r.msg+' used='+money(used(s))};}},
+ {n:'R4 approval exceeding HKD 5,000 refused and left waiting',exp:'refused; c7 waiting; used 2000',f(){const s=seed();const r=applyAction(s,'c7','approve');return{ok:!r.ok&&byId(s,'c7').status==='waiting'&&used(s)===2000&&/budget/i.test(r.msg),msg:r.msg};}},
+ {n:'R4 budget counts each approved or paid claim once',exp:'used 2450; remaining 2550',f(){const s=seed();applyAction(s,'c2','approve');applyAction(s,'c2','pay');return{ok:used(s)===2450&&remaining(s)===2550,msg:'used='+money(used(s))+' remaining='+money(remaining(s))};}},
+ {n:'P1 localStorage save/load keeps claims and statuses',exp:'reloaded claims and statuses identical',f(){
+   const s=seed();applyAction(s,'c2','approve');
+   let raw=null;try{raw=localStorage.getItem(KEY);}catch(e){return{ok:false,msg:'localStorage unavailable: '+e.message};}
+   try{
+     if(!store.save(s))return{ok:false,msg:'save failed'};
+     const back=store.load();
+     const ok=!!back&&JSON.stringify(back.claims)===JSON.stringify(s.claims)&&back.budget===s.budget&&
+       back.claims.find(c=>c.id==='c2').status==='approved';
+     return{ok:ok,msg:ok?'reloaded claims and statuses are identical':'reload mismatch'};
+   }finally{try{if(raw===null)localStorage.removeItem(KEY);else localStorage.setItem(KEY,raw);}catch(e){}}}}
+];
+
+function runChecks(){
+  const ul=document.getElementById('checkResults'),sum=document.getElementById('checkSummary');
+  let pass=0;const out=[];
+  TESTS.forEach(t=>{
+    let r;try{r=t.f();}catch(e){r={ok:false,msg:'error: '+e.message};}
+    if(r.ok)pass++;
+    out.push('<li class="'+(r.ok?'pass':'fail')+'"><b>'+(r.ok?'PASS':'FAIL')+'</b> — '+esc(t.n)+
+      '<br><span class="muted">Expected: '+esc(t.exp)+'</span>'+
+      '<br><span class="muted">Observed: '+esc(r.msg||'(no detail)')+'</span></li>');
+  });
+  ul.innerHTML=out.join('');
+  sum.className='msg '+(pass===TESTS.length?'ok':'err');
+  sum.textContent=pass+'/'+TESTS.length+' checks passed'+(pass===TESTS.length?' — every rule verified in this browser session.':' — see the FAIL lines above.');
+}
+
+/* Wiring */
+function boot(){
+  const loaded=store.load();
+  state=loaded||seed();
+  state.budget=BUDGET;
+  if(state.role!=='treasurer')state.role='member';
+  if(!state.members.some(m=>m.id===state.me&&m.role==='member')){const m=state.members.find(x=>x.role==='member');state.me=m?m.id:'m1';}
+  if(!store.save(state))storageWarn();
+}
+
+boot();
+
+(function fillSelects(){
+  const ms=document.getElementById('memberSelect');
+  state.members.filter(m=>m.role==='member').forEach(m=>{
+    const o=document.createElement('option');o.value=m.id;o.textContent=m.name;ms.appendChild(o);
+  });
+  const fc=document.getElementById('fCat');
+  CATS.forEach(c=>{const o=document.createElement('option');o.value=c;o.textContent=c;fc.appendChild(o);});
+  document.getElementById('fDate').value=todayISO();
+})();
+
+document.getElementById('roleSelect').addEventListener('change',e=>{
+  state.role=e.target.value==='treasurer'?'treasurer':'member';
+  if(!store.save(state))storageWarn();
+  render();
+});
+document.getElementById('memberSelect').addEventListener('change',e=>{
+  state.me=e.target.value;
+  if(!store.save(state))storageWarn();
+  render();
+});
+document.getElementById('claimForm').addEventListener('submit',e=>{
+  e.preventDefault();
+  const d={amount:document.getElementById('fAmount').value,
+           category:document.getElementById('fCat').value,
+           expenseDate:document.getElementById('fDate').value,
+           purpose:document.getElementById('fPurpose').value};
+  const r=addClaim(state,state.me,d);
+  showMsg('memberMsg',r.ok,r.msg);
+  if(r.ok){
+    if(!store.save(state))storageWarn();
+    e.target.reset();
+    document.getElementById('fDate').value=todayISO();
+  }
+  render();
+});
+document.getElementById('qbody').addEventListener('click',e=>{
+  const b=e.target.closest('button[data-act]');
+  if(!b)return;
+  const r=applyAction(state,b.dataset.id,b.dataset.act);
+  showMsg('treasMsg',r.ok,r.msg);
+  if(r.ok&&!store.save(state))storageWarn();
+  render();
+});
+document.getElementById('resetBtn').addEventListener('click',()=>{
+  store.clear();
+  state=seed();
+  if(!store.save(state))storageWarn();
+  hideMsg('memberMsg');hideMsg('treasMsg');
+  document.getElementById('checkResults').innerHTML='';
+  document.getElementById('checkSummary').className='msg hidden';
+  document.getElementById('fDate').value=todayISO();
+  render();
+  showMsg('globalMsg',true,'Demo data restored: 7 mock claims, '+money(used(state))+' used of '+money(state.budget)+'.');
+});
+document.getElementById('runChecks').addEventListener('click',runChecks);
+
+render();
+})();
+</script>
+</body>
+</html>
+@@END

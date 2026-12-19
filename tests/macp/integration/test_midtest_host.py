@@ -19,6 +19,7 @@ import pytest
 from macp.workspace.midtest import main
 from macp.workspace.midtest_contract import ROLES, FakeGroupAdapter
 from macp.workspace.midtest_host import PREFIX, MidTestHost
+from macp.workspace.midtest_roles import FUND_ROLES, NEWSROOM_ROLES
 from macp.workspace.service import (
     APIError,
     _open_private_token_file,
@@ -27,7 +28,7 @@ from macp.workspace.service import (
 
 
 @contextmanager
-def serving(state):
+def serving(state, *, provider="fake", scenario=None):
     env = dict(os.environ)
     env["PYTHONPATH"] = os.pathsep.join(
         (str(Path(__file__).resolve().parents[3] / "src"), env.get("PYTHONPATH", ""))
@@ -43,9 +44,10 @@ def serving(state):
             "--port",
             "0",
             "--provider",
-            "fake",
+            provider,
             "--state",
             str(state),
+            *(["--scenario", scenario] if scenario else []),
         ],
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
@@ -63,7 +65,7 @@ def serving(state):
             pytest.fail("Mid Test did not announce its loopback port.")
         assert line, "Mid Test process stopped before binding a port."
         info = json.loads(line)
-        assert info["provider"] == "fake" and info["hkgai"] == "not_run"
+        assert info["provider"] == provider and info["hkgai"] == "not_run"
         yield info["api"]
     finally:
         if process.poll() is None:
@@ -76,6 +78,38 @@ def serving(state):
         reader.join(timeout=2)
         process.stdout.close()
         process.stderr.close()
+
+
+@pytest.mark.parametrize(
+    ("provider", "scenario", "roles"),
+    [("fake", "newsroom", NEWSROOM_ROLES), ("b-mock", "fund", FUND_ROLES)],
+)
+def test_nonsoftware_roster_through_the_loopback_cli(tmp_path, capsys, provider, scenario, roles):
+    state = tmp_path / scenario
+    with serving(state, provider=provider, scenario=scenario) as url:
+        def cli(command, *args, status=0):
+            assert main([command, "--url", url, "--state", str(state), *args]) == status
+            response = json.loads(capsys.readouterr().out)
+            return response["error" if status else "data"]
+
+        group = cli("create-group", "--name", "Course team", "--key", "team")
+        assert tuple(group["roles"]) == roles
+        assert cli("group", "--group", group["group_id"]) == group
+        lead, specialist, *_ = roles
+
+        def ask(role, key, status=0):
+            return cli("ask", "--group", group["group_id"], "--role", role,
+                       "--text", "What is the acceptance criterion?", "--key", key, status=status)
+
+        assert ask("lead", "wrong-roster", 1) == "invalid_request"
+        assert ask(specialist, "not-first", 1) == "first_question_requires_group_lead"
+        first = ask(lead, "first")
+        assert first["reply"]["role_id"] == group["roles"][lead]
+        second = ask(specialist, "second")
+        assert second["reply"]["role"] == specialist
+        if provider == "b-mock":
+            assert second["receipt"]["target_role"] == specialist
+            assert second["receipt"]["outcome"] == "publishable_text"
 
 
 def test_cli_questions_membership_and_artifact_survive_actual_process_restart(

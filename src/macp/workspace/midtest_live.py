@@ -1,4 +1,4 @@
-"""Load local software role prompts and initialize the selected live mode."""
+"""Load local course role prompts and initialize the selected live mode."""
 
 from __future__ import annotations
 
@@ -12,36 +12,38 @@ from macp.workspace.midtest_b_bridge import (
     ConfigurableLiveBGroupAdapter,
     LiveBGroupAdapter,
 )
-from macp.workspace.midtest_contract import ROLES
+from macp.workspace.midtest_course_specs import SCENARIOS
 
 
-def _software_prompts(archive: Path) -> dict[str, str]:
+def _scenario_prompts(archive: Path, scenario_number: int) -> dict[str, str]:
+    scenario = SCENARIOS[scenario_number]
+    role_document = re.compile(
+        rf"scenario_{scenario_number}_{re.escape(scenario.topic)}(?: \d+)?/01_role_initialization\.md"
+    )
     try:
         with ZipFile(archive) as package:
-            entries = [item for item in package.infolist() if re.fullmatch(
-                r"scenario_1_software_engineering(?: \d+)?/01_role_initialization\.md", item.filename
-            )]
+            entries = [item for item in package.infolist() if role_document.fullmatch(item.filename)]
             if len(entries) != 1 or entries[0].file_size > 65536:
-                raise ValueError("Expected one software role initialization document in the course archive.")
+                raise ValueError(f"Expected one {scenario.name} role initialization document in the course archive.")
             with package.open(entries[0]) as stream:
                 source = stream.read(65537)
         if len(source) > 65536:
-            raise ValueError("The software role document exceeds the size limit.")
+            raise ValueError(f"The {scenario.name} role document exceeds the size limit.")
         document = source.decode("utf-8-sig").replace("\r\n", "\n")
     except (OSError, BadZipFile, RuntimeError, UnicodeError) as exc:
-        raise ValueError("Cannot read the software role document from the course archive.") from exc
+        raise ValueError(f"Cannot read the {scenario.name} role document from the course archive.") from exc
 
     prompts = {}
     for role, text in re.findall(
-        r"^## [^\n]*\((lead|dev|qa|release)\)[ \t]*\n\s*\x60{3}text[ \t]*\n(.*?)\n\x60{3}[ \t]*$",
+        r"^## [^\n]*\(([a-z_]+)\)[ \t]*\n\s*\x60{3}text[ \t]*\n(.*?)\n\x60{3}[ \t]*$",
         document, re.MULTILINE | re.DOTALL,
     ):
         if role in prompts or not text.strip():
-            raise ValueError("Each software role must have exactly one nonempty prompt.")
+            raise ValueError("Each role must have exactly one nonempty prompt.")
         prompts[role] = text
-    if set(prompts) != set(ROLES):
-        raise ValueError("The course archive must define lead, dev, qa and release.")
-    return prompts
+    if set(prompts) != set(scenario.roles):
+        raise ValueError(f"The {scenario.name} role document must define exactly: {', '.join(scenario.roles)}.")
+    return {role: prompts[role] for role in scenario.roles}
 
 
 def _windows_key() -> str | None:
@@ -78,15 +80,19 @@ def _windows_key() -> str | None:
         api.CredFree(result)
 
 
-def live_adapter(archive: Path, limit: int | None) -> LiveBGroupAdapter:
+def live_adapter(archive: Path, limit: int | None, *, scenario_number: int = 1) -> LiveBGroupAdapter:
     key = os.environ.get("HKGAI_API_KEY") or _windows_key()
     if not key:
         raise ValueError("Set HKGAI_API_KEY or save MACP/MidTest/HKGAI in Windows Credential Manager.")
-    return LiveBGroupAdapter(_software_prompts(archive), key, DEFAULT_OUTPUT_TOKENS if limit is None else limit)
+    return LiveBGroupAdapter(
+        _scenario_prompts(archive, scenario_number), key, DEFAULT_OUTPUT_TOKENS if limit is None else limit,
+    )
 
 
-def configurable_adapter(archive: Path, limit: int | None) -> ConfigurableLiveBGroupAdapter:
+def configurable_adapter(
+    archive: Path, limit: int | None, *, scenario_number: int = 1,
+) -> ConfigurableLiveBGroupAdapter:
     """Start with local role prompts and no credential; the owner configures it via the API."""
     return ConfigurableLiveBGroupAdapter(
-        _software_prompts(archive), DEFAULT_OUTPUT_TOKENS if limit is None else limit,
+        _scenario_prompts(archive, scenario_number), DEFAULT_OUTPUT_TOKENS if limit is None else limit,
     )

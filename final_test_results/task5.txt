@@ -1,0 +1,47 @@
+@@FILE answer.md
+# Simulated Portfolio Adjustment Proposal
+
+Your current HKD 1,000,000 is 50% US technology ETF, 30% broad US equity ETF and 20% HKD cash. It is concentrated by sector, country and currency, with 80% in equities against a HKD 300,000 bill due in about 18 months. The broad fund already owns technology companies, so effective technology exposure exceeds 50% and the three lines overstate diversification. Selling technology first reduces overlap but does not remove it.
+
+A dedicated HKD cash reserve matters because tuition is fixed while equities are not. Under the stress (equities −25%, cash unchanged; a scenario, not a forecast), today’s portfolio leaves HKD 200,000 cash—HKD 100,000 short—so shares would have to be sold at the bottom. Both alternatives pay tuition from cash, avoiding a forced sale.
+
+Alternative A is liquidity-first: 15% technology, 35% broad, 50% cash. Sell HKD 350,000 technology and buy HKD 50,000 broad; HKD 400,000 traded costs HKD 400 at 0.1%, leaving HKD 499,600 cash. Under stress, equity is HKD 375,000 and cash HKD 499,600, so HKD 300,000 is available with HKD 199,600 to spare: pass. The trade-off is lower long-run growth because only 50% stays invested for seven-plus years.
+
+Alternative B is growth-tilted but stress-proofed: 28% technology, 40% broad, 32% cash. Sell HKD 220,000 technology and buy HKD 100,000 broad; HKD 320,000 traded costs HKD 320, leaving HKD 319,680 cash. Under stress, equity is HKD 510,000 and cash HKD 319,680: pass by HKD 19,680, about 6.6% of the bill. The margin is thin: a larger trade, higher cost, or additional or larger tuition payment could consume it. A larger equity fall would not, because the reserve is cash and is not marked down; it would reduce the long-term portfolio instead.
+
+Both ETFs are USD-priced, so the equity sleeve carries unhedged USD exposure; we assume a fixed HKD/USD rate and model no currency move. The HKD reserve is unaffected.
+
+Assumptions (labelled): one HKD 300,000 payment at month 18, with no earlier or extra payments; cash earns and costs nothing; fixed HKD/USD rate; 0.1% cost on each amount traded, on buys and sells, paid from cash; both ETFs tradable in one transaction at that cost with no spread, lot size or market impact; no dividends, taxes, fund fees or market moves except the stress; no rebalancing or contributions; emergency fund separate.
+
+This is a simulation only. No trades have been executed, and no external data is used. Table 1 shows pre-cost targets; post-cost totals are HKD 400 or HKD 320 below HKD 1,000,000, within a HKD 10,000 rounding tolerance. Two open questions you may address, neither blocking: the exact tuition payment timing/schedule, and how much loss you could accept.
+
+**Table 1 — Current and target allocations (targets before trading cost)**
+
+| Holding | Current % | Current HKD | Alt A % | Alt A HKD | Alt B % | Alt B HKD |
+|---|---:|---:|---:|---:|---:|---:|
+| US technology ETF | 50% | 500,000 | 15% | 150,000 | 28% | 280,000 |
+| Broad US equity ETF | 30% | 300,000 | 35% | 350,000 | 40% | 400,000 |
+| HKD cash / tuition reserve | 20% | 200,000 | 50% | 500,000 | 32% | 320,000 |
+| **Total** | **100%** | **1,000,000** | **100%** | **1,000,000** | **100%** | **1,000,000** |
+
+**Table 2 — Trades, trading cost and post-cost cash**
+
+| Alternative | Sell technology ETF (HKD) | Buy broad ETF (HKD) | Total traded (HKD) | Cost at 0.1% | Net cash movement | Post-cost cash (HKD) | Equity after trades (HKD) |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| A | 350,000 | 50,000 | 400,000 | 400,000 × 0.001 = **400** | +350,000 − 50,000 − 400 = **+299,600** | **499,600** | 500,000 |
+| B | 220,000 | 100,000 | 320,000 | 320,000 × 0.001 = **320** | +220,000 − 100,000 − 320 = **+119,680** | **319,680** | 680,000 |
+
+Costs are charged on the gross amount traded (buy plus sell) and paid from cash. Sells come from the technology ETF first to reduce overlap.
+
+**Table 3 — Stress scenario: all equities fall 25%, cash unchanged (scenario, not forecast)**
+
+| Portfolio | Equity before stress (HKD) | Equity after 25% fall (HKD) | Post-fall cash (HKD) | Post-fall total (HKD) | Cash vs HKD 300,000 | Result |
+|---|---:|---:|---:|---:|---:|---|
+| Current | 800,000 | 600,000 | 200,000 | 800,000 | −100,000 | **FAIL** |
+| Alternative A | 500,000 | 375,000 | 499,600 | 874,600 | +199,600 | **PASS** |
+| Alternative B | 680,000 | 510,000 | 319,680 | 829,680 | +19,680 | **PASS** |
+
+In both alternatives, tuition is met entirely from cash under the stress; no equity sale is forced at the bottom.
+
+**Prose word count: under 500 words (tables and table notes excluded).**
+@@END

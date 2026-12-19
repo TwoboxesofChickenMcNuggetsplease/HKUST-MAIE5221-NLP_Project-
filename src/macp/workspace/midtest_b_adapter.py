@@ -13,13 +13,14 @@ import math
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from time import perf_counter
-from typing import Literal
 from uuid import uuid4
 
 import httpx
 from pydantic import SecretStr
 
 from macp.workspace.midtest_b_receipt import COURSE_MODEL, ReceiptProvider
+from macp.workspace.midtest_roles import HistoryAuthor, Role, role_roster
+from macp.workspace.midtest_roles import SoftwareRole as _SoftwareRole
 
 COURSE_BASE_URL = "https://api1.hkgai.net/v1"
 DEFAULT_OUTPUT_TOKENS = 4096
@@ -27,15 +28,7 @@ MAX_OUTPUT_TOKENS = 16384
 _MAX_REQUEST_BYTES = 65536
 _MAX_RESPONSE_BYTES = 1048576
 
-SoftwareRole = Literal["lead", "dev", "qa", "release"]
-HistoryAuthor = Literal["user", "lead", "dev", "qa", "release"]
-_ROLE_PROMPTS = {
-    "lead": "lead.txt",
-    "dev": "dev.txt",
-    "qa": "qa.txt",
-    "release": "release.txt",
-}
-_HISTORY_AUTHORS = {"user", *_ROLE_PROMPTS}
+SoftwareRole = _SoftwareRole
 _FINISH_REASONS = ("stop", "length", "content_filter", "tool_calls", "function_call")
 
 
@@ -56,7 +49,7 @@ class TokenUsage:
 class SoftwareGroupReceipt:
     """Allowlisted diagnostics, not a host admission or acceptance record."""
 
-    target_role: SoftwareRole | None
+    target_role: Role | None
     request_id: str = field(default_factory=lambda: f"request_{uuid4().hex}")
     provider: ReceiptProvider = "hkgai"
     model: str = COURSE_MODEL
@@ -143,6 +136,8 @@ def _prepare_payload(
     *,
     model: str,
     answer_context: AnswerContext | None,
+    roster: tuple[Role, ...],
+    enable_thinking: bool | None = None,
 ) -> tuple[bytes, int, int]:
     if not _is_text(question, _MAX_REQUEST_BYTES):
         raise _PreflightError("invalid_current_question")
@@ -153,7 +148,7 @@ def _prepare_payload(
         or any(
             not isinstance(entry, GroupHistoryEntry)
             or not isinstance(entry.author, str)
-            or entry.author not in _HISTORY_AUTHORS
+            or (entry.author != "user" and entry.author not in roster)
             or not _is_text(entry.content, _MAX_REQUEST_BYTES)
             for entry in history
         )
@@ -208,16 +203,15 @@ def _prepare_payload(
                 }
             )
         messages.append({"role": "user", "content": question})
-        return json.dumps(
-            {
-                "model": model,
-                "messages": messages,
-                "stream": False,
-                "max_tokens": max_output_tokens,
-            },
-            ensure_ascii=False,
-            separators=(",", ":"),
-        ).encode("utf-8")
+        payload = {
+            "model": model,
+            "messages": messages,
+            "stream": False,
+            "max_tokens": max_output_tokens,
+        }
+        if enable_thinking is not None:
+            payload["chat_template_kwargs"] = {"enable_thinking": enable_thinking}
+        return json.dumps(payload, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
 
     artifact_refs = tuple(refs)
     all_indexes = list(range(len(history)))
@@ -346,6 +340,7 @@ class _SoftwareGroupClient:
         timeout_seconds: float = 60.0,
         provider: ReceiptProvider = "hkgai",
         model: str = COURSE_MODEL,
+        enable_thinking: bool | None = None,
     ) -> None:
         if (
             type(max_output_tokens) is not int
@@ -354,6 +349,8 @@ class _SoftwareGroupClient:
             raise ValueError("Invalid course output token limit.")
         if not math.isfinite(timeout_seconds) or not 0 < timeout_seconds <= 120:
             raise ValueError("Invalid course request timeout.")
+        if enable_thinking is not None and type(enable_thinking) is not bool:
+            raise ValueError("Expected a boolean HKGAI thinking override.")
         self._transport = transport
         self._settings = dict(settings)
         self._prompts = dict(prompts)
@@ -361,6 +358,7 @@ class _SoftwareGroupClient:
         self._timeout_seconds = timeout_seconds
         self._provider = provider
         self._model = model
+        self._enable_thinking = enable_thinking
 
     def _request_configuration(self) -> tuple[httpx.URL, str]:
         return _course_config(self._settings, live=self._transport is None)
@@ -368,7 +366,7 @@ class _SoftwareGroupClient:
     async def reply_once(
         self,
         *,
-        target_role: SoftwareRole,
+        target_role: Role,
         current_question: str,
         authorized_history: Sequence[GroupHistoryEntry],
         artifact_refs: Sequence[str],
@@ -376,17 +374,14 @@ class _SoftwareGroupClient:
     ) -> SoftwareGroupReply:
         """Build at most one non-streaming request without retries or tools."""
         started = perf_counter()
-        role = (
-            target_role
-            if isinstance(target_role, str) and target_role in _ROLE_PROMPTS
-            else None
-        )
+        roster = role_roster(target_role) if isinstance(target_role, str) else None
+        role = target_role if roster is not None else None
         receipt = SoftwareGroupReceipt(
             target_role=role, max_output_tokens=self._max_output_tokens,
             model=self._model, provider=self._provider,
         )
         try:
-            if role is None:
+            if role is None or roster is None:
                 raise _PreflightError("invalid_target_role")
             endpoint, key = self._request_configuration()
             prompt = self._prompts.get(role)
@@ -404,6 +399,8 @@ class _SoftwareGroupClient:
                 self._max_output_tokens,
                 model=self._model,
                 answer_context=answer_context,
+                roster=roster,
+                enable_thinking=self._enable_thinking,
             )
             receipt = replace(
                 receipt,
@@ -506,11 +503,19 @@ class HKGAISoftwareGroupAdapter(_SoftwareGroupClient):
 class LiveSoftwareGroupClient(_SoftwareGroupClient):
     """Send only to the fixed TLS endpoint with no redirects, retries or proxy lookup."""
 
-    def __init__(self, prompts: Mapping[str, str], key: str, max_output_tokens: int):
+    def __init__(
+        self,
+        prompts: Mapping[str, str],
+        key: str,
+        max_output_tokens: int,
+        *,
+        enable_thinking: bool | None = None,
+    ) -> None:
         settings = {"HKGAI_BASE_URL": COURSE_BASE_URL, "HKGAI_API_KEY": key}
         _course_config(settings, live=True)
         super().__init__(prompts=prompts, settings=settings, transport=None,
-                         max_output_tokens=max_output_tokens, timeout_seconds=120.0)
+                         max_output_tokens=max_output_tokens, timeout_seconds=120.0,
+                         enable_thinking=enable_thinking)
 
 
 class CompatibleSoftwareGroupClient(_SoftwareGroupClient):

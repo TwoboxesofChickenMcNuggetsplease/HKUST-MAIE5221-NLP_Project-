@@ -7,9 +7,10 @@ from typing import Annotated, Literal, Protocol
 from pydantic import AfterValidator, BaseModel, ConfigDict, Field, StringConstraints
 
 from macp.workspace.midtest_b_receipt import BReceipt
+from macp.workspace.midtest_roles import ROLES as SOFTWARE_ROLES
+from macp.workspace.midtest_roles import Role
 
-Role = Literal["lead", "dev", "qa", "release"]
-ROLES: tuple[Role, ...] = ("lead", "dev", "qa", "release")
+ROLES = SOFTWARE_ROLES
 HUMANS = ("owner", "member", "outsider")
 Key = Annotated[str, StringConstraints(pattern=r"^[A-Za-z0-9][A-Za-z0-9_.:-]{0,79}$")]
 MAX_QUESTION_BYTES = 8192
