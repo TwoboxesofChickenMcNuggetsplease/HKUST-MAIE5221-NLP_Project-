@@ -14,7 +14,7 @@ can tell "no output" from "output suppressed".
 
 from __future__ import annotations
 
-import re
+import hashlib
 from collections.abc import Mapping
 from typing import Any
 
@@ -22,6 +22,8 @@ from pydantic import (
     BaseModel,
     ConfigDict,
     Field,
+    PrivateAttr,
+    ValidationInfo,
     field_validator,
     model_validator,
 )
@@ -39,56 +41,70 @@ MAX_SAFE_SUMMARY_CHARS = 1000
 
 TRUNCATION_TEMPLATE = "\n...[truncated: showing {shown} of {total} characters]"
 
-#: Recognises a marker this module produced. Used to keep revalidation
-#: idempotent: a 4,000-character prefix that already carries "showing 4000 of
-#: 100000" must not be re-truncated into "showing 4000 of 4050", which would
-#: destroy the original-size evidence.
-_TRUNCATION_PATTERN = re.compile(
-    r"\n\.\.\.\[truncated: showing (\d+) of (\d+) characters\]$"
-)
-
-#: ``len(marker)`` for the largest possible total. Bounds the accepted
-#: already-truncated shape so a marker cannot be used to smuggle extra bytes.
-_MARKER_HEADROOM = len(
-    TRUNCATION_TEMPLATE.format(shown=10**9, total=10**9)
-) + 64
+#: Upper bound on the marker text itself. A value longer than ``limit`` plus
+#: this cannot be one this module produced, so it is bounded without hashing.
+_MAX_MARKER_CHARS = 128
 
 
-def _is_already_truncated(value: str, limit: int) -> bool:
-    """Whether ``value`` has exactly the shape this module emits.
+def _digest(value: str) -> str:
+    """Fingerprint of one bounded field value.
 
-    Accepts only a marker with the expected ``shown`` value, a ``total`` at
-    least as large as ``shown``, and a total length of ``limit`` plus the
-    marker itself. Anything else is treated as fresh oversized text and is
-    truncated again, so a forged marker cannot carry more than the cap.
+    ``surrogatepass`` keeps arbitrary Python strings hashable: an exception
+    message can contain an unpaired surrogate, and a strict UTF-8 encode would
+    raise from inside result construction, escaping the handler-error boundary.
     """
 
-    match = _TRUNCATION_PATTERN.search(value)
-    if match is None:
-        return False
-    shown, total = int(match.group(1)), int(match.group(2))
-    if shown != limit or total < shown:
-        return False
-    marker = match.group(0)
-    if len(marker) > _MARKER_HEADROOM:
-        return False
-    return len(value) == limit + len(marker)
+    return hashlib.sha256(
+        value.encode("utf-8", errors="surrogatepass")
+    ).hexdigest()
 
 
-def _apply_bounds(value: str, limit: int) -> str:
-    """Cap ``value`` at ``limit`` characters, idempotently.
+_TruncationEvidence = tuple[int, str]
 
-    A value that already carries a valid marker is returned unchanged, which
-    preserves the original total across copies. Truncation is by Unicode code
-    point, so a multi-byte character is never split.
+
+def _copy_provenance(
+    context: Any,
+) -> tuple[dict[str, _TruncationEvidence], tuple[str, ...]]:
+    """Read provenance and replaced fields supplied by ``validated_copy``.
+
+    Only a context tagged with ``provenance_origin == "validated_copy"`` is
+    trusted. Ordinary validation context is ignored, so a caller cannot
+    override an instance's own recorded evidence by passing an unrelated
+    ``truncation_totals`` entry to ``model_validate`` or ``TypeAdapter``.
+
+    Each evidence entry is ``(original_total, digest_of_bounded_value)``. The
+    total is metadata; the digest proves the field still holds the text that
+    produced it. Raw text is never parsed for a total.
     """
 
-    if len(value) <= limit:
-        return value
-    if _is_already_truncated(value, limit):
-        return value
-    marker = TRUNCATION_TEMPLATE.format(shown=limit, total=len(value))
-    return value[:limit] + marker
+    if not isinstance(context, Mapping):
+        return {}, ()
+    if context.get("provenance_origin") != "validated_copy":
+        return {}, ()
+
+    evidence: dict[str, _TruncationEvidence] = {}
+    raw = context.get("truncation_totals")
+    if isinstance(raw, Mapping):
+        for key, entry in raw.items():
+            if not isinstance(key, str):
+                continue
+            if not isinstance(entry, tuple) or len(entry) != 2:
+                continue
+            total, digest = entry
+            if (
+                isinstance(total, int)
+                and not isinstance(total, bool)
+                and isinstance(digest, str)
+            ):
+                evidence[key] = (total, digest)
+
+    replaced_raw = context.get("replaced_fields")
+    replaced: tuple[str, ...] = ()
+    if isinstance(replaced_raw, (tuple, list, set, frozenset)):
+        replaced = tuple(
+            item for item in replaced_raw if isinstance(item, str)
+        )
+    return evidence, replaced
 
 
 class ToolResult(BaseModel):
@@ -128,6 +144,13 @@ class ToolResult(BaseModel):
 
     model_config = ConfigDict(extra="forbid", frozen=True)
 
+    #: Original length and value fingerprint recorded when this instance
+    #: truncated a field. Kept private, so serialised output cannot round-trip
+    #: fabricated provenance.
+    _truncation_totals: dict[str, tuple[int, str]] = PrivateAttr(
+        default_factory=dict
+    )
+
     operation_id: str = Field(min_length=1, max_length=256)
     ok: bool
     error_code: str | None = Field(default=None, max_length=128)
@@ -140,14 +163,28 @@ class ToolResult(BaseModel):
     safe_summary: str = ""
 
     @model_validator(mode="after")
-    def _apply_output_bounds(self) -> ToolResult:
+    def _apply_output_bounds(self, info: ValidationInfo) -> ToolResult:
         """Cap every prompt-facing text field before the object is used.
 
-        Runs as a model validator rather than a field validator so the three
-        fields share one rule and so revalidation of an already-truncated value
-        is idempotent. ``object.__setattr__`` is required because the model is
-        frozen; this is the only place the validator mutates it.
+        A field keeps its recorded total only when the digest of its current
+        text matches the digest stored with that total. Evidence comes from
+        this instance and from the copy context; a copied result whose text was
+        replaced fails the digest check and is bounded again, while a genuine
+        result revalidated through any standard Pydantic entry point keeps its
+        evidence unchanged.
+
+        Oversized values are bounded *before* hashing. A provenance candidate
+        longer than ``limit + marker`` cannot be a bounded value this module
+        produced, so it is truncated without allocating a second copy of the
+        full input.
         """
+
+        inherited, replaced = _copy_provenance(info.context)
+        totals: dict[str, tuple[int, str]] = dict(self._truncation_totals)
+        # A field replaced by the copy has no trusted history.
+        for field_name in replaced:
+            totals.pop(field_name, None)
+        totals.update(inherited)
 
         for field_name, limit in (
             ("stdout", MAX_STREAM_CHARS),
@@ -155,11 +192,29 @@ class ToolResult(BaseModel):
             ("safe_summary", MAX_SAFE_SUMMARY_CHARS),
         ):
             value = getattr(self, field_name)
-            if value is None:
+            if value is None or len(value) <= limit:
+                # No evidence is needed for an in-bounds field. Dropping any
+                # stale entry keeps the record consistent with the value.
+                totals.pop(field_name, None)
                 continue
-            bounded = _apply_bounds(value, limit)
-            if bounded != value:
-                object.__setattr__(self, field_name, bounded)
+            evidence = totals.get(field_name)
+            if (
+                evidence is not None
+                and len(value) <= limit + _MAX_MARKER_CHARS
+                and evidence[1] == _digest(value)
+            ):
+                # Same bounded text this provenance describes; keep the total.
+                continue
+            marker = TRUNCATION_TEMPLATE.format(shown=limit, total=len(value))
+            bounded = value[:limit] + marker
+            object.__setattr__(self, field_name, bounded)
+            totals[field_name] = (len(value), _digest(bounded))
+
+        # Replace the private mapping instead of clearing it in place. Pydantic
+        # may hand a revalidated object the same private dict as the original;
+        # mutating it would erase the original's evidence even though its text
+        # never changed.
+        self._truncation_totals = totals
         return self
 
     @field_validator("artifact_ids", mode="after")
@@ -194,9 +249,30 @@ class ToolResult(BaseModel):
         """
 
         payload = self.model_dump()
+        provenance = dict(self._truncation_totals)
+        updates: dict[str, Any] = {}
+        replaced: tuple[str, ...] = ()
         if update is not None:
-            payload.update(dict(update))
-        return type(self).model_validate(payload)
+            updates = dict(update)
+            payload.update(updates)
+            replaced = tuple(updates)
+            # A replaced field has no trusted history: measure it afresh.
+            for field_name in replaced:
+                provenance.pop(field_name, None)
+        copied = type(self).model_validate(
+            payload,
+            context={
+                "provenance_origin": "validated_copy",
+                "truncation_totals": provenance,
+                "replaced_fields": replaced,
+            },
+        )
+        # A full dump makes every default look explicitly supplied. Restore the
+        # original field-set semantics, adding only keys the update provided.
+        fields_set = set(self.__pydantic_fields_set__)
+        fields_set.update(updates)
+        object.__setattr__(copied, "__pydantic_fields_set__", fields_set)
+        return copied
 
     def model_copy(
         self,
@@ -211,8 +287,9 @@ class ToolResult(BaseModel):
         copy without updates still copies the model as usual.
         """
 
-        if update is None:
-            return super().model_copy(deep=deep)
+        # Rebuild rather than delegating to Pydantic's copy: the inherited
+        # implementation does not validate, and it would share the private
+        # provenance dict between the two instances.
         return self.validated_copy(update)
 
     @property

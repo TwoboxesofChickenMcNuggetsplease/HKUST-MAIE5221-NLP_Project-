@@ -1,0 +1,17 @@
+{
+  "schema_version": "member-b-develop-sync/1",
+  "recorded_date": "2026-11-16",
+  "baseline_manifest_sha256": "3b1c802842954e02ee298b19e90a6638955642aa455da79fdf3e10c5610fddcf",
+  "integrated_develop_commit": "9832a71aeaf9eddbe09aa12b6cabf96ef34f4479",
+  "reason": "Authorized synchronization of merged Member C PR #11. Restore the existing local planning records alongside the incoming README provenance record.",
+  "changed_files": {
+    "README.md": {
+      "before_sha256": "a926398c0c03591963093bc07dd4916fcd0bd26a4f88482804c7a1354d1ecc14",
+      "after_sha256": "e4e29e07344d6fe5a186154460cd425c831e9adc04fe22717fa05996afc3bd6c"
+    },
+    "docs/upstream/baseline_manifest.json": {
+      "before_sha256": "6806df7fb18802667897a1899ebf0af16953f326d69141e82857264de038a170",
+      "after_sha256": "80cf875057babb0580abb72c353df4c4423717e3c457151ed7fb8548d87423d9"
+    }
+  }
+}

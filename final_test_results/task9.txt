@@ -1,0 +1,27 @@
+@@FILE answer.md
+# Always better? A mock-evidence fact-check on reusable cups
+
+This fact-check uses four supplied mock materials; no outside evidence, browsing or interviews were used. It is written for campus students. Ratings use a four-point campus scale: 1 Contradicted; 2 Unsupported or insufficient evidence; 3 Partly supported but overstated; 4 Supported as stated. Assumed use: one wash per use; totals compare with 0.11 kg CO2e per disposable paper cup with plastic lid.
+
+**Verdict: 3 — Partly supported but overstated.** The claim is partly supported because reusable cups can be lower-carbon under some mocked conditions, but the absolute “always better for the environment” is contradicted by supplied scenarios: washing method and cup type change the greenhouse-gas result, the only partial water comparison supplied points the other way, and the waste audit cannot compare the two options.
+
+**Greenhouse-gas emissions.** In MOCK 1 (Analysis A), a 2.0 kg CO2e ceramic mug washed at 0.02 kg per use is lower than disposables from the 23rd use; at 22 uses it is slightly higher (2.44 vs 2.42 kg), and exact equality is 22.222… uses. In MOCK 2 (Analysis B), a 6.0 kg CO2e steel cup is higher at 40 uses under both washing methods. Hot washing (0.06 kg per wash) equals disposables at exactly 120 uses and is strictly lower at 121; cold washing (0.01 kg) equals at 60 and is strictly lower at 61. These are separate break-evens; there is no universal number. Independent manual check: 2.0÷(0.11−0.02)=22.222…; 6.0÷(0.11−0.06)=120; 6.0÷(0.11−0.01)=60; 40-use differences are −1.60, +4.00 and +2.00 kg CO2e. Not tool-verified.
+
+| Analysis (mock) | Make (kg CO2e) | Per wash (kg) | Disposable per use (kg) | Exact equality | First whole use strictly lower | 40 uses: reusable / disposable (difference) |
+|---|---:|---:|---:|---:|---:|---:|
+| A: ceramic mug, café dishwasher | 2.0 | 0.02 | 0.11 | 22.222… uses | 23 uses | 2.80 / 4.40 (−1.60) |
+| B: steel cup, hot hand wash | 6.0 | 0.06 | 0.11 | 120 uses | 121 uses | 8.40 / 4.40 (+4.00) |
+| B: steel cup, cold hand wash | 6.0 | 0.01 | 0.11 | 60 uses | 61 uses | 6.40 / 4.40 (+2.00) |
+
+**Water use.** Only Analysis B supplies a partial water comparison: about 1.0 litre per hand wash versus about 0.5 litre to produce one paper cup. At 40 uses, washing takes roughly 40 litres versus 20 litres for cup production, about 20 litres more for the reusable cup. This is not a water break-even: reusable manufacturing water, disposal water and hot-versus-cold volumes are missing. Analysis A did not assess water.
+
+**Waste.** MOCK 3 records that paper cups are not recycled on campus because of their plastic lining and that about 4,000 are discarded weekly. That documents a disposable-waste problem, but no reusable-cup end-of-life, litter or mass data are supplied, so no waste comparison or break-even is possible. Analysis A did not assess waste.
+
+**Poll caveat.** MOCK 4 is a self-selected poll of 120 responses; its median reported use is about 40 before loss or disuse. It is not representative, reports no distribution or margin, and combines losing a cup with stopping use. We use 40 only as a conditional scenario: under it Analysis A is lower by 1.60 kg CO2e, while B hot is higher by 4.00 kg and B cold higher by 2.00 kg.
+
+**Bottom line.** The mock evidence supports a qualified claim—reusable cups can be lower-carbon with frequent use and efficient washing—not “always better.”
+
+## Social summary
+
+Confused by the “always better” cup claim? This mock exercise rates it 3 out of 4: partly supported, overstated. With the supplied figures, a ceramic café mug beats paper cups from its 23rd use. A steel cup washed in hot water only from the 121st, and in cold water from the 61st. At 40 uses, only the mug is lower. The partial water comparison favours paper-cup production, and campus paper cups aren't recycled. Practical takeaway: use your cup often, cold hand-washing had lower wash emissions per use in MOCK 2, and make sure it passes the relevant break-even. The mock figures do not support “always.”
+@@END

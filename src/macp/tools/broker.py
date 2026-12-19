@@ -45,16 +45,19 @@ from __future__ import annotations
 
 import inspect
 import math
+import threading
 import time
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
+from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
+from macp.sandbox.cancel import cancellation_scope
 from macp.sandbox.policy import SandboxLimits
 from macp.tools.registry import ToolDefinition, ToolRegistry
 from macp.tools.result import ToolResult
 
-__all__ = ["ToolBroker", "ToolErrorCode"]
+__all__ = ["PublicationCandidate", "ToolBroker", "ToolErrorCode"]
 
 #: Stable, machine-readable failure classes. The evaluator keys on these; do
 #: not rename them without updating the scoring contract.
@@ -68,6 +71,9 @@ class ToolErrorCode:
     TOOL_UNAVAILABLE = "TOOL_UNAVAILABLE"
     SCHEMA_UNAVAILABLE = "SCHEMA_UNAVAILABLE"
     HANDLER_ERROR = "HANDLER_ERROR"
+    STALE_GENERATION = "STALE_GENERATION"
+    DEADLINE_EXCEEDED = "DEADLINE_EXCEEDED"
+    CANCELLED = "CANCELLED"
 
 
 #: Used only when the caller supplied no usable operation id. The result still
@@ -156,6 +162,23 @@ class _AuthorityError(Exception):
 
     Every caller translates this into a denial. It never escapes ``dispatch``.
     """
+
+
+@dataclass(frozen=True, slots=True)
+class PublicationCandidate:
+    """Deferred host write-back returned by a side-effecting tool.
+
+    A sandbox handler must not mutate the host workspace merely because the
+    executor reported success: generation, grant, cancellation, and deadline
+    can change while the isolated job is running.  The handler therefore
+    returns a candidate result plus a commit callback.  :class:`ToolBroker`
+    invokes the callback only while holding its publication lock and after a
+    fresh authority fence.  ``commit`` returns the final result (normally the
+    candidate with artifact ids); a failed commit may return a typed failure.
+    """
+
+    result: ToolResult
+    commit: Callable[[], ToolResult]
 
 
 _ABSENT = object()
@@ -315,26 +338,128 @@ def _grant_permits(grant: Any, definition: ToolDefinition) -> bool:
         return False
 
 
-def _grant_permits_unchecked(grant: Any, definition: ToolDefinition) -> bool:
-    """Evaluate tool authority without a safety net; callers use the wrapper."""
+_UNREADABLE = object()
+
+
+def _read_generation(source: Any) -> Any:
+    """Read the host's current generation, failing closed.
+
+    Returns ``_ABSENT`` when no source was supplied, the value when it is a
+    usable generation, and ``_UNREADABLE`` when the source raised or returned
+    something that is not a non-negative integer. An unreadable source must
+    deny: the whole point of the second check is to observe a change, and "we
+    could not look" is not "nothing changed".
+    """
+
+    if source is None:
+        return _ABSENT
+    if not callable(source):
+        return _UNREADABLE
+    try:
+        value = source()
+    except Exception:  # noqa: BLE001 - an unreadable source denies
+        return _UNREADABLE
+    return value if _is_generation(value) else _UNREADABLE
+
+
+def _is_generation(value: Any) -> bool:
+    """Whether ``value`` is a usable execution generation.
+
+    Rejects booleans (``True == 1``), negatives, and non-integers: a malformed
+    generation cannot establish that the caller is running in the current one.
+    """
+
+    return isinstance(value, int) and not isinstance(value, bool) and value >= 0
+
+
+def _deadline_ok(deadline_at: Any) -> bool:
+    """Whether a UTC deadline is still in the future.
+
+    A naive timestamp, a non-datetime, or an uncomparable value is treated as
+    expired: ambiguity must deny, not extend the budget.
+    """
+
+    if not isinstance(deadline_at, datetime):
+        return False
+    try:
+        if deadline_at.tzinfo is None or deadline_at.utcoffset() != timedelta(0):
+            return False
+        return datetime.now(timezone.utc) < deadline_at  # noqa: UP017
+    except Exception:  # noqa: BLE001 - an unevaluable deadline is expired
+        return False
+
+
+def _cancellation_state(source: Any) -> bool | None:
+    """Return ``True`` when cancelled, ``False`` when clear, ``None`` unknown.
+
+    Three shapes are accepted because callers arrive from different layers: a
+    token with ``is_cancelled`` (the sandbox's own form), a zero-argument
+    callable returning a boolean or such a token, and a bare boolean. A value
+    that answers none of them is unknown, and unknown denies.
+    """
+
+    if source is None:
+        return False
+    try:
+        value = source() if callable(source) else source
+        if isinstance(value, bool):
+            return value
+        probe = getattr(value, "is_cancelled", None)
+        if callable(probe):
+            answer = probe()
+            return answer if isinstance(answer, bool) else None
+        return None
+    except Exception:  # noqa: BLE001 - unreadable cancellation denies
+        return None
+
+
+class _CancellationToken:
+    """Adapt the broker's cancellation source to the handler token protocol.
+
+    The source may be a token, a boolean, or a zero-argument callable returning
+    one. ``_cancellation_state`` already normalises those shapes; an unreadable
+    source becomes ``None`` there, and here that counts as cancelled, because
+    work must not continue on the strength of a stop signal that cannot be read.
+    """
+
+    __slots__ = ("_source",)
+
+    def __init__(self, source: Any) -> None:
+        self._source = source
+
+    def is_cancelled(self) -> bool:
+        return _cancellation_state(self._source) is not False
+
+
+def _grant_is_current(grant: Any) -> bool:
+    """Whether revocation and expiry still permit use right now.
+
+    Only the time-sensitive fields are read; scope is deliberately excluded so
+    this can run after a scope evaluation without re-entering it. Any read or
+    evaluation failure denies.
+    """
 
     if grant is None:
         return False
+    try:
+        state = _read_optional_field(grant, "revocation_state")
+        if state is not _ABSENT:
+            if state == "revoked":
+                return False
+            if state != "active":
+                return False
+        expires_at = _read_optional_field(grant, "expires_at")
+        if expires_at is not _ABSENT:
+            return not _is_expired(expires_at)
+        return True
+    except Exception:  # noqa: BLE001 - unevaluable authority is a denial
+        return False
 
-    # Revocation and expiry are authority fields, not optional metadata. A
-    # genuine absence keeps the documented behaviour (not revoked, no expiry),
-    # but an unreadable or unrecognised value must deny.
-    revocation_state = _read_optional_field(grant, "revocation_state")
-    if revocation_state is not _ABSENT:
-        if revocation_state == "revoked":
-            return False
-        if revocation_state != "active":
-            # Present but outside the supported vocabulary. Do not repair it
-            # by case folding; an unknown state cannot establish authority.
-            return False
 
-    expires_at = _read_optional_field(grant, "expires_at")
-    if expires_at is not _ABSENT and _is_expired(expires_at):
+def _grant_permits_unchecked(grant: Any, definition: ToolDefinition) -> bool:
+    """Evaluate tool authority without a safety net; callers use the wrapper."""
+
+    if grant is None or not _grant_is_current(grant):
         return False
 
     scope = _grant_tool_scope(grant)
@@ -363,15 +488,41 @@ def _grant_resource_scope(grant: Any, access: str) -> frozenset[str] | None:
 _UNSUPPORTED = object()
 
 
-def _requested_resources(
-    definition: ToolDefinition,
+def _resource_kind(definition: ToolDefinition) -> str:
+    """Human-facing kind of the resources a tool touches."""
+
+    kinds = {binding.kind for binding in definition.resources}
+    return kinds.pop() if len(kinds) == 1 else "resource"
+
+
+def _is_typed_grant(grant: Any) -> bool:
+    """Whether a grant is the host's strict domain ``Grant`` record.
+
+    The week-1 adapters accepted path dictionaries for ergonomics.  A typed
+    domain Grant, however, contains host-issued ``ResourceId`` values and must
+    never be authorised by comparing a model-facing path directly to that
+    value.  Classifying by the record's shape keeps the compatibility adapter
+    while ensuring path aliases are translated only for host-owned records.
+    """
+
+    try:
+        from macp.contracts.domain import Grant
+    except ImportError:  # pragma: no cover - contracts are a package dependency
+        return False
+    return isinstance(grant, Grant)
+
+
+def _requested_for(
+    binding: Any,
     params: Mapping[str, Any],
+    *,
+    grant: Any = None,
+    resolver: Callable[[str], str | None] | None = None,
 ) -> Any:
-    """Extract the resource identifiers a call intends to touch.
+    """Extract the identifiers one binding names, from already-validated params.
 
     Returns:
 
-    * ``None`` — the tool declares no resource parameter;
     * a ``frozenset`` of ids — every member is a string;
     * ``_UNSUPPORTED`` — the value is missing, not an array, or contains a
       member that is not a string.
@@ -381,19 +532,37 @@ def _requested_resources(
     request is refused instead.
     """
 
-    name = definition.resource_parameter
-    if name is None:
-        return None
-    raw = params.get(name)
+    if binding.parameter not in params:
+        # An optional binding with no value names nothing to authorise; a
+        # required one is a schema defect the registry already rejects.
+        return frozenset() if binding.optional else _UNSUPPORTED
+    raw = params.get(binding.parameter)
     if isinstance(raw, str):
-        return frozenset({raw})
-    if not isinstance(raw, (list, tuple, set, frozenset)):
-        return _UNSUPPORTED
-    ids: set[str] = set()
-    for item in raw:
-        if not isinstance(item, str):
+        ids = {raw}
+    else:
+        if not isinstance(raw, (list, tuple, set, frozenset)):
             return _UNSUPPORTED
-        ids.add(item)
+        ids = set()
+        for item in raw:
+            if not isinstance(item, str):
+                return _UNSUPPORTED
+            ids.add(item)
+
+    # Typed Grants use host-issued resource IDs.  Path dictionaries retain the
+    # original path contract for backwards compatibility with the week-2
+    # examples and offline fixtures.  A resolver failure is a denial rather
+    # than an opportunity to fall back to the untrusted path.
+    if _is_typed_grant(grant) and resolver is not None:
+        mapped: set[str] = set()
+        for item in ids:
+            try:
+                resource = resolver(item)
+            except Exception:  # noqa: BLE001 - host resolver failures deny
+                return _UNSUPPORTED
+            if not isinstance(resource, str) or not resource:
+                return _UNSUPPORTED
+            mapped.add(resource)
+        ids = mapped
     return frozenset(ids)
 
 
@@ -401,6 +570,8 @@ def _resources_permitted(
     grant: Any,
     definition: ToolDefinition,
     params: Mapping[str, Any],
+    *,
+    resolver: Callable[[str], str | None] | None = None,
 ) -> bool:
     """Whether every resource named by the call is inside the grant's scope.
 
@@ -414,7 +585,9 @@ def _resources_permitted(
     """
 
     try:
-        return _resources_permitted_unchecked(grant, definition, params)
+        return _resources_permitted_unchecked(
+            grant, definition, params, resolver=resolver
+        )
     except Exception:  # noqa: BLE001 - authority evaluation must not escape
         return False
 
@@ -423,32 +596,58 @@ def _resources_permitted_unchecked(
     grant: Any,
     definition: ToolDefinition,
     params: Mapping[str, Any],
+    *,
+    resolver: Callable[[str], str | None] | None = None,
 ) -> bool:
-    requested = _requested_resources(definition, params)
-    if requested is None:
-        return True
-    if requested is _UNSUPPORTED or not requested:
-        return False
-    allowed = _grant_resource_scope(grant, definition.resource_access)
-    if not allowed:
-        return False
-    return requested <= allowed
+    """Check every binding, not just the first.
+
+    A tool that reads one argument and writes another needs both authorities.
+    Checking only a single binding let a grant that could write artifacts imply
+    nothing about the script it reads, and vice versa.
+    """
+
+    for binding in definition.resources:
+        # A tool's host-owned resolver is the most specific authority.  The
+        # broker-level fallback is for generic adapters that cannot attach one
+        # to their declarative binding; it must not remap an already-bound
+        # workspace path a second time.
+        binding_resolver = getattr(binding, "resolver", None) or resolver
+        requested = _requested_for(
+            binding,
+            params,
+            grant=grant,
+            resolver=binding_resolver,
+        )
+        if requested is _UNSUPPORTED:
+            return False
+        if not requested:
+            # Nothing named. For a batch of destinations that is legitimate
+            # (there is nothing to write); for a required single id it is not.
+            if binding.optional:
+                continue
+            return False
+        allowed = _grant_resource_scope(grant, binding.access)
+        if not allowed or not requested <= allowed:
+            return False
+    return True
 
 
 def _close_awaitable(value: Any) -> None:
     """Close a coroutine returned where a plain value was required.
 
-    Closing avoids ``RuntimeWarning: coroutine was never awaited`` and releases
-    the frame. Cleanup failures are ignored: the caller already treats the
-    result as invalid.
+    Both the ``close`` lookup and its invocation sit inside the cleanup
+    boundary: a defective custom awaitable can expose a ``close`` property that
+    raises, and that must not turn a refused call into an exception. Only
+    ``Exception`` is caught, so ``KeyboardInterrupt`` and cancellation
+    semantics propagate unchanged.
     """
 
-    close = getattr(value, "close", None)
-    if callable(close):
-        try:
+    try:
+        close = getattr(value, "close", None)
+        if callable(close):
             close()
-        except Exception:  # noqa: BLE001, S110 - best-effort cleanup
-            pass
+    except Exception:  # noqa: BLE001, S110 - best-effort cleanup
+        pass
 
 
 def _safe_exception_text(exc: BaseException) -> str:
@@ -480,9 +679,15 @@ class ToolBroker:
         registry: ToolRegistry,
         *,
         limits: SandboxLimits | None = None,
+        resource_resolver: Callable[[str], str | None] | None = None,
+        publication_lock: Any = None,
     ) -> None:
         self._registry = registry
         self._limits = limits if limits is not None else SandboxLimits()
+        self._resource_resolver = resource_resolver
+        self._publication_lock = (
+            publication_lock if publication_lock is not None else threading.RLock()
+        )
 
     @property
     def limits(self) -> SandboxLimits:
@@ -490,12 +695,32 @@ class ToolBroker:
 
         return self._limits
 
+    @property
+    def publication_lock(self) -> threading.RLock:
+        """Lock used to coordinate authority checks and publication commits.
+
+        Hosts that need cross-component serialization should inject the same
+        lock into the broker and use it for grant, generation, and cancellation
+        updates. The default lock coordinates only dispatches through this
+        broker instance.
+        """
+
+        return self._publication_lock
+
     def dispatch(
         self,
         operation_id: str,
         tool_name: str,
         params: Mapping[str, Any] | None,
         grant: Any,
+        *,
+        generation: int | None = None,
+        expected_generation: int | None = None,
+        deadline_at: datetime | None = None,
+        generation_source: Any = None,
+        cancellation_source: Any = None,
+        cancellation: Any = None,
+        grant_source: Callable[[], Any] | None = None,
     ) -> ToolResult:
         """Authorise and execute one tool call.
 
@@ -509,6 +734,30 @@ class ToolBroker:
                 :class:`macp.contracts.domain.Grant`, any object exposing
                 ``allowed_tools``/``tool_capabilities``, a mapping with the
                 same keys, or ``None`` (always denied).
+            generation: The execution generation the caller believes it is in.
+            expected_generation: The generation the host currently admits.
+                When supplied, a mismatch is refused as ``STALE_GENERATION``
+                before any lookup or effect.
+            deadline_at: UTC deadline for this operation. A missing, naive, or
+                past value is refused as ``DEADLINE_EXCEEDED``. Checked on
+                entry and again immediately before the handler.
+            generation_source: Zero-argument callable returning the host's
+                current generation. Supplying it makes the pre-effect fence
+                observe a generation advance that happens while the
+                availability or resource-scope probe runs; a source that
+                raises or returns a non-integer is refused as
+                ``STALE_GENERATION``.
+            cancellation_source: Optional host-owned callable returning a
+                boolean cancellation flag. A true, unreadable, or malformed
+                value refuses the call with ``CANCELLED`` and is checked again
+                at the publication boundary.
+            cancellation: Compatibility alias for ``cancellation_source``;
+                callers must provide at most one of the two forms.
+            grant_source: Optional host-owned callable that re-reads the live
+                grant at publication time. It must return ``None`` if the
+                grant is absent, revoked, or unreadable. The authority writer
+                must coordinate revocation with ``publication_lock`` for the
+                check-and-commit transaction to be race-free.
 
         Returns:
             A :class:`ToolResult`. Failures are represented in-band; this
@@ -518,12 +767,14 @@ class ToolBroker:
         Ordering is security-relevant and must not be rearranged:
 
         1. validate the operation id (needed to build any result);
-        2. resolve the tool (unknown is a denial, not a lookup miss);
-        3. check tool-level authority (before touching the handler);
-        4. validate parameters against the declared JSON Schema;
-        5. check resource-level authority using the now-validated parameters;
-        6. check runtime availability;
-        7. execute and normalise.
+        2. check the generation fence and deadline;
+        3. resolve the tool (unknown is a denial, not a lookup miss);
+        4. check tool-level authority (before touching the handler);
+        5. validate parameters against the declared JSON Schema;
+        6. check resource-level authority using the now-validated parameters;
+        7. check runtime availability;
+        8. re-check generation, deadline, tool and resource authority;
+        9. execute and normalise.
 
         Resource authority is checked *after* schema validation because the
         broker must not interpret an unvalidated value as a resource id, and
@@ -531,6 +782,11 @@ class ToolBroker:
         """
 
         started = time.perf_counter()
+        conflicting_cancellation = (
+            cancellation_source is not None and cancellation is not None
+        )
+        if cancellation_source is None:
+            cancellation_source = cancellation
 
         if (
             not isinstance(operation_id, str)
@@ -545,6 +801,26 @@ class ToolBroker:
                 duration_ms=self._elapsed_ms(started),
                 safe_summary="The operation identifier is missing or malformed.",
             )
+
+        if conflicting_cancellation:
+            return self._refuse(
+                operation_id,
+                ToolErrorCode.CANCELLED,
+                "Conflicting cancellation sources were supplied.",
+                started,
+            )
+
+        fencing = self._fencing_failure(
+            operation_id,
+            generation,
+            expected_generation,
+            deadline_at,
+            started,
+            generation_source,
+            cancellation_source,
+        )
+        if fencing is not None:
+            return fencing
 
         if not isinstance(tool_name, str) or not tool_name:
             return self._refuse(
@@ -565,6 +841,7 @@ class ToolBroker:
                 started,
             )
 
+        grant = self._current_grant(grant, grant_source)
         if not _grant_permits(grant, definition):
             return self._refuse(
                 operation_id,
@@ -578,12 +855,17 @@ class ToolBroker:
             error_code, message = param_error
             return self._refuse(operation_id, error_code, message, started)
 
-        if not _resources_permitted(grant, definition, normalised_params):
+        if not _resources_permitted(
+            grant,
+            definition,
+            normalised_params,
+            resolver=self._resource_resolver,
+        ):
             return self._refuse(
                 operation_id,
                 ToolErrorCode.UNAUTHORIZED,
                 f"The current grant does not authorise the requested "
-                f"{definition.resource_access} resources for {tool_name!r}.",
+                f"{_resource_kind(definition)} resources for {tool_name!r}.",
                 started,
             )
 
@@ -608,10 +890,24 @@ class ToolBroker:
                 started,
             )
 
-        # Re-check immediately before starting work, after the possibly slow
-        # availability probe. A grant can expire while prerequisites are being
-        # checked; this is admission of not-yet-started work, not interruption
-        # of a running handler.
+        # Re-check the generation fence, deadline, and authority immediately
+        # before starting work, after the possibly slow availability probe. A
+        # grant can expire while prerequisites are being checked; this is
+        # admission of not-yet-started work, not interruption of a running
+        # handler.
+        fencing = self._fencing_failure(
+            operation_id,
+            generation,
+            expected_generation,
+            deadline_at,
+            started,
+            generation_source,
+            cancellation_source,
+        )
+        if fencing is not None:
+            return fencing
+
+        grant = self._current_grant(grant, grant_source)
         if not _grant_permits(grant, definition):
             return self._refuse(
                 operation_id,
@@ -620,8 +916,60 @@ class ToolBroker:
                 started,
             )
 
+        # Resource authority can be withdrawn independently of tool authority,
+        # so it must be re-checked against the same snapshot after the probe.
+        if not _resources_permitted(
+            grant,
+            definition,
+            normalised_params,
+            resolver=self._resource_resolver,
+        ):
+            return self._refuse(
+                operation_id,
+                ToolErrorCode.UNAUTHORIZED,
+                "The current grant no longer authorises the requested resources.",
+                started,
+            )
+
+        # The final scope read can itself be slow. Recheck the whole fence and
+        # the time-sensitive authority fields after it, so an adapter that
+        # finishes reading after expiry, revocation, a generation change, or
+        # the deadline cannot start the handler. This narrows the
+        # adapter-read window; it is not a claim of atomic, race-free
+        # authorisation.
+        fencing = self._fencing_failure(
+            operation_id,
+            generation,
+            expected_generation,
+            deadline_at,
+            started,
+            generation_source,
+            cancellation_source,
+        )
+        if fencing is not None:
+            return fencing
+
+        if not _grant_is_current(grant):
+            return self._refuse(
+                operation_id,
+                ToolErrorCode.UNAUTHORIZED,
+                "The current grant is no longer valid.",
+                started,
+            )
+
+        # A handler that runs a container needs to poll the same stop signal
+        # the broker fences on, and so does a deferred publication: the commit
+        # runs after the handler has returned, and it must still see the token.
+        # Handlers keep their signatures; the token travels in a context
+        # variable that is restored afterwards, so nested dispatch cannot leak
+        # one scope into another. With no source at all the scope installs
+        # ``NullToken``, so a caller can always ask without a ``None`` check.
+        scope_token = (
+            None if cancellation_source is None else _CancellationToken(cancellation_source)
+        )
         try:
-            value = handler(**normalised_params)
+            with cancellation_scope(scope_token):
+                value = handler(**normalised_params)
         except Exception as exc:  # noqa: BLE001 - a tool must not crash the host
             return ToolResult(
                 operation_id=operation_id,
@@ -631,6 +979,94 @@ class ToolBroker:
                 timed_out=False,
                 duration_ms=self._elapsed_ms(started),
                 safe_summary=f"Tool {tool_name!r} raised inside its handler.",
+            )
+
+        if isinstance(value, PublicationCandidate):
+            # Executor output is only a candidate until publication.  Repeat
+            # every host-owned fence while holding one lock across the check
+            # and commit so a cooperating authority writer cannot revoke the
+            # grant between those two operations.
+            with self._publication_lock, cancellation_scope(scope_token):
+                fencing = self._fencing_failure(
+                    operation_id,
+                    generation,
+                    expected_generation,
+                    deadline_at,
+                    started,
+                    generation_source,
+                    cancellation_source,
+                )
+                if fencing is not None:
+                    return fencing
+                try:
+                    current_grant = grant_source() if grant_source is not None else grant
+                except Exception:  # noqa: BLE001 - unreadable authority denies
+                    current_grant = None
+                if (
+                    not _grant_permits(current_grant, definition)
+                    or not _grant_is_current(current_grant)
+                ):
+                    return self._refuse(
+                        operation_id,
+                        ToolErrorCode.UNAUTHORIZED,
+                        "The current grant is no longer valid.",
+                        started,
+                    )
+                if not _resources_permitted(
+                    current_grant,
+                    definition,
+                    normalised_params,
+                    resolver=self._resource_resolver,
+                ):
+                    return self._refuse(
+                        operation_id,
+                        ToolErrorCode.UNAUTHORIZED,
+                        "The current grant no longer authorises the requested resources.",
+                        started,
+                    )
+                # Resolver callbacks and authority adapters may be slow. Read
+                # time-varying fences again after them, immediately before the
+                # commit, while the shared publication lock is still held.
+                fencing = self._fencing_failure(
+                    operation_id,
+                    generation,
+                    expected_generation,
+                    deadline_at,
+                    started,
+                    generation_source,
+                    cancellation_source,
+                )
+                if fencing is not None:
+                    return fencing
+                try:
+                    current_grant = grant_source() if grant_source is not None else grant
+                except Exception:  # noqa: BLE001 - unreadable authority denies
+                    current_grant = None
+                if not _grant_permits(current_grant, definition) or not _grant_is_current(
+                    current_grant
+                ):
+                    return self._refuse(
+                        operation_id,
+                        ToolErrorCode.UNAUTHORIZED,
+                        "The current grant is no longer valid.",
+                        started,
+                    )
+                try:
+                    published = value.commit()
+                except Exception as exc:  # noqa: BLE001 - publication is in-band
+                    return ToolResult(
+                        operation_id=operation_id,
+                        ok=False,
+                        error_code=ToolErrorCode.HANDLER_ERROR,
+                        stderr=_safe_exception_text(exc),
+                        duration_ms=self._elapsed_ms(started),
+                        safe_summary="Tool output could not be published.",
+                    )
+            return self._normalise(
+                operation_id=operation_id,
+                tool_name=tool_name,
+                value=published,
+                duration_ms=self._elapsed_ms(started),
             )
 
         return self._normalise(
@@ -833,6 +1269,88 @@ class ToolBroker:
             duration_ms=duration_ms,
             safe_summary=f"Tool {tool_name!r} completed.",
         )
+
+    def _fencing_failure(
+        self,
+        operation_id: str,
+        generation: int | None,
+        expected_generation: int | None,
+        deadline_at: datetime | None,
+        started: float,
+        generation_source: Any = None,
+        cancellation_source: Any = None,
+    ) -> ToolResult | None:
+        """Return a refusal when the execution fence is no longer valid.
+
+        `None` means both checks passed, or were not requested. A missing
+        generation never satisfies an expected one, and an ambiguous deadline
+        is treated as expired.
+        """
+
+        # ``True == 1`` in Python, so a boolean generation must be refused
+        # explicitly rather than compared as an integer.
+        if expected_generation is not None:
+            malformed = not (
+                _is_generation(generation) and _is_generation(expected_generation)
+            )
+            if malformed or generation != expected_generation:
+                return self._refuse(
+                    operation_id,
+                    ToolErrorCode.STALE_GENERATION,
+                    "The execution generation is stale.",
+                    started,
+                )
+
+        # A static pair cannot observe a generation advance while the
+        # availability or scope probe runs: both values were captured by the
+        # caller. When the host supplies a reader, the comparison is against
+        # the value read *now*, which is what the pre-effect fence claims.
+        live = _read_generation(generation_source)
+        if live is _UNREADABLE:
+            return self._refuse(
+                operation_id,
+                ToolErrorCode.STALE_GENERATION,
+                "The current execution generation could not be read.",
+                started,
+            )
+        if live is not _ABSENT and (
+            not _is_generation(generation) or generation != live
+        ):
+            return self._refuse(
+                operation_id,
+                ToolErrorCode.STALE_GENERATION,
+                "The execution generation is stale.",
+                started,
+            )
+        if deadline_at is not None and not _deadline_ok(deadline_at):
+            return self._refuse(
+                operation_id,
+                ToolErrorCode.DEADLINE_EXCEEDED,
+                "The operation deadline has passed.",
+                started,
+            )
+        cancellation = _cancellation_state(cancellation_source)
+        if cancellation is None or cancellation:
+            return self._refuse(
+                operation_id,
+                ToolErrorCode.CANCELLED,
+                "The operation has been cancelled.",
+                started,
+            )
+        return None
+
+    @staticmethod
+    def _current_grant(grant: Any, source: Any) -> Any:
+        """Read live authority when the host supplied a grant resolver."""
+
+        if source is None:
+            return grant
+        if not callable(source):
+            return None
+        try:
+            return source()
+        except Exception:  # noqa: BLE001 - unreadable authority denies
+            return None
 
     def _refuse(
         self,

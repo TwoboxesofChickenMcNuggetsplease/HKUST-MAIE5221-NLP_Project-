@@ -114,10 +114,57 @@ Stable constants in `macp.tools.broker.ToolErrorCode`:
 | `TOOL_UNAVAILABLE` | Runtime prerequisite missing | No | `None` |
 | `SCHEMA_UNAVAILABLE` | Validator missing, schema malformed, or `$ref` unresolvable | No | `None` |
 | `HANDLER_ERROR` | Handler raised | Yes (partially) | `None` |
+| `STALE_GENERATION` | `generation` does not match `expected_generation` or the value read from `generation_source`, or either is not a non-negative integer | No | `None` |
+| `DEADLINE_EXCEEDED` | `deadline_at` is missing, naive, malformed, or past | No (`None`) — admission | `None` |
+| `CANCELLED` | A cancellation source was set before execution, or the run was stopped before publication | No (admission) / Yes (no publication) | `None` |
+
+`DEADLINE_EXCEEDED` and `CANCELLED` appear twice on purpose. Before the handler
+they are refusals: nothing ran. After it, they are verdicts: the output is kept
+as evidence and only `ok` changes, so D can tell "refused" from "ran and
+overran". A downgraded result never carries a rewritten `exit_code`; that field
+still reports what the process did.
 
 `HANDLER_ERROR` is the only code where a side effect may have occurred before
 the failure. D should treat such an operation as indeterminate for artifact
 purposes.
+
+`STALE_GENERATION` and `DEADLINE_EXCEEDED` are checked twice: on entry, and
+again immediately before the handler, after the availability probe and after
+the final resource-scope read. A grant, a generation, or a deadline that lapses
+while prerequisites are being evaluated therefore starts no work.
+
+`expected_generation` alone is a static comparison: both values were captured
+before dispatch, so it cannot observe a host generation advance during the
+probe. Pass `generation_source`, a zero-argument callable returning the host's
+current generation, and the second check compares against the value read at
+that moment. A source that raises or returns a non-integer is refused as
+`STALE_GENERATION` — an unreadable generation is not evidence that nothing
+changed.
+
+### 4.1 Tool-level codes carried inside a `ToolResult`
+
+The file and Python tools report their own outcomes in the same field. These
+are stable strings but not members of `ToolErrorCode`, because they describe a
+tool's result rather than a broker decision:
+
+| Code | Meaning | Handler ran? |
+| --- | --- | --- |
+| `PATH_REJECTED` | The workspace path was refused | Yes (no I/O performed) |
+| `WORKSPACE_ERROR` | The file or directory is missing, unreadable, or over quota | Yes |
+| `INVALID_CONTENT` | Text cannot be encoded as UTF-8 (for example a lone surrogate) | Yes (nothing written) |
+| `ARTIFACT_REJECTED` | A returned artifact path or size was refused | Yes |
+| `SANDBOX_UNAVAILABLE` | Docker is not usable; the tool refuses rather than running on the host | Yes (no execution) |
+| `SANDBOX_CLEANUP_FAILED` | The job ran but its container could not be removed | Yes |
+| `INVALID_PATH` | A staged or exported workspace path was refused | Yes (nothing copied) |
+| `SANDBOX_TRANSFER_FAILED` | A file exists in the container but could not be copied out | Yes |
+| `SANDBOX_CANCELLED` | The executor killed the container because the token was set | Yes (partial output kept) |
+| `SANDBOX_TIMEOUT` | The job exceeded its deadline and its container was removed | Yes (partial output kept) |
+| `SANDBOX_COPY_FAILED` | The input could not be written into the mounted workspace | Yes (no command run) |
+| `QUOTA_EXCEEDED` | The write would exceed the workspace byte or file budget | Yes (nothing written) |
+| `RESOURCE_NOT_FOUND` | An authorised artifact or note identifier does not exist | Yes (no content returned) |
+
+`python.run` maps `SANDBOX_CANCELLED` to the broker's `CANCELLED`, so a caller
+sees one cancellation code whichever layer noticed it first.
 
 ## 5. Real payloads
 
@@ -235,15 +282,146 @@ ToolDefinition(
 Registration fails unless the parameter is present in `properties` and listed
 in `required`, because the broker cannot enforce a scope it cannot read.
 
+`resource_kind` says what the identifier names — `"file"`, `"artifact"`, or
+`"note"` — so a denial can name the right thing and a policy layer can tell
+"may read a file" from "may download a delivered artifact". It defaults to
+`"file"`; the shipped `artifact.read` and `note.read` set it explicitly:
+
+```python
+ToolDefinition(
+    name="note.read",
+    description="Read one confirmed note by identifier.",
+    parameters=NOTE_SCHEMA,
+    resource_parameter="note_id",
+    resource_access="read",
+    resource_kind="note",
+)
+```
+
+Those two tools read injected, read-only stores. They never write, never list a
+directory, and never invent an identifier; scope denial happens in the broker
+before the handler, so the handler only ever distinguishes "known" from
+"unknown".
+
+A tool that touches two kinds of resource declares them with `resources`
+instead of the single shorthand. ``python.run`` reads the script and writes the
+declared destinations:
+
+```python
+ToolDefinition(
+    name="python.run",
+    description="Run a workspace script in the sandbox.",
+    parameters=SCHEMA,
+    resources=(
+        ResourceBinding(parameter="path", access="read", kind="file"),
+        ResourceBinding(
+            parameter="artifact_paths",
+            access="write",
+            kind="artifact",
+            optional=True,   # no destinations means nothing to authorise
+        ),
+    ),
+)
+```
+
 At dispatch time:
 
+* every binding is checked, not just the first;
 * every named resource must appear in `grant.readable_resources` (for
-  `resource_access="read"`) or `grant.writable_resources` (for `"write"`);
-* read and write authority are independent — neither implies the other;
+  `access="read"`) or `grant.writable_resources` (for `"write"`);
+* read and write authority are independent — neither implies the other, so a
+  grant that may write `out.txt` does not thereby read `main.py`;
 * a batch call must have **all** ids authorised, not just one;
-* an empty list is a denial, not a vacuous pass;
-* a tool with `resource_parameter=None` (for example a schema formatter) is
-  checked at tool level only.
+* an empty batch is a denial for a required binding. For an `optional` binding
+  it means "no destination named" and the binding is skipped;
+* a tool with no bindings (for example a schema formatter) is checked at tool
+  level only.
+
+The shipped tools all bind their paths, so `file.read` requires the path in
+`readable_resources` and `file.write` requires it in `writable_resources`:
+
+```python
+broker.dispatch(
+    operation_id, "file.read", {"path": "main.py"},
+    {"allowed_tools": ("file.read",), "readable_resources": ("main.py",)},
+)
+```
+
+Workspace containment is a second, independent check: a path inside the
+workspace is still refused unless the grant names it.
+
+### 6.1 `python.run`: declared inputs and artifact ids
+
+`python.run` accepts an optional `input_paths` list beside the entry `path`:
+
+```json
+{
+  "path": "run_tests.py",
+  "args": ["-q", "public_tests/test_smoke.py"],
+  "input_paths": ["public_tests/test_smoke.py"]
+}
+```
+
+* every declared input is authorised as a **read** resource, independently of
+  the script: adding a test file needs its own grant, and one unauthorised entry
+  refuses the whole call before anything runs;
+* the same lexical rules apply as for `path` (relative, canonical, inside the
+  workspace), and the total staged bytes are bounded by `workspace_mb`;
+* a name declared twice is staged once;
+* `input_paths` is optional, so a caller that omits it keeps the single-script
+  behaviour exactly. Without it, `pytest public_tests/...` returns 4 because the
+  test file is not in the container — that failure mode is pinned by
+  `test_python_inputs.py`.
+
+Artifact identity and artifact registration are two different steps, and both
+happen *after* the publication is authorised:
+
+```python
+register_python_tool(
+    registry, workspace, executor,
+    artifact_minter=my_registry.mint,        # pure: (*, path, sha256, size) -> str
+    artifact_registrar=my_registry.record,   # side effect: (tuple[MintedArtifact, ...]) -> None
+)
+```
+
+`artifact_minter` **must be pure**. It runs inside the commit, after the bytes
+are on disk, so its result is an identity for published content — never
+evidence that anything was published. A host with a registry passes
+`artifact_registrar`; it is called once, in the same commit, and therefore can
+never record an artifact for a call that returned `CANCELLED` or failed to
+publish.
+
+The default (`default_artifact_id`) is deterministic and satisfies A's
+`ArtifactId` grammar (`artifact_` plus a UUID4-shaped hex string). If the
+registrar raises, the caller gets `ARTIFACT_REGISTRATION_FAILED`: the bytes are
+published but unregistered, and must be discarded by path.
+
+`artifact.read` and `note.read` take an optional host resolver:
+
+```python
+register_protected_resource_tools(
+    registry, artifacts=..., notes=...,
+    artifact_resource=lambda artifact_id: my_registry.resource_for(artifact_id),
+)
+```
+
+A typed `Grant` lists `ResourceId` values; the tool takes an `ArtifactId`. The
+resolver is the only bridge between them. Without it the grant is denied (and
+correctly so); a resolver that raises or returns a non-string is a denial, never
+a fallback to the raw id.
+
+### 6.2 What cancellation means at this boundary
+
+The decision has exactly one outcome, taken under the publication lock:
+
+* a stop observed **before** the commit → `CANCELLED`, no bytes changed, no
+  artifact ids;
+* a stop observed **after** a successful commit → the call succeeded; it is not
+  retroactively relabelled.
+
+A stopped run that could not confirm its container was removed is reported as
+`SANDBOX_CLEANUP_FAILED`, not as a clean `CANCELLED`, so the host can block
+replacement work.
 
 ## 7. Reproducing the examples
 
@@ -306,6 +484,20 @@ a trust boundary.
 validation, so a result whose fields were tampered with becomes
 `HANDLER_ERROR` rather than trusted evidence.
 
+Truncation totals are bound to the exact bounded text by a digest. A copy
+keeps the original total only when the field still holds that text; a
+replaced or tampered value is measured and capped afresh at every entry
+point, including `model_validate`, `TypeAdapter`, and parent-model
+validation. Oversized candidates are bounded before hashing, so checking
+provenance never allocates a second copy of the full output. Genuine
+evidence is left untouched.
+
+Provenance is process-local. A result that is serialised and reloaded
+records its stored length, not the original raw total, because the
+fingerprint is a private attribute and is not exported. Replaying results
+across processes needs a separate trusted replay contract; no current
+caller under `src/macp` persists and reloads `ToolResult`.
+
 ### 8.3 Grant authority reads
 
 `revocation_state` and `expires_at` are authority fields, not optional
@@ -331,11 +523,21 @@ adapter therefore cannot silently become an active grant.
 | Probe returns an awaitable | Tool reported unavailable |
 | `operation_id` longer than 256 characters | `INVALID_OPERATION`, before any lookup or effect |
 | Grant expires during the availability probe | `UNAUTHORIZED`, handler not started |
+| Resource scope withdrawn during the probe | `UNAUTHORIZED`, handler not started |
+| Truncation totals across copies | Preserved for unchanged fields; replaced text is measured afresh |
+| Boolean or negative `generation` with an `expected_generation` | `STALE_GENERATION`; `True == 1` is not accepted as a generation |
+| Deadline passes while prerequisites are evaluated | `DEADLINE_EXCEEDED`, handler not started |
+| Tool returns a container that outlives teardown | `SANDBOX_CLEANUP_FAILED`; the job output is still reported |
+| Declared artifact not produced | The call still succeeds, and `missing_artifacts` names it |
 
-## 9. Not in this contract yet
+## 9. Deferred to later scope
 
-* No timeout enforcement in `dispatch`; `timed_out` is always `false` in week 1.
-* No container launch, snapshot export, or cleanup.
-* No streaming; handlers return once.
-* No artifact persistence; `artifact_ids` are strings supplied by the handler
-  or by the future export step, not verified by C in week 1.
+* No interruption of a handler that is already running. The deadline is an
+  admission decision; the container path bounds the process with `docker wait`
+  plus a kill, and the in-process path cannot be stopped from here.
+* No artifact persistence or content verification. Export validates the path,
+  the entry type, and the size; `artifact_ids` are content-derived identifiers,
+  not a statement about the bytes being useful.
+* No cross-process replay of truncation provenance; see 8.2.
+* No orphan sweep. Containers carry `macp.sandbox=1`, so an external audit can
+  find one left behind by a killed host process.

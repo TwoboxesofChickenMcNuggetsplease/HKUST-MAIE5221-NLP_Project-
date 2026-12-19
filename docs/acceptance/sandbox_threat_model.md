@@ -378,6 +378,9 @@ Model-generated code is treated as **untrusted and potentially adversarial**. It
 | Async callables rejected | Registry / broker | Implemented | `test_authority_hardening.py` (registration and runtime) |
 | Operation-id length precheck | Broker | Implemented | `test_authority_hardening.py` (257 before effects) |
 | Non-finite number rejection | Broker | Implemented | `test_authority_hardening.py` (NaN/±Inf, nested) |
+| Resource recheck after probe | Broker | Implemented | `test_pr11_followup.py` (read/write withdrawal) |
+| Truncation provenance | Result | Implemented | `test_pr11_followup.py` (forged marker, copy, replacement) |
+| Awaitable cleanup boundary | Registry / broker | Implemented | `test_pr11_followup.py` (failing close getter) |
 | Argument snapshot | Broker | Implemented | `test_review_regressions.py::test_nested_arguments_cannot_change_after_authorization` |
 | Immutable schema tree | Registry | Implemented | `test_review_regressions.py` (export, constructor, stored tree) |
 | Result revalidation | Broker / result | Implemented | `test_review_regressions.py` (validated copy, tampered result) |
@@ -385,14 +388,68 @@ Model-generated code is treated as **untrusted and potentially adversarial**. It
 | Fail-closed unknown tool | Broker | Implemented | `test_tool_registry.py::test_unknown_tool_is_reported_without_running_anything` |
 | Handler exception containment | Broker | Implemented | `test_tool_registry.py::test_handler_exception_becomes_a_failed_result_and_host_survives` |
 | Output truncation | Result contract | Implemented | `test_tool_result.py` (12 cases) |
-| Non-root user | Container | Planned, not run | `SandboxLimits.run_as_uid=65534` |
-| Read-only root FS | Container | Planned, not run | `SandboxLimits.read_only_root=True` |
-| tmpfs workspace quota | Container | Planned, not run | `SandboxLimits.workspace_mb=64` |
-| CPU / memory / PID caps | Container | Planned, not run | `SandboxLimits`, `planned_docker_flags()` |
-| Network disabled | Container | Planned, not run | `SandboxLimits.network_enabled=False` |
-| Capability drop | Container | Planned, not run | `planned_docker_flags()` |
-| Timeout + kill | Launcher | Planned, not run (week 2) | `SandboxLimits.timeout_seconds=30` |
-| Artifact export validation | Launcher | Planned, not run (week 2) | Section 3.5 |
+| Non-root user | Container | Implemented, not run | `docker.py::_resource_flags`, `test_docker_executor.py` |
+| Read-only root FS | Container | Implemented, not run | `docker.py::_resource_flags`, `test_docker_executor.py` |
+| tmpfs workspace quota | Container | Implemented, not run | `--tmpfs=/workspace`, size from `SandboxLimits` |
+| CPU / memory / PID caps | Container | Implemented, not run | `--cpus`, `--memory`, `--pids-limit` in `_resource_flags` |
+| Network disabled | Container | Implemented, not run | `--network=none` |
+| Capability drop | Container | Implemented, not run | `--cap-drop=ALL`, `--security-opt=no-new-privileges` |
+| Timeout + container stop | Launcher | Implemented, not run | Foreground exec timeout force-removes container before stream-reader cleanup; `test_docker_executor.py` |
+| Artifact export validation | Launcher | Implemented | `_export`, `_read_file`; Section 3.5 |
+| Staging after start (tmpfs mounted) | Launcher | Implemented, not run | Idle container; `test_docker_executor.py` order case |
+| Artifact collection before teardown | Launcher | Implemented, not run | Normal completion exports before removal; `test_docker_executor.py` order case |
+| Transfer failure is not empty output | Launcher | Implemented | `test_docker_executor.py` |
+| Timeout flag for every step | Launcher | Implemented | `test_docker_executor.py` (create/copy/start/run) |
+| Teardown reconciled by container name | Launcher | Implemented | `test_docker_executor.py` (absent, ambiguous) |
+| Bounded read of an exported file | Launcher | Implemented | `_read_file` (100 KB artifact capped, `ARTIFACT_REJECTED` one byte over) |
+| Transfer runs inside the container mount namespace | Launcher | Implemented | `test_docker_executor.py` (`exec`, not `cp`: `cp` reads the rootfs and misses the tmpfs) |
+| Export batch is all-or-nothing | Tools | Implemented | `test_week2_boundaries.py` (partial write, failed job) |
+| Every tool binds its path(s) to scope | Broker | Implemented | `test_week2_scope_and_fence.py` (15 cases) |
+| Generation re-read before the handler | Broker | Implemented | `test_week2_scope_and_fence.py` (advance during probe) |
+| Log driver starts with bounded files | Launcher | Implemented, not run | `--log-opt=compress=false` |
+| Fixed flag set, no escape hatch | Launcher | Implemented | `test_docker_executor.py` (no `--privileged`, volume, or socket) |
+| Image reference cannot be a flag | Launcher | Implemented | `test_week2_boundaries.py` (`-`-prefixed reference refused) |
+| Teardown only after a real create | Launcher | Implemented | `test_week2_boundaries.py` (no `rm` after a failed create) |
+| Oversized stream truncated, not dropped | Launcher | Implemented | `test_week2_boundaries.py` (9 MiB stream) |
+| Deadline re-checked after the last scope read | Broker | Implemented | `test_week2_boundaries.py` (slow adapter, past deadline) |
+| Generation must be a non-negative integer | Broker | Implemented | `test_week2_boundaries.py` (boolean, negative) |
+| Descriptor-based workspace read | Workspace | Implemented | `test_week2_boundaries.py` (bounded, truncating, FIFO, symlink) |
+| Artifact write is all-or-nothing | Python tool | Implemented | `test_week2_boundaries.py` (no partial write) |
+| Cleanup failure is not success | Python tool | Implemented | `test_week2_boundaries.py` (`SANDBOX_CLEANUP_FAILED`) |
+| Lone surrogate in file content | File tool | Implemented | `test_week2_boundaries.py` (`INVALID_CONTENT`) |
+| Input staged per file, no archive buffer | Launcher | Implemented | `_staging_plan` + `exec -i` (`umask 077`); every name validated before the first write |
+| Cancellation refused before effects | Broker | Implemented | `test_week3_cancellation.py` (entry, pre-handler, publication) |
+| Cancellation during work downgrades the verdict | Broker | Implemented, run | output kept, `CANCELLED`; `test_tool_cancellation.py` |
+| Unreadable token fails closed | Cancellation | Implemented | `test_week3_cancellation.py` (raising, missing, unboolable) |
+| Kill on cancel or deadline removes the container | Launcher | Implemented, run | `_execute` poll loop; `test_tool_timeout.py`, `test_tool_cancellation.py` |
+| No forked child survives teardown | Launcher | Implemented, run | `test_tool_timeout.py::test_a_forked_child_does_not_survive_the_timeout` |
+| Interrupted job publishes nothing | Python tool / broker | Implemented, run | `test_tool_timeout.py`, `test_tool_cancellation.py`; publication re-fences while locked |
+| Whole-tree byte and file-count quota | Workspace | Implemented, run | `test_workspace_quota.py` (4), `test_week3_quota.py` (10) |
+| Reviewer snapshot is immutable and tamper-evident | Snapshot | Implemented | `test_week3_snapshot.py` (23), `test_workspace_artifact_scope.py` (10) |
+| Artifact / note download scope denial | Broker | Implemented | `test_workspace_artifact_scope.py`, `test_week3_scope.py` (10) |
+| Stop and publication have one outcome | Broker | Implemented | `test_week3_cancellation.py` (before and after commit) |
+| Quota accounting is serialised with the write | Workspace | Implemented | `test_week3_quota.py` (two concurrent races) |
+| Reviewer capture is strict about unreadable files | Snapshot | Implemented | `test_week3_snapshot.py` (capture and verify) |
+| Declared inputs need their own read grant | Python tool | Implemented, run | `test_python_inputs.py`, `test_week3_inputs.py` |
+| Reviewer capture sees only committed bytes | Workspace | Implemented | `test_week3_snapshot.py::test_capture_never_observes_a_batch_that_is_rolled_back` |
+| Artifact registration cannot precede publication | Python tool | Implemented | `test_week3_inputs.py` (order, failure, cancel, direct commit) |
+| The fixture python.exec path forwards the stop to the executor | Runtime port | Implemented | `test_fixture_port.py::test_in_flight_python_exec_cancellation_reaches_the_executor` |
+| A failed `docker ps` is not read as zero containers | Test harness | Implemented | `tests/macp/integration/conftest.py` raises |
+| Exit status is independent of workload identity | Launcher | Implemented, not run | Foreground `docker exec` status; no workload-writable status file; `test_docker_executor.py` |
+| Timeout stops workload before diagnostics | Launcher | Implemented, not run | Immediate forced container removal; `test_docker_executor.py` |
+| Typed grant paths resolve to host ResourceIds | Broker | Implemented | `test_pr17_followup.py` |
+| Live grant, generation, cancellation, and deadline gate publication | Broker | Implemented | `test_pr17_followup.py`, `test_week2_scope_and_fence.py` |
+| Only declared script input is staged and only declared outputs publish | Python tool | Implemented | `test_pr17_followup.py` |
+
+The launcher and container rows marked *not run* describe the state before a
+daemon was available on the acceptance host. On 2026-11-21 the image was built
+and the `sandbox` suite ran against Docker 29.8.0: all ten checks passed —
+non-root identity, read-only root, disabled network, the tmpfs quota, the
+timeout kill, cleanup, artifact export, and stream separation (week-2 record,
+§4.4). This result predates the 2026-11-22 foreground-exec timeout changes;
+those changes are covered by offline regressions but still need a live daemon
+run. One host is not a matrix; the Linux and Windows runners still owe their
+own confirmation.
 
 ### 5.5 Explicit non-goals for week 1
 
@@ -416,8 +473,22 @@ python -m pytest tests/macp/unit/ -q
 Result:
 
 ```text
-754 passed, 29 skipped in 18.02s
+754 passed, 29 skipped in 18.02s    week-1 baseline
+770 passed, 29 skipped in 19.14s    post-merge follow-up
+802 passed, 29 skipped in 20.82s    provenance regressions
+834 passed, 29 skipped in 21.17s    second-pass findings
+843 passed, 29 skipped in 22.46s    context isolation and copy semantics
+951 passed, 29 skipped in 30.26s    week-2 tools and self-review (unit only)
+984 passed, 29 skipped in 29.53s     week-2 runtime-review fixes (unit only)
+1113 passed, 29 skipped              week-3 cancellation, quota, snapshot, scope
 ```
+
+A combined run of the same unit tree plus
+`tests/macp/integration/test_tool_broker.py` reports **1090 passed, 29 skipped in
+36.41s**; the integration file adds 20 cases and no skips.
+
+The week-3 sandbox suites add 23 cases
+(`-m sandbox tests/macp/integration`, 37 passed, 41 deselected).
 
 The skips are 26 PowerShell-only `test_reference_bootstrap.py` cases plus 3
 Windows-only device-semantics cases; none is a passing isolation check.
@@ -430,6 +501,7 @@ tests/macp/unit/test_tool_registry.py       42 passed
 tests/macp/unit/test_tool_result.py         12 passed
 tests/macp/unit/test_review_regressions.py  38 passed, 3 skipped (Windows only)
 tests/macp/unit/test_authority_hardening.py 46 passed
+tests/macp/unit/test_pr11_followup.py       16 passed
 ```
 
 Docker feasibility:

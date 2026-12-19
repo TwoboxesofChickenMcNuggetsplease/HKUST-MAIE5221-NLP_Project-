@@ -1,0 +1,10 @@
+{
+  "id": "software",
+  "title": "Software development",
+  "description": "Build and review a meeting room booking prototype.",
+  "question": "Design a single-file, offline HTML prototype for booking study rooms North and South. A student enters a name, room, date, start time and end time. Prevent overlapping bookings in the same room, allow adjacent bookings, show a list with cancellation and save changes in local storage. Make the form keyboard accessible. Include short usage and test notes in the page. Return one self-contained HTML file with no external libraries.",
+  "skill": {
+    "format": "yaml",
+    "content": "version: 1\nroles:\n  - id: product\n    name: Product lead\n    responsibility: Define booking rules and concrete examples for the two rooms.\n    capabilities: [Requirements analysis, Interaction design]\n  - id: developer\n    name: Frontend developer\n    responsibility: Implement a complete offline app, including persistence and validation.\n    capabilities: [HTML, JavaScript, CSS]\n  - id: quality\n    name: Quality engineer\n    responsibility: Inspect the candidate for overlap errors, stale state and accessibility gaps. Do not claim to have run the code.\n    capabilities: [Boundary testing, Accessibility review]"
+  }
+}

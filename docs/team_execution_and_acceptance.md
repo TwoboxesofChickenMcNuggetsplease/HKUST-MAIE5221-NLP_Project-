@@ -1,31 +1,46 @@
-# Team Execution and Acceptance Cards - v1.2
+# Team Execution and Acceptance Cards - v1.3
 
-**Updated:** 2026-11-06 (Asia/Shanghai). **Status:** implementation assignments;
-runtime work is not claimed complete. This is the current version at the existing
-document path, superseding the earlier acceptance-card text.
+**Updated:** 2026-11-12 (America/New_York). **Status:** Week 2/3 planning amendment;
+runtime work is not claimed complete. Week 1 text, commitments, implementation,
+contracts, tests, and acceptance history are preserved. This revision changes
+the following two weeks and their delivery gates only.
 
-This revision integrates seven concrete Hermes design patterns into the team's
-assignments. The architecture, four workstreams, and November 2-22 delivery window
-remain governed by [implementation plan v1.1](multi_agent_collaborative_platform_implementation_plan_v1.1.md#19-three-week-mvp-execution-and-team-ownership).
+The existing Hermes mechanisms and four workstreams remain. The November 2-22
+window is retained in [implementation plan v1.1, section 19](multi_agent_collaborative_platform_implementation_plan_v1.1.md#19-three-week-mvp-execution-and-team-ownership).
+The [Raft-inspired Week 2/3 amendment](raft_collaboration_weeks_02_03.md) defines
+the new collaboration layer, its frozen-v1 mappings, scope, and RFT acceptance IDs.
+It supersedes the earlier Week 2/3 slice, not the full-platform architecture.
 The [Hermes research report](research/hermes_agent_reuse_en.md) provides the detailed
 analysis. Its recommendation IDs are retained below; source references are pinned
 to Hermes commit `71736c9f32597bbca9d89cede5aa136e55946b2f`.
 
 ## Delivery Scope and Version Changes
 
-The MVP is a CLI coding-task flow: persist a task, delegate to one child at maximum
-depth one, make validated single-turn decisions through EvoAgentX, execute brokered
-file/Python tools in a private Docker workspace, and return a Markdown handoff
-backed by actual tests. A deterministic fake provider drives repeatable checks;
-live calls use only configured DeepSeek/HKGAI endpoints.
+The revised MVP adds a small local collaboration workspace over the existing
+execution foundation: persistent Coder/Reviewer teammates, a shared development
+channel and task threads, atomic task claiming, candidate-bound handoff and human
+review, and explicitly confirmed teammate notes. A single v1 root Run owns each
+work item; coding/review/rework use fresh depth-one child sessions and the same
+root budget. The original one-child case stays as a regression baseline.
 
-This revision adds concrete ownership and acceptance details for tool registration,
-child context/authority, decision correction, durable completion delivery, and
-structured handoffs. Skills and layered memory receive explicit later assignments,
-after the Week 3 gate. Grandchildren, peer negotiation, mixed human-agent groups,
-web/Git integration, broad approval workflows, and offline evolution remain outside
-the three-week commitment. Hermes is a source reference, not another installed
-orchestrator. Existing starter packaging and CI are reused and verified.
+The host still uses EvoAgentX single-turn decisions, brokered file/Python tools,
+private Docker execution, independent checks, and evidence-linked Markdown
+handoffs. Complete that backend before connecting the small workbench. Fakes
+drive repeatable checks; live calls remain explicitly configured DeepSeek/HKGAI.
+
+Only a bounded local mixed channel and owner-confirmed notes move into this
+delivery. General peer negotiation, grandchildren, autonomous memory/skills,
+cloud/remote daemons, arbitrary external runtimes, reminders, web/Git writes,
+production approvals, and offline evolution remain deferred. The supplied
+`raft.md` is design input; its installer and daemon commands are not setup steps.
+The addendum records its hash and the adopted/deferred feature mapping.
+
+Freeze all existing Week 1 files and semantics. Implement new workspace records
+and mapping in additive modules/tables, using a new `python -m macp.workspace`
+entry point; do not alter existing v1 IDs, migrations, policy, CLI, or tests.
+The extension has its own schema/version, but it does not replace contracts v1.
+If a gap requires changing the baseline, record it and defer that behavior under
+this scope instead of silently weakening a constraint. Week 1 gaps remain visible.
 
 Unless prefixed with `src/macp/`, planned module paths below are relative to
 `src/macp/`; test and documentation paths are relative to the repository root.
@@ -172,38 +187,54 @@ means **fail**, not not-run. Neither passes the corresponding gate.
 - Retain fixture hashes, scoring rules, metric/event examples, CI link and the
   observed failure of an intentionally incorrect solution.
 
-## Week 2: End-to-End Vertical Slice (2026-11-09 to 2026-11-15)
+## Week 2: Workspace-to-Execution Slice (2026-11-09 to 2026-11-15)
+
+This amendment starts on November 12; earlier dates do not imply completed work.
+Record the baseline and interface decisions by November 13, then demonstrate the
+backend-first Coder path by November 15. Reviewer execution and notes are Week 3.
+New module and test names below are deliverables, not assertions that files exist.
 
 ### Member A: Runtime and Integration
 
-- Implement durable intake, dispatch and one-level delegation. Atomically create
-  the child task/session, grant, budget reservation, event and launch-outbox work.
-  Revalidate current authority and deadline before executing the persisted command.
-- Persist the child's structured result and pending completion event before waking
-  the parent. Add stable message consumption identity; in-memory queues are wakeup
-  hints. Keep the full restart/claim-race acceptance in Week 3.
-- A fake-worker run produces one root and one child. Duplicate intake/commands do
-  not duplicate tasks/effects. Wider child grants, excess depth and over-allocation
-  are denied. Waiting parents release model slots so the child can run even with
-  concurrency one. The parent receives only authorized handoff references.
-- Verify: `python -m pytest -q tests/macp/integration/test_parent_child_flow.py tests/macp/unit/test_idempotency.py tests/macp/unit/test_delegation_policy.py`.
-- Retain root/child IDs, grants, reservation reconciliation, pending-delivery rows,
-  denial events, concurrency-one trace and CI output.
+- Record baseline hashes and create extension schemas in `workspace/models.py`
+  and `store.py`: members, teammates, channels/threads/messages, work items,
+  assignments, execution bindings, commands, and projection receipts. Use additive
+  `collab_*` tables and a separate migration ledger; preserve v1 files and tables.
+- Implement `workspace/bridge.py` and the remaining runtime intake/dispatch.
+  Atomically claim a work item by revision, persist intent, admit v1 work with a
+  stable intake key, then reconcile the binding before dispatch. Follow the
+  addendum's explicit transaction boundary; do not claim cross-store atomicity.
+- A stable teammate maps to fresh v1 Agent/Session IDs per assignment. Plain chat
+  exists without a Run. The Coder path creates one root and one child, with current
+  grants, one root budget, isolated context, and maximum depth one. Persist child
+  completion before waking the parent; waiting parents release model slots.
+- Own `workspace/service.py` and `__main__.py`: authenticated loopback controls,
+  per-member identity, typed claim/post/submit/cancel inputs, and authorized event
+  DTOs for D. Serialize writes and retain the single-host lock. No second scheduler.
+- Verify: `python -m pytest -q tests/macp/unit/test_workspace_contracts.py tests/macp/unit/test_workspace_claims.py tests/macp/integration/test_workspace_bridge.py tests/macp/integration/test_parent_child_flow.py`.
+- Evidence: RFT-01 through RFT-05; baseline comparison, duplicate-claim rejection,
+  stable intake/binding IDs, fresh sessions, denied scope, same-root reservations,
+  concurrency-one trace, message receipts, API examples, and pending completions.
 
 ### Member B: EvoAgentX and Model Adapter
 
-- Implement the single-turn runner, per-session EvoAgentX instances, bounded context
-  projection and child handoff assembly. Use A's operation identity and C's registry
-  schemas; tool execution is returned to the host rather than performed privately.
-- A fake provider drives the fixture through the CLI. Every decision is validated.
-  Child contexts contain only authorized task data. Preserve full captured evidence
-  outside the prompt; long output can use a bounded preview and artifact reference.
-- Populate the handoff with artifact hashes, base snapshot, changed files, actual
-  check operation IDs/results, exit reason and unresolved issues. Report provider
-  attempts/timing and available usage to D; unavailable usage is not fabricated.
-- Verify: `python -m pytest -q tests/macp/integration/test_fake_provider_run.py tests/macp/unit/test_context_projection.py tests/macp/unit/test_handoff_contract.py`.
-- Retain CLI output, prompt/profile/schema versions, request counts, context-denial
-  cases, structured handoffs and links to the corresponding tool evidence.
+- Add teammate/profile mapping and a `workspace/context_adapter.py` wrapper around
+  the frozen context/worker interfaces. Complete the single-turn runner in new
+  modules. Register Coder and Reviewer identities; implement only Coder execution
+  for this gate. A role description or mention supplies no authority.
+- Project the objective, authorized thread revision, selected inputs, and tool
+  results into a fresh session. Keep original workspace-message IDs as provenance
+  in the extension mapping; only host-resolved v1 IDs enter v1 decisions. Test two
+  work items using the same teammate without sharing mutable context or grants.
+- Use existing enabled decision kinds and C's strict schemas. Assemble the handoff
+  with candidate hashes, base snapshot, changed files, observed check operations,
+  exit reason, and unresolved issues. The host handles tools and accepted status.
+- Supply a deterministic Coder transcript for the existing repair fixture and
+  typed failure cases. Report every provider attempt, timing, and available usage;
+  retain full evidence outside bounded prompt previews.
+- Verify: `python -m pytest -q tests/macp/unit/test_teammate_bindings.py tests/macp/unit/test_workspace_context.py tests/macp/integration/test_fake_provider_run.py`.
+- Evidence: RFT-02/RFT-05; legal v1 decisions, teammate-to-session mapping, prompt
+  versions, thread input revisions, denied context reads, and check-linked handoffs.
 
 ### Member C: Tools and Isolation
 
@@ -224,61 +255,80 @@ means **fail**, not not-run. Neither passes the corresponding gate.
 - Retain image digest/configuration, allow/deny evidence, handler-error results,
   timeout/cleanup logs and actual sandbox test counts. Report unavailable checks
   as not run and executed failures as fail.
+- Review the new workspace/API scope checks with A. A team membership, file link,
+  or human clarification cannot expose host credentials, another workspace, or
+  hidden tests. Transfer candidate snapshots by authorized reference; the source
+  note's local CLI/daemon access does not relax the required Docker boundary.
+- Evidence: RFT-03/RFT-05; original isolation requirements remain mandatory.
 
 ### Member D: Evaluation, Observability, and CI
 
-- Implement end-to-end cases for success, model/tool failure, denied access, missing
-  credentials and unsupported usage. Add cases where a child returns useful text
-  after budget exhaustion or claims tests passed without valid check references.
-- Trace run/task/attempt/agent/operation IDs through fixture, model decision,
-  brokered test, immutable artifact, trusted acceptance and final Markdown handoff.
-  Only the evaluator's evidence-based verdict can support the engine's success state.
-- Summaries retain exit reason, validation outcome, time, requests, tool exit code,
-  usage provenance and failures. An unavailable token/cost value is not a zero-cost
-  result. A failed child does not disappear from the run record.
-- Verify: `python -m pytest -q tests/macp/integration` for deterministic cases; review
-  C's explicitly selected sandbox results as separate Week 2 gate evidence.
-- Retain machine-readable internal summaries, human-facing Markdown handoffs, all
-  failure traces and CI outputs, attributable to run IDs and fixture hashes.
+- Own `workspace/views.py` and a small thread/task-list view over A's API after
+  RFT-05 backend behavior passes. Show two teammates, authenticated sender, task
+  owner, actual execution status, candidate/check references, and typed failures.
+  Use polling with a sequence cursor; no separate frontend service is required.
+- Keep trusted scoring and telemetry outside model/UI control. Extend traces with
+  workspace/work-item/thread IDs and claim/input revisions while retaining every
+  v1 run/task/attempt/agent/operation ID, retry, failure, and unknown usage value.
+- Add cases for ordinary chat with no Run, two authenticated humans in a thread,
+  duplicate task submission, forged sender, denied membership, model/tool failure,
+  and useful prose with missing/failing test evidence. C supplies actual Docker
+  observations; fake tools cannot establish isolated execution.
+- Verify: `python -m pytest -q tests/macp/integration`; run implemented workspace
+  view checks with `python -m pytest -q tests/macp/e2e/test_workspace_views.py`.
+  Review C's explicit `-m sandbox` evidence separately.
+- Evidence: RFT-03/RFT-05; event-to-view records, a small visible workbench capture,
+  failure traces, fixture hashes, CI output, and new `docs/acceptance/week-02.md`.
+  Never replace the Week 1 record or treat a screenshot as proof of execution.
 
-## Week 3: Recovery and Release Evidence (2026-11-16 to 2026-11-22)
+## Week 3: Review, Continuity, and Release Evidence (2026-11-16 to 2026-11-22)
+
+Complete Coder-to-Reviewer handoff, bounded rework, human review, and minimal notes
+on November 16-18; inject failures on November 19-20; reproduce and report on
+November 21-22. Carry unmet Week 2 gates explicitly instead of calling them passed.
 
 ### Member A: Runtime and Integration
 
-- Implement restart reconciliation, leased completion-delivery claims, consumption
-  receipts, cancellation generation fencing and late-child stop propagation. Expose
-  `status`/`resume` and the plan's `export` command for Markdown reporting; document
-  recovery boundaries and unsupported cases.
-- Exercise a crash after task/outbox commit but before dispatch, and a crash after
-  completion persistence but before delivery. Competing consumers produce one
-  accepted consumption; an expired claim can be reclaimed safely. Durable results
-  can be redelivered without duplicating the parent's state transition.
-- Classify unfinished attempts without terminal evidence as interrupted/uncertain
-  and reconcile recorded jobs/results before retrying. This does not promise an
-  arbitrary running process can be resumed or every external effect is exactly-once.
-- A child attached during/after parent cancellation cannot start new authorized
-  work. Old-generation results cannot publish artifacts or complete cancelled tasks.
-  Repeated resume commands are idempotent; cancelled terminal tasks are not reopened.
-- Verify: `python -m pytest -q tests/macp/integration/test_restart_recovery.py tests/macp/integration/test_cancel_fencing.py tests/macp/unit/test_completion_delivery.py`.
-- Retain fault-injection points, before/after IDs/generations, claim/receipt records,
-  late-result denials, CLI output and known limitations.
+- Complete the fixed pipeline under one root: bind a Reviewer child before a
+  handoff targets it, release it only when candidate/check references are durable,
+  and allow at most one fresh coding/review revision pair. Keep children at depth
+  one; do not mutate a Task's frozen assignee/grant or reset budget at handoff.
+- Add input-revision acknowledgement, delivery review tied to candidate hashes,
+  and status/resume/export controls through the additive workspace entry point.
+  Current trusted checks and authorized human acceptance determine delivery Done;
+  worker text, a board click without valid references, or a clarification cannot.
+- Reconcile extension-claim-before-intake, v1-intake-before-binding, and completion-
+  before-projection crashes, in addition to original runtime outbox/receipt cases.
+  Competing consumers produce one accepted state effect. Recheck authority before
+  dispatch and projection; unresolved outcomes block unsafe replacement work.
+- Implement cancellation fencing, late-child stop propagation, and cleanup-aware
+  closure. A cancelled run never reopens on a chat message. Restart must restore
+  persistent teammate identity, thread history, current ownership, and pending
+  commands without restoring arbitrary process stacks or promising exactly-once IO.
+- Verify: `python -m pytest -q tests/macp/integration/test_workspace_recovery.py tests/macp/integration/test_restart_recovery.py tests/macp/integration/test_cancel_fencing.py tests/macp/unit/test_completion_delivery.py`.
+- Evidence: RFT-06/RFT-07/RFT-09/RFT-10; crash points, intake keys, claim/input
+  revisions, task generations, receipts, late-result denials, and recovery limits.
 
 ### Member B: EvoAgentX and Model Adapter
 
-- Implement bounded error/retry mapping and an evidence-citing coordinator review
-  turn. For invalid output, return a typed error to A; at most one correction is a
-  new persisted, budgeted turn carrying validation feedback. Do not call the model
-  twice inside one Action. Transport retries are separately bounded and counted.
-- Invalid tools, recipients and authority fields are never fuzzy-matched or silently
-  repaired. Repeated invalid output ends with a recorded reason. Every request,
-  including a correction or failure, consumes the root budget and obeys cancellation.
-- The coordinator cites C's actual test results and D's verdict. A summary does not
-  convert budget exhaustion, schema failure or failed acceptance into success.
-- Verify: `python -m pytest -q tests/macp/unit/test_retry_policy.py tests/macp/integration/test_handoff_review.py`.
-  With valid credentials, separately run the implemented live smoke with explicit
-  DeepSeek/HKGAI configuration and `-m live`; otherwise mark live verification not run.
-- Retain correction counts, request/usage records, exhaustion traces, evidence
-  citations and clearly separated fake/live request-tool-result round-trip evidence.
+- Implement Reviewer behavior and evidence-citing coordinator synthesis through
+  existing handoff/report decisions. Supply bounded findings and candidate IDs;
+  do not copy Coder's private context, grant, or mutable workspace. A review request
+  for changes produces the one permitted revision pair within the same root budget.
+- Consume authorized human corrections at the next eligible turn and record the
+  input revision. Add `workspace/notes.py` for short human-confirmed teammate notes,
+  version/hash snapshots, edits/withdrawal, and per-teammate scope. Demonstrate the
+  same teammate using a confirmed note in a new session after restart. M7 learned
+  experience and skills remain out of scope.
+- Implement bounded error/retry mapping. An invalid decision gets at most one
+  separate persisted correction turn; every request and transport retry is counted.
+  Do not modify the existing Action or repair authority/recipient/tool fields.
+- Verify: `python -m pytest -q tests/macp/integration/test_handoff_review.py tests/macp/unit/test_retry_policy.py tests/macp/unit/test_teammate_notes.py tests/macp/integration/test_workspace_corrections.py`.
+  With valid credentials, separately run an implemented DeepSeek/HKGAI live smoke
+  with `-m live`; otherwise report live verification not run.
+- Evidence: RFT-06/RFT-07/RFT-08; candidate/note hashes, source references, scope
+  denials, input acknowledgement, root spend, failed/partial outcomes, and distinct
+  fake/live request-tool-result evidence. Review prose is not a trusted verdict.
 
 ### Member C: Tools and Isolation
 
@@ -293,37 +343,50 @@ means **fail**, not not-run. Neither passes the corresponding gate.
 - Retain cleanup/termination records, actual quota exhaustion, network/path denials,
   stale-snapshot rejection and isolation limitations. D must receive executed case
   counts and pass/fail/not-run status, not just a successful test command exit.
+- Verify immutable candidate transfer to Reviewer, inert note/Markdown reads, and
+  scope checks for workspace downloads. A UI correction or delivery acceptance
+  cannot enable external writes or expose local CLI credentials. Add focused
+  `tests/macp/integration/test_workspace_artifact_scope.py` cases.
+- Evidence: RFT-06/RFT-08/RFT-10; notes do not replace workspace isolation and
+  cancellation must stop actual tools, not merely change a task-card label.
 
 ### Member D: Evaluation, Observability, and CI
 
-- Deliver a descriptive single-agent versus parent-child fixed-fixture pilot,
-  clean-environment reproduction steps and final acceptance report. Freeze model,
-  tools, fixtures, evaluator, sandbox and total root budget across the two modes.
-- Include descendants, failures and retries in request/usage accounting. Report
-  every run ID, provider/model, configuration, budget, exit/acceptance outcome and
-  intervention. Failures count in the denominator; classify interrupted/cancelled
-  runs explicitly. Do not claim statistical significance from the small pilot.
-- Review A's restart/cancel/duplicate-delivery evidence, B's bounded correction
-  and fake/live labels, and C's actual sandbox results. A `completed` summary with
-  failing tests or missing evidence must not improve the success metric.
-- Verify the offline suite with `python -m pytest -q tests/macp`; run real Docker
-  cases separately with `python -m pytest -q -m sandbox tests/macp/integration`.
-  Follow the implemented clean-environment fake-provider demo in `docs/acceptance/`.
-- Retain every run record, raw trace, pass/fail/not-run checklist, reproduction
-  command and final Markdown report. Live verification remains a separate result.
+- Complete the small workbench: thread, roster, task board/list, current stage,
+  artifacts/checks, human correction, cancel, and candidate-bound delivery review.
+  Reconnect must backfill missed events. UI and CLI read the same persisted facts;
+  untrusted text cannot execute code or impersonate an authenticated action.
+- Deliver a descriptive single-agent versus fixed Coder-Reviewer pilot on the
+  same fixtures, model, tools, sandbox, trusted checks, and total root budget.
+  Freeze note snapshots empty/fixed. Include coordinator, review, rework, failures,
+  and retries in costs. Do not claim the experiment isolates dynamic collaboration,
+  memory, or UI benefits. Fake runs establish mechanics, not model performance.
+- Review A/B/C raw evidence for all RFT gates and unchanged Week 1 behavior. Report
+  every work-item/run ID, configuration, budget, candidate, actual outcome, timing,
+  usage provenance, intervention, and failure. Missing usage is not zero cost.
+- Verify: `python -m pytest -q tests/macp`; separately select actual Docker cases
+  with `python -m pytest -q -m sandbox tests/macp/integration`. Exercise the real
+  browser-to-host flow and capture its visible result. Run an implemented clean
+  setup demo with `python -m macp.workspace demo --provider fake`.
+- Evidence: RFT-01/RFT-06/RFT-11/RFT-12; every raw run, UI interaction results,
+  pass/fail/not-run checklist, reproduction commands, final Markdown report, and
+  `docs/acceptance/week-03.md`. Keep real-provider and Docker acceptance separate.
 
 ## Weekly Integration Gates
 
 | Gate | Required evidence | Integration responsibility |
 | --- | --- | --- |
 | Week 1 - November 8 | Versioned contracts and SQLite tests; fake one-turn adapter; registry/path policy and Docker feasibility decision; fixed fixture with independent scoring | A integrates the contracts; B/C/D supply executable checks and interface examples. A failed feasibility decision is documented and the gate adjusted explicitly. |
-| Week 2 - November 15 | CLI -> persisted root/child -> broker -> actual isolated test -> evaluator -> evidence-linked Markdown handoff; child scope/budget denial and pending completion persistence | A owns the integrated run; B owns worker/context/handoff behavior; C supplies real isolation evidence; D links all observations to run IDs. A fake tool proves orchestration only. |
-| Week 3 - November 22 | Restart/delivery/cancel races resolved; stale completion denied; corrections bounded; sandbox cleanup demonstrated; reproducible pilot reports all outcomes | D assembles the release checklist; A/B/C provide raw evidence. Unavailable required checks remain not run, not accepted. |
+| Week 2 - November 15 | RFT-01 through RFT-05: frozen baseline, persistent teammate/fresh sessions, authenticated channel/thread, one atomic claim, one Run/root/Coder path, actual isolated test and evidence projection; small thread/task view follows the backend | A owns bridge/API/runtime; B owns legal worker/context/handoff; C owns real tools/isolation; D owns views and evidence integration. A fake tool proves orchestration only. |
+| Week 3 - November 22 | RFT-01 through RFT-12: Reviewer and bounded rework share the root budget; input/notes are versioned; delivery binds checked evidence; bridge/runtime restart and cancel races are resolved; workbench/CLI agree; pilot reports all outcomes | D assembles the release checklist and minimal UI; A owns API/control and recovery; B/C supply behavior and raw evidence. Missing required checks remain not run, not accepted. |
 
 Integrate at least twice per week. A freezes shared contracts; review boundary
 changes with C and metric/acceptance changes with D. If a gate slips, reduce optional
 retry polish or pilot breadth before weakening permission, timeout or evidence
-checks. Skills and memory do not become catch-up work for a missed MVP gate.
+checks. Defer visual polish, extra channels, Ops-Agent, reminders, connectors,
+and remote deployment first. Explicitly record a schedule revision if the required
+slice cannot fit. M7 skills/learned memory are not catch-up work; the small confirmed
+note feature is bounded by the addendum and does not claim those milestones.
 
 ## After the MVP: Assigned Skills and Memory Work
 
@@ -390,8 +453,8 @@ python scripts/check_project_artifacts.py
 
 This check covers English artifacts, recorded source hashes and starter
 configuration. Passing it does not complete any future runtime card. No Hermes
-runtime, live-provider integration, sandbox execution or performance improvement
-is claimed by this planning revision.
+or Raft runtime, live-provider integration, sandbox execution or performance
+improvement is claimed by this planning revision.
 
 ## Revision and Source Record
 
@@ -399,6 +462,7 @@ is claimed by this planning revision.
 | --- | --- |
 | Previous cards | English translation of the additional acceptance-card section supplied with the team's duty plan; the original private backup and original hash remain recorded. |
 | v1.2 - 2026-11-06 | Integrates seven Hermes patterns into explicit module ownership, shared handoffs, weekly deliverables and acceptance; assigns post-MVP skills/memory; clarifies sandbox marker selection, failure reporting and the v1.1 `export` command. |
+| v1.3 - 2026-11-12 | Adapts the supplied `raft.md` into additive workspace, teammate, claim, handoff, human-review, and confirmed-note work for Weeks 2-3. Preserves Week 1 text/code/contracts/tests/evidence and M7 scope; adds explicit bridge recovery, minimal UI ownership, and RFT acceptance gates. Source hash and adopted/deferred requirements are in the linked amendment. |
 
 The full [implementation plan](multi_agent_collaborative_platform_implementation_plan_v1.1.md)
 and [Hermes research report](research/hermes_agent_reuse_en.md) retain the architecture

@@ -1,0 +1,52 @@
+@@FILE answer.md
+# Campus Health Service Costs — Mock Briefing for New Students
+
+> **MOCK MATERIALS — NOT PUBLISHED FEES.** Everything here is drawn from four mock documents supplied for a classroom exercise: a mock 2026–27 fee list (MOCK 1), a mock insurance summary (MOCK 2), a mock FAQ page last updated in 2023 (MOCK 3), and a mock notice on dental and physiotherapy fees (MOCK 4). The materials are mock, not published fees; the FAQ is dated 2023 while the fee list is 2026–27. No website, staff member, interview or outside evidence was consulted, and no figure here is a quote or a payable amount.
+
+## Briefing
+
+This briefing assumes new students at orientation — full-time, part-time, and exchange — who want a rough sense of clinic costs before a first visit. That audience is assumed, not confirmed; if the real readership is full-time only, the coverage section matters less. Everything below comes from four mock documents: a mock 2026–27 fee list (MOCK 1), a mock insurance summary (MOCK 2), a mock FAQ last updated in 2023 (MOCK 3), and a mock notice on dental and physiotherapy fees (MOCK 4). No web pages, staff, interviews, or real fee schedules were consulted. Read every figure as an illustration, not a quote or payable amount.
+
+The mock fee list sets a doctor's consultation at HKD 60 for full-time students and HKD 250 for part-time students (MOCK 1). Basic medicines for up to three days are included in that consultation fee (MOCK 1); other medicines are charged at cost, with no price list given (MOCK 1). Laboratory tests are also charged at cost, described only as "from HKD 150", a floor rather than a full price (MOCK 1).
+
+Coverage appears to work like this in the mock insurance summary: full-time local and non-local students are enrolled automatically (MOCK 2); exchange students are not enrolled and must hold their own insurance (MOCK 2); part-time students' status is not stated at all in the materials (MOCK 2). For those enrolled, the mock plan reimburses 80% of charges for other medicines and laboratory tests, up to HKD 2,000 per academic year, with claims submitted within 90 days (MOCK 2). The summary does not state that consultation fees are reimbursable.
+
+One conflict needs flagging. The mock FAQ page says visiting the Health Service is "free for students" (MOCK 3), but it was last updated in 2023 (MOCK 3) and contradicts the mock fee list, most sharply on the part-time HKD 250 tier (MOCK 1). None of the four documents says which governs, and this briefing does not settle the conflict in either direction: the fee list could be the later schedule, or the older FAQ could describe a waiver the fee list omits. Treat the 2023 line as possibly outdated, not as proof that visits are free.
+
+If these mock figures held, the consultation fee is the only amount fixed in advance; laboratory tests and other medicines would be charged at cost on top. Keep receipts for those items and note the 90-day claim window.
+
+You still cannot tell: the actual price of any laboratory test beyond the HKD 150 floor; other-medicine prices, given only as "at cost"; dental and physiotherapy fees, which "will be announced shortly" for 2026–27 with no date given (MOCK 4); whether dental and physiotherapy are reimbursable at all; whether part-time students are insured; which consultation tier exchange students use; whether consultation fees are reimbursable; what basic medicines cost beyond three days; or how to submit a claim.
+
+## Fee table (mock figures only; excluded from word counts)
+
+| Item | Full-time students | Part-time students | Exchange students | Source |
+|---|---|---|---|---|
+| Doctor consultation | HKD 60 | HKD 250 | No tier stated | MOCK 1 |
+| Included: basic medicines up to three days | Included in consultation fee | Included in consultation fee | Not separately stated (no tier split in MOCK 1) | MOCK 1 |
+| Charged at cost: other medicines | At cost — no prices given | At cost — no prices given | At cost — no prices given | MOCK 1 |
+| Charged at cost: laboratory tests | At cost, "from HKD 150" (floor only) | At cost, "from HKD 150" (floor only) | At cost, "from HKD 150" (floor only) | MOCK 1 |
+| Dental | To be announced | To be announced | To be announced | MOCK 4 |
+| Physiotherapy | To be announced | To be announced | To be announced | MOCK 4 |
+| Insurance enrolment | Auto-enrolled (local and non-local) | **Not stated in the materials** | Not enrolled; must hold own insurance | MOCK 2 |
+| Reimbursement: other medicines and laboratory tests | 80%, cap HKD 2,000 per academic year, claims within 90 days | Not stated | Not enrolled — no reimbursement shown | MOCK 2 |
+| Reimbursement: consultation fee | Not stated | Not stated | Not stated | MOCK 2 |
+
+*Table note: MOCK 3 (2023) claims visits are "free for students"; this conflicts with MOCK 1 above and is unresolved in the materials. The table shows MOCK 1 prices because MOCK 1 is the fee list, not because it has been shown to govern. "To be announced" reflects MOCK 4's wording "will be announced shortly"; no announcement date is given. Whether dental and physiotherapy are reimbursable is not stated anywhere.*
+
+## Social post (80–120 words; excluded from briefing count)
+
+> **MOCK post — not published fees.** Before your first clinic visit, check your student status and fee tier (full-time or part-time), and confirm your insurance enrolment status: in the mock materials full-time local and non-local students are auto-enrolled, exchange students are not, and part-time status is not stated. Keep receipts for other medicines and laboratory tests and note the 90-day deadline. Reimbursement in the mock summary is scoped to other medicines and laboratory tests; consultation-fee cover is not stated. Ask at the desk about dental and physiotherapy, whose 2026–27 fees "will be announced shortly". These are mock materials, never official fees.
+
+## Reported word counts (hand-estimated, ±5)
+
+| Section | Words | Target |
+|---|---|---|
+| Briefing body (audience assumption included; headings, disclaimer, fee table and table note excluded) | 476 | 400–500 ✔ |
+| Fee table | 0 counted (excluded) | — |
+| Social post (mock marker and post text) | 100 | 80–120 ✔ |
+
+## Verification limits
+
+No tools were run in this exercise: no web browsing, interviews, file reads or external verification occurred. All figures are transcribed from the supplied mock text (MOCK 1 and MOCK 2 only); real institutional rules remain unverified and may differ. Word counts are manual estimates.
+
+@@END

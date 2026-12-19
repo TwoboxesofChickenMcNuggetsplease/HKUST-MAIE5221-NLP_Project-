@@ -381,8 +381,8 @@
       "original_sha256": "863e9e66ce66e035adbc5c6b2f3879bafd0e55978b4a0093fba1c252ed53191b",
       "status": "replaced",
       "retained_path": "docs/multi_agent_collaborative_platform_implementation_plan_v1.1.md",
-      "sha256": "1ca3713b3876ced336c0a838b8db1752f897610a725abc96d304a89a7df6583e",
-      "reason": "Update current implementation status and contributor references; preserve the root AGENTS.md instruction entrypoint and point packaging guidance to the consolidated repository overview."
+      "sha256": "01786f5fc4d02c7c03bfd7808a79b371ea5272299cd6ec62905895ce897bf364",
+      "reason": "Update current implementation status and contributor references; preserve the root AGENTS.md instruction entrypoint and point packaging guidance to the consolidated repository overview. Week 2/3 planning amendment on 2026-11-12 adds Raft-inspired collaboration scope and acceptance while preserving Week 1 text, code, contracts, tests, evidence, and the original source hash."
     },
     {
       "original_path": "docs/multi_agent_collaborative_platform_implementation_plan_zh-CN.md",
@@ -3708,8 +3708,8 @@
       "original_sha256": "43fa770a4997cfd0439e44a6b54a32e9f4ce0a00ce47aee8b6b3132be3a72704",
       "status": "translated",
       "retained_path": "docs/team_execution_and_acceptance.md",
-      "sha256": "d9891f4e5b4fe443a1d7d8691ac769373bd1a64e9e142b7484e297cc3f10ab02",
-      "reason": "English translation of the supplied acceptance cards, revised as v1.2 on 2026-11-06 with pinned Hermes design references, module ownership, handoff contracts, weekly acceptance and post-MVP skills/memory assignments. Aligned with the v1.1 technical addendum and canonical module paths; original source hash and private backup are preserved."
+      "sha256": "ad06936123371d2632e16500cecb04fbfb352a298d1a8087befbdcc6ee3c1b40",
+      "reason": "English translation of the supplied acceptance cards, revised as v1.2 on 2026-11-06 with pinned Hermes design references, module ownership, handoff contracts, weekly acceptance and post-MVP skills/memory assignments. Aligned with the v1.1 technical addendum and canonical module paths; original source hash and private backup are preserved. Week 2/3 planning amendment on 2026-11-12 adds Raft-inspired collaboration scope and acceptance while preserving Week 1 text, code, contracts, tests, evidence, and the original source hash."
     }
   ]
 }
